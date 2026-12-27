@@ -1,0 +1,345 @@
+import Foundation
+
+@MainActor
+private final class ScriptedProvider: ChatProvider {
+    var connection = ChatConnection.connected("Prueba")
+    var onConnectionChange: (() -> Void)?
+    var requests: [ChatRequest] = []
+    var answer = ChatResponse(message: "", operations: [])
+    /// Answers that go before `answer`, one for each request.
+    var queue: [ChatResponse] = []
+    var failure: Error?
+    var runaways = 0
+    /// While true, answers wait and ignore cancellation, like a server that replies late.
+    var held = false
+    var finished = 0
+
+    func check() async { connection = .connected("Prueba"); onConnectionChange?() }
+    func disconnect() async {}
+    func respond(to request: ChatRequest, onText: @escaping @MainActor (String, Int) -> Void) async throws -> ChatResponse {
+        requests.append(request)
+        let answer = queue.isEmpty ? answer : queue.removeFirst(), failure = failure
+        onText("…", 0)
+        if runaways > 0 { runaways -= 1; throw ChatFailure.runaway("prueba") }
+        while held { await withCheckedContinuation { done in DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { done.resume() } } }
+        defer { finished += 1 }
+        if let failure { throw failure }
+        onText(answer.message, answer.operations.count)
+        return answer
+    }
+}
+
+@MainActor
+private func wait(_ reason: String, until condition: () -> Bool) async throws {
+    for _ in 0..<2000 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+    precondition(condition(), reason)
+}
+
+private func operations(_ json: String) throws -> [AgentOperation] {
+    try JSONDecoder().decode([AgentOperation].self, from: Data(json.utf8))
+}
+
+private func checkChatParsing() throws {
+    let full = #"{"message" : "Placa \"A\"\nØ6 \u00f1 \ud83d\ude00 \\ fin","operations":[]}"#
+    let expected = "Placa \"A\"\nØ6 ñ 😀 \\ fin"
+    let decoded = try ChatResponse.decode(full)
+    precondition(decoded.message == expected)
+    precondition(ChatResponse.partialMessage(in: full) == expected)
+    for count in 0...full.count {
+        let partial = ChatResponse.partialMessage(in: String(full.prefix(count)))
+        precondition(expected.hasPrefix(partial), "\(count): \(partial)")
+    }
+    precondition(ChatResponse.partialMessage(in: #"{"message":"a\u00"#) == "a")
+    precondition(ChatResponse.partialMessage(in: #"{"message":"a\ud83d\ude"#) == "a")
+    let box = #"{"type":"create_box","widthMm":1,"lengthMm":1,"heightMm":1}"#
+    for bad in ["", "{", #"{"message":"a"}"#, #"{"message":" ","operations":[]}"#,
+                #"{"message":"a","operations":["# + Array(repeating: box, count: OperationCatalog.maxOperations + 1).joined(separator: ",") + "]}"] {
+        do {
+            _ = try ChatResponse.decode(bad)
+            fatalError("Invalid answer accepted: \(bad)")
+        } catch { precondition(error as? ChatFailure == .invalidResponse) }
+    }
+}
+
+/// Long valid answers pass whole. Those that repeat, never end or grow too much are cut.
+private func checkChatStream() throws {
+    func read(_ json: String) throws -> [(message: String, operations: Int)] {
+        var stream = ChatStream(), shown: [(message: String, operations: Int)] = []
+        var rest = Substring(json)
+        while !rest.isEmpty { if let new = try stream.append(String(rest.prefix(3))) { shown.append(new) }; rest = rest.dropFirst(3) }
+        precondition(stream.json == json)
+        return shown
+    }
+    let head = #"{"message":"Con \"type\" y \"operations\" ñ","operations":["#
+    let points = (0..<128).map { "[\(Double($0) * 1.234),\(Double($0 * $0) * 0.01)]" }.joined(separator: ",")
+    let straight = Array(repeating: "0.0", count: 128).joined(separator: ",")
+    let polygon = #"{"arcsDegrees":[\#(straight)],"pointsMm":[\#(points)],"type":"create_polygon"}"#
+    let shown = try read(head + Array(repeating: polygon, count: 5).joined(separator: ",") + "]}")
+    precondition(shown.last! == (#"Con "type" y "operations" ñ"#, 5) && shown.map(\.operations).max() == 5)
+    let box = { (n: Int) in #"{"type":"create_box","resultRef":"b\#(n)","widthMm":\#(n).5},"# }
+    let full = try read(head + (0..<60).map(box).joined())
+    precondition(full.last!.operations == 60)
+    let noise = (0..<9000).map { "[\($0 * 7919 % 9973).\($0)]" }.joined(separator: ",")
+    for (tail, how) in [(String(repeating: " ", count: 600), "espacios sin fin"), (String(repeating: "3", count: 600), "un número sin fin"),
+                        (String(repeating: "[1.5,2.5],", count: 300), "texto repetido"), (noise, "demasiado larga"),
+                        ((0..<80).map(box).joined(), "demasiadas operaciones")] {
+        do { _ = try read(head + tail); fatalError("Not cut: \(how)") }
+        catch { precondition(error as? ChatFailure == .runaway(how), "\(error)") }
+    }
+}
+
+/// Every schema variant, filled only with its own fields, must be an operation the project accepts.
+private func checkChatSchema() throws {
+    let data = try JSONSerialization.data(withJSONObject: ChatDesign.schema, options: .sortedKeys)
+    let text = String(decoding: data, as: UTF8.self)
+    precondition(text.range(of: #""message":{"#)!.lowerBound < text.range(of: #""operations":{"#)!.lowerBound)
+    let allowed: Set = ["type", "properties", "required", "additionalProperties", "items", "anyOf", "enum"]
+    func audit(_ node: [String: Any]) {
+        precondition(allowed.isSuperset(of: node.keys), "\(node.keys)")
+        if let fields = node["properties"] as? [String: [String: Any]] {
+            precondition(node["additionalProperties"] as? Bool == false)
+            precondition(Set(node["required"] as! [String]) == Set(fields.keys))
+            fields.values.forEach(audit)
+        }
+        if let items = node["items"] as? [String: Any] { audit(items) }
+        (node["anyOf"] as? [[String: Any]])?.forEach(audit)
+    }
+    audit(ChatDesign.schema)
+
+    let body = Feature(operation: .box(60, 40, 10)), other = Feature(operation: .cylinder(5, 20))
+    let sketch = Feature(operation: .sketch(.xy, false, 0, 0, 10, 10))
+    let project = Project(features: [body, other, sketch])
+    let list = (ChatDesign.schema["properties"] as! [String: [String: Any]])["operations"]!["items"] as! [String: Any]
+    var covered: Set<String> = []
+    for variant in list["anyOf"] as! [[String: Any]] {
+        let fields = variant["properties"] as! [String: [String: Any]]
+        for type in fields["type"]!["enum"] as! [String] {
+            var value: [String: Any] = [:]
+            for (name, field) in fields {
+                switch name {
+                case "type": value[name] = type
+                case "target": value[name] = (type == "extrude" || type == "delete_body" ? sketch : body).id.uuidString
+                case "tool": value[name] = other.id.uuidString
+                case "featureId": value[name] = (type == "remove_feature" ? sketch : body).id.uuidString
+                case "parameter": value[name] = "height"
+                case "resultRef": value[name] = "r"
+                case "pointsMm": value[name] = [[0, 0], [10, 0], [0, 10]]
+                case "arcsDegrees", "holesMm": value[name] = [Double]()
+                case "pivotMm": value[name] = [0, 0, 0]
+                case "legsMm": value[name] = [10, 10]
+                case "anglesDegrees": value[name] = [90]
+                case "count": value[name] = 2
+                case "metric": value[name] = 6
+                case "tubeRadiusMm": value[name] = 0.5
+                default:
+                    if let options = field["enum"] as? [String] { value[name] = options[0] }
+                    else { value[name] = ["boolean": true, "string": "x"][field["type"] as! String] ?? 1 as Any }
+                }
+            }
+            let operation = try JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: value))
+            let result = try project.applying([operation])
+            let added = type.hasPrefix("set_") ? 0 : ["remove_feature", "delete_body"].contains(type) ? -1
+                : ["create_sphere", "create_cone", "create_torus", "emboss", "engrave"].contains(type) ? 2 : 1
+            precondition(result.features.count == 3 + added, type)
+            precondition(OperationCatalog.guide.contains(type) || type.hasPrefix("create_") || type == "intersect", "\(type) has no guide")
+            covered.insert(type)
+        }
+    }
+    precondition(covered.count == 42, "\(covered.count) \(covered)")
+}
+
+@MainActor
+func checkChat() async throws {
+    try checkChatParsing()
+    try checkChatStream()
+    try checkChatSchema()
+
+    let suite = "foxium.chat.checks." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let provider = ScriptedProvider()
+    let plate = try JSONDecoder().decode([AgentOperation].self, from: Data(contentsOf: URL(fileURLWithPath: "tests/plate.json")))
+    let volume = 40000 - 360 * Double.pi
+
+    var clock = Date()
+    let store = Workspace(now: { clock })
+    let chat = ChatSession(store: store, override: provider, defaults: defaults)
+    chat.kind = .claude
+    func say(_ text: String, _ message: String = "Listo.", _ operations: [AgentOperation] = []) async throws {
+        provider.answer = ChatResponse(message: message, operations: operations)
+        chat.input = text
+        chat.send()
+        try await wait("The answer did not finish.") { !chat.generating }
+    }
+    func idle() async throws { try await wait("The kernel did not finish.") { !store.busy } }
+
+    // Opening the panel must resolve the initial state, or nothing could be sent.
+    provider.connection = .checking
+    chat.checkConnection(of: chat.kind)
+    try await wait("The connection was never checked.") { chat.connection == .connected("Prueba") }
+
+    // Nothing leaves the app before consent, which is asked once for each external provider.
+    chat.input = "Crea una placa"
+    chat.send()
+    precondition(chat.askingConsent && provider.requests.isEmpty && chat.messages.isEmpty && chat.input == "Crea una placa")
+    provider.answer = ChatResponse(message: "¿Qué medidas necesitas?", operations: [])
+    chat.allowSending()
+    try await wait("No answer after consent.") { !chat.generating }
+    precondition(chat.messages.count == 2 && chat.messages[1].text == "¿Qué medidas necesitas?")
+    precondition(chat.messages[1].proposal == nil && store.revision == 0 && store.preview == nil)
+    precondition(ChatSession(store: Workspace(), override: provider, defaults: defaults).kind == .claude)
+    chat.kind = .chatGPT
+    chat.input = "x"
+    chat.send()
+    precondition(chat.askingConsent && provider.requests.count == 1)
+    chat.askingConsent = false
+    chat.kind = .claude
+    chat.input = String(repeating: "x", count: 4001)
+    chat.send()
+    precondition(!chat.generating && provider.requests.count == 1)
+
+    // A plate over several messages. Cancelling changes nothing.
+    try await say("80 × 50 × 10 con cuatro agujeros de 6 mm a 10 mm de los bordes", "Placa preparada.", plate)
+    precondition(provider.requests[1].history.map(\.role) == [.user, .assistant])
+    precondition(provider.requests[1].history[0].text == "Crea una placa")
+    precondition(chat.messages[3].proposal?.status == .pending && chat.messages[3].proposal?.changes.count == 5)
+    precondition(abs(store.preview![0].volume - volume) < 0.04 && store.project.features.isEmpty && store.revision == 0)
+    chat.resolve(approve: false)
+    precondition(chat.messages[3].proposal?.status == .discarded && store.preview == nil && store.revision == 0 && !store.canUndo)
+
+    // Sending with a pending proposal discards it, and the model gets the outcome and its own operations.
+    try await say("Repite la propuesta", "Aquí está.", plate)
+    precondition(provider.requests[2].prompt.contains("no aplicó") && provider.requests[2].history[3].text.contains("through_hole"))
+    try await say("Otra vez", "Aquí está.", plate)
+    precondition(chat.messages[5].proposal?.status == .discarded && chat.messages[7].proposal?.status == .pending)
+    chat.resolve(approve: true)
+    precondition(chat.messages[7].proposal?.status == .applied && store.revision == 1 && store.project.features.count == 5)
+    precondition(abs(store.bodies[0].volume - volume) < 0.04)
+    store.moveHistory(back: true)
+    try await idle()
+    precondition(store.project.features.isEmpty && store.bodies.isEmpty && !store.canUndo)
+    store.moveHistory(back: false)
+    try await idle()
+    precondition(store.project.features.count == 5 && abs(store.bodies[0].volume - volume) < 0.04)
+
+    // Editing a parameter, with the current state in the context.
+    let box = store.project.features[0].id
+    let height = try operations(#"[{"type":"set_parameter","featureId":"\#(box)","parameter":"height","valueMm":20}]"#)
+    try await say("Hazla de 20 mm", "Altura preparada.", height)
+    let request = provider.requests.last!
+    precondition(request.prompt.contains("aplicó la propuesta") && request.body == store.bodies[0].id)
+    precondition(request.context.contains(box.uuidString) && request.context.contains(store.bodies[0].id.uuidString))
+    precondition(ChatDesign.prompt(for: request).contains(request.context) && !request.context.contains("documentId"))
+    precondition(chat.messages.last?.proposal?.changes.count == 1)
+    chat.resolve(approve: true)
+    precondition(abs(store.bodies[0].volume - 2 * volume) < 0.08)
+
+    // Invalid proposals keep the document and explain why.
+    let revision = store.revision
+    let negative = try operations(#"[{"type":"create_box","widthMm":-1,"lengthMm":1,"heightMm":1}]"#)
+    for bad in [negative, Array(repeating: negative[0], count: OperationCatalog.maxOperations + 1)] {
+        try await say("Falla", "Preparada.", bad)
+        precondition(chat.messages.last?.issue != nil && chat.messages.last?.proposal == nil)
+        precondition(store.revision == revision && store.preview == nil && !store.busy)
+    }
+    // A model gets the reason and two chances to correct itself. The user only sees the result.
+    // An answer without end is asked for once more, and only once.
+    var asked = provider.requests.count
+    provider.runaways = 1
+    try await say("Una polea", "Lista.")
+    precondition(provider.requests.count == asked + 2 && provider.requests.last!.prompt.contains("no terminaba"))
+    precondition(chat.messages.last?.text == "Lista." && chat.messages.last?.state == .complete)
+    asked = provider.requests.count
+    provider.runaways = 2
+    try await say("Una polea")
+    precondition(provider.requests.count == asked + 2 && chat.messages.last?.issue == ChatFailure.runaway("prueba").errorDescription)
+
+    let before = provider.requests.count
+    provider.queue = [ChatResponse(message: "Mal.", operations: negative)]
+    try await say("Corrige", "Corregida.", plate)
+    precondition(provider.requests.count == before + 2 && provider.requests.last!.prompt.contains("no es válida"))
+    precondition(provider.requests.last!.history.last!.text.contains("Mal."))
+    precondition(chat.messages.last?.text == "Corregida." && chat.messages.last?.issue == nil)
+    precondition(chat.messages.last?.proposal?.status == .pending)
+    chat.resolve(approve: false)
+    try await say("Falla siempre", "Mal.", negative)
+    precondition(provider.requests.count == before + 5 && chat.messages.last?.issue?.contains("Caja") == true)
+
+    provider.failure = ChatFailure.limitReached
+    try await say("Falla")
+    precondition(provider.requests.last!.prompt.contains("no se pudo usar"))
+    precondition(chat.messages.last?.state == .failed && chat.messages.last?.issue == ChatFailure.limitReached.errorDescription)
+    provider.failure = nil
+
+    // A proposal expires after two minutes.
+    try await say("Caduca", "Preparada.", height)
+    clock.addTimeInterval(120)
+    chat.resolve(approve: true)
+    precondition(chat.messages.last?.proposal?.status == .expired && store.revision == revision && store.preview == nil)
+
+    // Late answers. Each case changes something while the provider is still working.
+    func late(_ text: String, _ operations: [AgentOperation], _ change: () async throws -> Void) async throws {
+        provider.held = true
+        provider.answer = ChatResponse(message: "Tarde.", operations: operations)
+        let finished = provider.finished
+        chat.input = text
+        chat.send()
+        try await wait("The request did not start.") { chat.messages.last?.text == "…" }
+        try await change()
+        provider.held = false
+        try await wait("The late answer never arrived.") { provider.finished == finished + 1 && !chat.generating }
+        try await Task.sleep(for: .milliseconds(20))
+        try await idle()
+    }
+    try await late("Cambia la revisión", height) {
+        store.apply(Feature(operation: .cylinder(5, 5)))
+        try await idle()
+    }
+    precondition(chat.messages.last?.issue != nil && chat.messages.last?.proposal == nil && store.preview == nil)
+    precondition(store.revision == revision + 1 && store.bodies.count == 2)
+    try await late("Cambia la selección", height) { store.selected = store.bodies[0].id }
+    precondition(chat.messages.last?.issue != nil && store.preview == nil && store.revision == revision + 1)
+    try await late("Solo conversa", []) { store.selected = nil }
+    precondition(chat.messages.last?.text == "Tarde." && chat.messages.last?.issue == nil)
+    try await late("Detén", height) { chat.stop() }
+    precondition(chat.messages.last?.state == .stopped && chat.messages.last?.text == "…" && store.preview == nil)
+
+    // A change of the document while a proposal is pending makes it stale.
+    try await say("Obsoleta", "Preparada.", height)
+    store.apply(Feature(operation: .box(5, 5, 5)))
+    try await idle()
+    precondition(chat.messages.last?.proposal?.status == .stale && store.preview == nil && store.bodies.count == 3)
+
+    // Only one proposal at a time between MCP and the chat.
+    store.startAgent()
+    guard let session = store.session else { fatalError(store.issue ?? "No MCP session") }
+    func mcp(_ key: String) async -> AgentReply {
+        await store.agentCall(AgentRequest(token: session.token, tool: "propose_design", documentId: store.project.documentId,
+            bodyId: nil, baseRevision: store.revision, requestId: key, planId: nil, operations: plate, format: nil, buildVolumeMm: nil))
+    }
+    let external = await mcp("first")
+    precondition(external.status == "pending_approval", external.error ?? "")
+    try await say("Choca", "Preparada.", height)
+    precondition(chat.messages.last?.issue != nil && store.chatPlan == nil && store.pendingAgentPlan == external.planId)
+    store.resolveAgent(approve: false)
+    try await say("Ahora sí", "Preparada.", height)
+    precondition(chat.messages.last?.proposal?.status == .pending)
+    let blocked = await mcp("second")
+    precondition(blocked.error == "BUSY" && store.pendingAgentPlan == nil)
+    store.stopAgent()
+    precondition(chat.messages.last?.proposal?.status == .pending && store.preview != nil)
+    chat.reset()
+    precondition(chat.messages.isEmpty && store.chatPlan == nil && store.preview == nil)
+
+    // Replacing the document ends the conversation, and the late answer touches neither.
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".foxium")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try JSONEncoder().encode(Project(features: [Feature(operation: .box(1, 2, 3))])).write(to: file)
+    try await late("Cambia el documento", plate) {
+        store.open(from: file)
+        try await idle()
+    }
+    precondition(chat.messages.isEmpty && store.preview == nil && store.chatPlan == nil && store.location == file)
+    precondition(store.project.features.count == 1 && abs(store.bodies[0].volume - 6) < 1e-6)
+    print("Chat conversation, proposals, late answers, expiry, MCP exclusion and consent passed.")
+}

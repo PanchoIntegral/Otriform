@@ -2,7 +2,12 @@ import Foundation
 import MCP
 import Network
 
-let server = Server(name: "foxium", version: "0.1.0")
+let server = Server(name: "foxium", version: "0.1.0", instructions: """
+    Foxium es un CAD paramétrico. Diseña con propose_design a partir de get_document_summary, cuyo campo state describe \
+    operaciones, cuerpos, caras, aristas y selección. El usuario aprueba cada propuesta en Foxium.
+
+    \(OperationCatalog.guide)
+    """)
 await server.addTool(
     Tool(name: "echo", description: "Comprueba el transporte stdio de Foxium.",
          inputSchema: ["type": "object", "properties": ["message": ["type": "string"]],
@@ -19,54 +24,15 @@ func object(_ fields: [String: Value], required: [String]) -> Value {
     .object(["type": "object", "properties": .object(fields),
              "required": .array(required.map(Value.string)), "additionalProperties": false])
 }
-func shapeOperation(_ type: String, _ fields: [String: Value], required: [String]) -> Value {
-    var fields = fields
-    fields["type"] = .object(["const": .string(type)])
-    return object(fields, required: ["type"] + required)
+// Unlike the chat models, MCP clients may leave out a result they do not reuse.
+let variants = OperationCatalog.variants.map { variant in
+    var variant = variant
+    variant["required"] = (variant["required"] as? [String])?.filter { $0 != "resultRef" }
+    return variant
 }
-let selector: Value = ["type": "integer", "minimum": 1]
 let operations: Value = [
-    "type": "array", "minItems": 1, "maxItems": 15,
-    "items": ["oneOf": [
-        shapeOperation("create_box", ["widthMm": number, "lengthMm": number, "heightMm": number,
-                                       "resultRef": string], required: ["widthMm", "lengthMm", "heightMm"]),
-        shapeOperation("create_cylinder", ["radiusMm": number, "heightMm": number, "resultRef": string],
-                       required: ["radiusMm", "heightMm"]),
-        shapeOperation("create_polygon", ["plane": ["enum": ["XY", "XZ", "YZ"]], "resultRef": string,
-            "pointsMm": ["type": "array", "minItems": 3, "maxItems": 128,
-                         "items": ["type": "array", "minItems": 2, "maxItems": 2, "items": number]]],
-            required: ["plane", "pointsMm"]),
-        shapeOperation("create_sketch", ["plane": ["enum": ["XY", "XZ", "YZ"]],
-                                        "profile": ["enum": ["rectangle", "circle"]],
-                                        "xMm": number, "yMm": number, "widthMm": number, "lengthMm": number,
-                                        "radiusMm": number, "resultRef": string],
-                       required: ["plane", "profile", "xMm", "yMm"]),
-        shapeOperation("extrude", ["target": string, "heightMm": number, "resultRef": string],
-                       required: ["target", "heightMm"]),
-        shapeOperation("fillet", ["target": string, "radiusMm": number, "faceNumber": selector,
-                                  "edgeNumber": selector, "allEdges": ["const": true], "resultRef": string],
-                       required: ["target", "radiusMm"]),
-        shapeOperation("chamfer", ["target": string, "distanceMm": number, "faceNumber": selector,
-                                   "edgeNumber": selector, "allEdges": ["const": true], "resultRef": string],
-                       required: ["target", "distanceMm"]),
-        shapeOperation("shell", ["target": string, "thicknessMm": number, "faceNumber": selector,
-                                 "resultRef": string], required: ["target", "thicknessMm", "faceNumber"]),
-        shapeOperation("transform", ["target": string, "dxMm": number, "dyMm": number, "dzMm": number,
-                                     "axis": ["enum": ["X", "Y", "Z"]], "degrees": number,
-                                     "copy": ["type": "boolean"], "resultRef": string],
-                       required: ["target", "dxMm", "dyMm", "dzMm", "axis", "degrees", "copy"]),
-        shapeOperation("union", ["target": string, "tool": string, "resultRef": string],
-                       required: ["target", "tool"]),
-        shapeOperation("intersect", ["target": string, "tool": string, "resultRef": string],
-                       required: ["target", "tool"]),
-        shapeOperation("subtract", ["target": string, "tool": string, "resultRef": string],
-                       required: ["target", "tool"]),
-        shapeOperation("through_hole", ["target": string, "xMm": number, "yMm": number, "diameterMm": number,
-                                        "axis": ["enum": ["+X", "+Y", "+Z"]], "resultRef": string],
-                       required: ["target", "xMm", "yMm", "diameterMm", "axis"]),
-        shapeOperation("set_parameter", ["featureId": uuid, "parameter": string, "valueMm": number],
-                       required: ["featureId", "parameter", "valueMm"])
-    ]]
+    "type": "array", "minItems": 1, "maxItems": .int(OperationCatalog.maxOperations),
+    "items": ["oneOf": try JSONDecoder().decode(Value.self, from: JSONSerialization.data(withJSONObject: variants))]
 ]
 let document = ["documentId": uuid]
 let body = ["documentId": uuid, "bodyId": uuid]
@@ -84,7 +50,7 @@ func register(_ name: String, _ description: String, _ fields: [String: Value], 
             }
             return .text(String(decoding: data, as: UTF8.self))
         } catch {
-            return CallTool.Result(content: [.text("FOXIUM_UNAVAILABLE: \(error.localizedDescription)")], isError: true)
+            return CallTool.Result(content: [.text("FOXIUM_UNAVAILABLE: Pide al usuario que abra Foxium y use MCP → Autorizar documento actual. (\(error))")], isError: true)
         }
     }
 }
@@ -92,7 +58,7 @@ await register("get_document_summary", "Resume el documento autorizado y proporc
 await register("list_features", "Lista las operaciones y sus parámetros en milímetros.", document)
 await register("get_measurements", "Devuelve dimensiones y volumen calculados por OCCT.", body)
 await register("validate_geometry", "Devuelve la validación del cuerpo calculada por el motor.", body)
-await register("propose_design", "Previsualiza un lote del CAD en milímetros. Pide las dimensiones esenciales que falten. create_polygon cierra los pares [U,V] sin repetir el primero. Transform gira sobre el centro de la envolvente antes de desplazar. copy conserva el original. Para fillet/chamfer elige solo edgeNumber, faceNumber o allEdges=true. Para shell, faceNumber indica la abertura. Usa la selección de get_document_summary y pide que seleccionen si falta. La aprobación ocurre en Foxium.",
+await register("propose_design", "Previsualiza un lote de operaciones CAD en milímetros. Sigue la guía del servidor. Si falla, corrige la causa y envía el lote completo con otro requestId. La aprobación ocurre en Foxium.",
                proposal.merging(["operations": operations]) { _, new in new })
 await register("analyze_printability", "Comprueba el cierre de la malla visual y la envolvente X, Y y Z en la orientación actual.",
                body.merging(["buildVolumeMm": ["type": "array", "items": number, "minItems": 3, "maxItems": 3]]) { _, new in new })
@@ -108,12 +74,15 @@ enum IPCFailure: Error { case unpaired, IO }
 
 func callApp(_ tool: String, _ arguments: [String: Value]) async throws -> Data {
     let env = ProcessInfo.processInfo.environment
-    guard let path = env["FOXIUM_SOCKET"], let token = env["FOXIUM_TOKEN"] else { throw IPCFailure.unpaired }
+    let file = URL.applicationSupportDirectory.appending(path: "Foxium/mcp.json")
+    let saved = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))) ?? [:]
+    guard let path = env["FOXIUM_SOCKET"] ?? saved["socket"],
+          let token = env["FOXIUM_TOKEN"] ?? saved["token"] else { throw IPCFailure.unpaired }
     var message = arguments
     message["token"] = .string(token)
     message["tool"] = .string(tool)
     let data = try JSONEncoder().encode(message)
-    guard data.count < 32768 else { throw IPCFailure.IO }
+    guard data.count < 262144 else { throw IPCFailure.IO }
 
     let connection = NWConnection(to: .unix(path: path), using: NWParameters(tls: nil, tcp: NWProtocolTCP.Options()))
     return try await withTaskCancellationHandler {
@@ -161,7 +130,7 @@ final class IPCExchange: @unchecked Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { bytes, _, complete, error in
             if let error { self.finish(.failure(error)); return }
             self.reply.append(bytes ?? Data())
-            if self.reply.count > 65536 { self.finish(.failure(IPCFailure.IO)); return }
+            if self.reply.count > 4_194_304 { self.finish(.failure(IPCFailure.IO)); return }
             if let end = self.reply.firstIndex(of: 10) { self.finish(.success(Data(self.reply[..<end]))) }
             else if complete { self.finish(.failure(IPCFailure.IO)) }
             else { self.read() }

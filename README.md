@@ -36,7 +36,7 @@ La numeración sigue el plan de implementación de Foxium, que adelantó la plac
 | **18. Montaje** | Alineación por eje, articulaciones de giro y deslizamiento con límites y medición de interferencias. | Ver 18.1. |
 | **18.1. Simulación** | Trenes planos de engranajes externos, rodamientos, giros y deslizamientos en Metal. | Dinámica de contacto, fuerzas, ejes inclinados y acoplamiento de ruedas solidarias en un mismo eje. |
 | **19 y 19.1. Planos técnicos** | Tres proyecciones, líneas ocultas, cotas exteriores con tolerancia simétrica, diámetro seleccionable en planta, sección XZ desplazable, PDF A0 a A4 y DXF de una vista. | Cotas asociativas, tolerancias individuales y geométricas, ejes, detalles ampliados y cortes en otros planos. Validar el intercambio en CAD/CAM externo. |
-| **20. Asistente local** | Apple Intelligence propone una caja, cilindro o perforación pasante XY. Previsualización y aprobación en el inspector. | Edición general, conversación, imágenes y solicitudes con varias operaciones. |
+| **20. Asistente** | Chat con ChatGPT, Claude o Apple Intelligence. Propone hasta 60 operaciones juntas de un catálogo de 42, con vista previa, aprobación y deshacer. Corrige solo las propuestas que el motor rechaza. Apple Intelligence se limita a una caja, cilindro o perforación pasante XY por mensaje. | Verificar respuestas reales de ChatGPT y Claude. Imágenes, planos PDF, articulaciones e historial persistente. |
 | **21. Restricciones** | Puntos fijos, longitudes fijas combinables con reglas de dirección e igualdad de cuerdas con referencia editable. Grados de libertad locales en perfiles rectos y detección de reglas dependientes o incompatibles, con los segmentos implicados. | Solución simultánea general, ecuaciones y splines. Incluir arcos y reglas relativas en el recuento. Probar el panel a mano. |
 | **22. Componentes** | Inventario de cuerpos visibles con material y masa, exportación CSV por instancia y vista explosionada que no altera el documento. | Agrupar por referencia de pieza, subensamblajes y colisiones dinámicas. Probar a mano la vista explosionada. |
 | **23. Chapa** | Uno o dos pliegues de 1° a 179°, cada uno con sentido, radio y factor K. Rechazo de tramos que se tocan o se cruzan. Desarrollo y perímetro de corte DXF. | Más de dos pliegues, alivios, marcas de pliegue en el DXF y desarrollo tras operaciones posteriores. Abrir el DXF en un lector externo. |
@@ -120,7 +120,7 @@ Para probar, dibuja una L con los pares U y V `(0,0), (60,0), (60,10), (20,10), 
 * **Plantilla** está disponible al empezar un perfil vacío. **Dirección** orienta la cuerda respecto a U y la deja rígida. **Arco** admite de −180° a 180°. El valor cero traza una recta. **Añadir hueco** permite hasta 32 aberturas circulares separadas, completamente interiores.
 * Para una revolución, dibuja un perfil libre a la derecha del eje V en un plano principal. Selecciónalo y usa **Boceto → Revolución alrededor de V**. Para extruirlo, **Extruir → Ambos sentidos** permite dos distancias independientes.
 * **Transformar → Simetría** conserva el cuerpo original. **Transformar → Patrón de agujeros y avellanado** distribuye hasta 64 centros alrededor de U y V. El patrón circular recorre una vuelta completa. Para un solo avellanado usa una columna y una fila. Revisa holguras y profundidad según la tornillería elegida. El avellanado toma la cota máxima del cuerpo, por lo que requiere una cara plana en ese extremo.
-* **Asistente** usa el modelo local de Apple Intelligence cuando está disponible. Prueba «Crea una caja de 60 mm de ancho, 40 mm de largo y 10 mm de altura». Comprueba las medidas generadas y pulsa **Aplicar** o **Cancelar**. La prueba opcional del modelo se activa con `FOXIUM_TEST_AI=1 scripts/build-app.sh --test`.
+* **Asistente** abre el chat en el panel derecho. Consulta [Diseñar con el asistente](#diseñar-con-el-asistente). La prueba opcional del modelo se activa con `FOXIUM_TEST_AI=1 scripts/build-app.sh --test`.
 
 **Compatibilidad.** Foxium abre documentos v1, v2, v3 y v4. Al guardar escribe v4, que añade el material físico y el segundo pliegue. Las versiones anteriores rechazan los documentos v4. Conserva una copia del original si necesitas abrirlo con la aplicación anterior.
 
@@ -168,17 +168,49 @@ En **Detalles** (icono de cubo transparente) puedes modificar un cuerpo a la vez
 
 Usa **Previsualizar** y **Aplicar**. Puedes cambiar la medida desde **Historial** o deshacer con ⌘Z. Si una operación falla, se conserva el modelo anterior. Las caras y aristas se guardan por número dentro del cuerpo de entrada. Al editar operaciones anteriores que alteran su topología, revisa que el detalle siga sobre la cara o arista deseada.
 
+## Diseñar con el asistente
+
+Pulsa **Asistente**, elige un proveedor y conéctalo en los ajustes del chat.
+
+| Proveedor | Conexión | Coste |
+|---|---|---|
+| ChatGPT | Inicio de sesión en el navegador mediante Codex. Foxium usa el de `ChatGPT.app` o el que elijas. Si el navegador no vuelve a Foxium, pulsa **Usar código**. | Según tu plan |
+| Claude | Inicio de sesión en la página de Claude mediante tu Claude Code, versión 2.1.358 o posterior | Según tu plan |
+| Claude (API) | Clave personal de la API de Anthropic, guardada en el Llavero | Facturación por consumo |
+| Apple Intelligence | Modelo local, sin cuenta | Ninguno |
+
+Prueba «Crea una placa de 80 × 50 × 10 mm con cuatro agujeros», responde a las medidas que falten y revisa el resultado en el visor. **Aplicar** añade todas las operaciones y `⌘Z` las deshace juntas. Cada propuesta caduca a los dos minutos y se descarta si cambia la pieza. Solo puede haber una propuesta pendiente, sea del chat o de MCP.
+
+La conversación se conserva al ocultar el panel y se borra al cambiar de documento o cerrar la app. Antes del primer envío a cada proveedor externo, Foxium pide confirmación. Envía los mensajes, las operaciones, las medidas y la selección. No envía el archivo ni su nombre.
+
+Puedes pedir un objeto completo, por ejemplo «diseña un soporte para el móvil» o «hazme una polea con cinco radios». El asistente elige medidas razonables y te dice cuáles. Dispone de primitivas, perfiles con arcos y huecos, revolución, transición, barrido, relieves, patrones, booleanas, engranajes, rodamientos, tornillería, chapa, materiales y edición o borrado de lo existente. No crea roscas a medida, texto, superficies libres ni articulaciones. Si el motor rechaza una propuesta, el modelo recibe el motivo y tiene dos intentos más, que cuentan en tu consumo.
+
+**Con tu suscripción de Claude**, elige **Claude** y pulsa **Iniciar sesión…**. Foxium ejecuta sin modificar el Claude Code que ya tienes instalado, en `~/.local/bin`, Homebrew o la extensión de VS Code. Claude Code abre el navegador, guarda la cuenta y responde. Foxium no ve ninguna credencial. Anthropic [no permite](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) que otras apps ofrezcan su propio acceso con Claude.ai ni intermedien las credenciales. Antes de distribuir Foxium a otras personas con esta función, revisa esas condiciones o consulta a Anthropic.
+
+El catálogo y su guía están en `app/OperationCatalog.swift`. El helper MCP compila el mismo archivo.
+
+Codex se ejecuta con una configuración propia en `~/Library/Application Support/Foxium/Codex`, sin acceso a la terminal, a tus archivos ni a tus herramientas personales. Claude Code tiene la suya en `~/Library/Application Support/Foxium/Claude`, sin herramientas, y usa el modelo predeterminado de tu plan. Claude (API) usa `claude-opus-5-6`, que exige una retención de datos de 30 días. Una organización con retención cero recibirá un error.
+
 ## Conectar un cliente MCP
 
-En Foxium usa **MCP → Autorizar documento actual** y **Copiar variables de conexión**. Las variables contienen las credenciales de una sesión local. Pásalas al entorno del helper `Foxium.app/Contents/Helpers/foxium-mcp-server` en tu cliente stdio. Por ejemplo, en una sesión de terminal privada, exporta `FOXIUM_SOCKET` y `FOXIUM_TOKEN` con los valores copiados y registra el helper con Codex mediante `env_vars`:
+Registra el servidor una sola vez. En Foxium usa **MCP → Copiar comando para Claude Code** y pega el comando en la terminal:
+
+```sh
+claude mcp add --scope user foxium -- '/ruta/absoluta/Foxium.app/Contents/Helpers/foxium-mcp-server'
+```
+
+Para Codex, añade esto a `~/.codex/config.toml`. Otros clientes stdio usan la misma ruta como comando, sin argumentos.
 
 ```toml
 [mcp_servers.foxium]
 command = "/ruta/absoluta/Foxium.app/Contents/Helpers/foxium-mcp-server"
-env_vars = ["FOXIUM_SOCKET", "FOXIUM_TOKEN"]
 ```
 
-La sesión autoriza el documento activo durante un máximo de 30 minutos y 20 llamadas. Cambiar de documento o usar **Revocar sesión** invalida el acceso. Cada propuesta puede incluir hasta 15 operaciones y caduca a los dos minutos. Foxium muestra la previsualización y pide aprobación en la app. Para exportar, Foxium indica el número de cuerpo y el formato, abre el selector de destino y vuelve a comprobar la autorización al cerrarlo. La selección del editor se conserva.
+Después, cada vez que quieras diseñar, usa **MCP → Autorizar documento actual** y pide la pieza en el cliente. Si la sesión caduca, vuelve a autorizar. No hace falta reiniciar el cliente. Si mueves `Foxium.app`, registra la ruta nueva.
+
+Foxium guarda las credenciales de la sesión en `~/Library/Application Support/Foxium/mcp.json`, legible solo por tu usuario, y borra el archivo al revocar. El helper lo lee en cada llamada. Las variables `FOXIUM_SOCKET` y `FOXIUM_TOKEN` siguen disponibles y tienen prioridad.
+
+La sesión autoriza el documento activo durante un máximo de 30 minutos y 200 llamadas. Cambiar de documento o usar **Revocar sesión** invalida el acceso. Cada propuesta puede incluir hasta 60 operaciones y caduca a los dos minutos. Foxium muestra la previsualización y pide aprobación en la app. Para exportar, Foxium indica el número de cuerpo y el formato, abre el selector de destino y vuelve a comprobar la autorización al cerrarlo. La selección del editor se conserva.
 
 Con un cliente conectado, prueba «Crea una placa de 80 × 50 × 10 mm con cuatro agujeros pasantes Ø6 mm, con los centros a 10 mm de los bordes». El volumen esperado es 38 869.03 mm³. La prueba con Codex usa las operaciones de `tests/plate.json`. También admite `transform`, con desplazamientos `dxMm`, `dyMm`, `dzMm`, eje `axis` (X, Y o Z), giro `degrees` y opción `copy`. Las operaciones `union`, `intersect` y `subtract` reciben `target` y `tool`.
 

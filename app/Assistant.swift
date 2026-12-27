@@ -1,5 +1,5 @@
+import Foundation
 import FoundationModels
-import SwiftUI
 
 @Generable
 enum PartRequest {
@@ -51,47 +51,49 @@ struct PartProposal {
     }
 }
 
-struct AssistantSheet: View {
-    let bodyID: UUID?
-    let propose: (Feature) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var prompt = ""
-    @State private var generating = false
-    @State private var issue: String?
+@MainActor
+final class AppleProvider: ChatProvider {
+    private(set) var connection = ChatConnection.checking { didSet { if connection != oldValue { onConnectionChange?() } } }
+    var onConnectionChange: (() -> Void)?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Asistente local", systemImage: "sparkles").font(.headline)
-            Text("Crea una caja, un cilindro o una perforación pasante en XY sobre el cuerpo seleccionado. Revisa las medidas en el inspector antes de aplicar.")
-            if SystemLanguageModel.default.isAvailable {
-                TextField("Ej. Caja de 60 × 40 × 10 mm", text: $prompt, axis: .vertical)
-                    .lineLimit(3...6).textFieldStyle(.roundedBorder).disabled(generating)
-            } else {
-                Text("El modelo local de Apple Intelligence no está disponible. Comprueba su activación y descarga en Ajustes del Sistema.").foregroundStyle(.secondary)
+    func check() async {
+        connection = SystemLanguageModel.default.isAvailable ? .connected("En este Mac")
+            : .unavailable("El modelo local no está disponible. Actívalo en Ajustes del Sistema → Apple Intelligence.")
+    }
+
+    // There is no account to close.
+    func disconnect() async {}
+
+    func respond(to request: ChatRequest, onText: @escaping @MainActor (String, Int) -> Void) async throws -> ChatResponse {
+        await check()
+        if case .unavailable(let reason) = connection { throw ChatFailure.other(reason) }
+        // Messages since the last proposal complete the missing dimensions.
+        let start = request.history.lastIndex {
+            $0.role == .assistant && (try? ChatResponse.decode($0.text))?.operations.isEmpty == false
+        }.map { $0 + 1 } ?? 0
+        let earlier = request.history[start...].filter { $0.role == .user }.suffix(3).map(\.text)
+        let proposal = try await PartProposal.request((earlier + [request.prompt]).joined(separator: "\n"))
+        try Task.checkCancellation()
+        let response = Self.response(to: proposal, body: request.body)
+        onText(response.message, response.operations.count)
+        return response
+    }
+
+    static func response(to proposal: PartProposal, body: UUID?) -> ChatResponse {
+        do {
+            let feature = try proposal.feature(body: body)
+            let fields: [String: Any]
+            switch feature.operation {
+            case .box(let x, let y, let z):
+                fields = ["type": "create_box", "widthMm": x, "lengthMm": y, "heightMm": z]
+            case .cylinder(let r, let h): fields = ["type": "create_cylinder", "radiusMm": r, "heightMm": h]
+            case .hole(let id, _, let x, let y, let d):
+                fields = ["type": "through_hole", "target": id.uuidString, "xMm": x, "yMm": y, "diameterMm": d, "axis": "+Z"]
+            default: throw ChatFailure.invalidResponse
             }
-            if let issue { Text(issue).foregroundStyle(.red) }
-            HStack {
-                if generating { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cerrar") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Preparar propuesta") { generating = true }.keyboardShortcut(.defaultAction)
-                    .disabled(generating || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || prompt.count > 500)
-            }
-        }
-        .padding(24).frame(width: 480)
-        .task(id: generating) {
-            guard generating else { return }
-            defer { generating = false }
-            issue = nil
-            do {
-                let proposal = try await PartProposal.request(prompt)
-                try Task.checkCancellation()
-                let feature = try proposal.feature(body: bodyID)
-                dismiss()
-                propose(feature)
-            } catch {
-                if !Task.isCancelled { issue = error.localizedDescription }
-            }
-        }
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            return ChatResponse(message: "He preparado \(feature.title). Revisa el resultado en el visor.",
+                                operations: [try JSONDecoder().decode(AgentOperation.self, from: data)])
+        } catch { return ChatResponse(message: error.localizedDescription, operations: []) }
     }
 }

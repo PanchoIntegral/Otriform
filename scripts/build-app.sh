@@ -37,7 +37,8 @@ if [[ "${1:-}" == "--test" ]]; then
     ctest --test-dir build/engine --output-on-failure
     build/engine/foxium-check "$staging"
     python3 tests/stl_check.py "$staging/plate.stl"
-    swiftc "${compile[@]}" -D FOXIUM_TEST tests/WorkspaceChecks.swift "${link[@]}" -o "$staging/workspace-check"
-    FOXIUM_TEST_HELPER="$bundle/Helpers/foxium-mcp-server" "$staging/workspace-check" "$staging/workspace.stl"
+    swiftc "${compile[@]}" -D FOXIUM_TEST tests/*.swift "${link[@]}" -o "$staging/workspace-check"
+    # Keeps the test session out of the real Application Support folder.
+    CFFIXED_USER_HOME="$staging" FOXIUM_TEST_HELPER="$bundle/Helpers/foxium-mcp-server" "$staging/workspace-check" "$staging/workspace.stl"
     python3 tests/stl_check.py "$staging/workspace.stl"
 fi

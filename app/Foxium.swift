@@ -38,6 +38,10 @@ final class Workspace: ObservableObject {
     private var previewRequest: UUID?
     @Published private(set) var pendingAgentPlan: UUID?
     private var candidate: Project?
+    @Published private(set) var chatPlan: ChatPlan?
+    var onChatPlanEnd: ((UUID, ChatPlan.Status) -> Void)?
+    var onDocumentReplaced: (() -> Void)?
+    var hasProposal: Bool { pendingAgentPlan != nil || chatPlan != nil }
     private let now: () -> Date
 
     init(now: @escaping () -> Date = Date.init) {
@@ -68,6 +72,7 @@ final class Workspace: ObservableObject {
     private func install(_ candidate: Project, _ output: [Body], select: UUID?) {
         clearFeaturePreview()
         if let plan = pendingAgentPlan { finishPlan(plan, "stale_revision") }
+        finishChatPlan(.stale)
         project = candidate
         bodies = output
         revision += 1
@@ -105,7 +110,7 @@ final class Workspace: ObservableObject {
     }
 
     func previewFeature(_ feature: Feature) {
-        guard !busy, pendingAgentPlan == nil else { return }
+        guard !busy, !hasProposal else { return }
         clearFeaturePreview()
         let request = UUID()
         previewOwner = feature.id
@@ -185,6 +190,7 @@ final class Workspace: ObservableObject {
         dirty = false
         undo.removeAll()
         redo.removeAll()
+        onDocumentReplaced?()
     }
 
     func open() {
@@ -422,6 +428,14 @@ struct EditFields: View {
             case .drill(let id, let pattern):
                 drilling(id,pattern)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+            case .pattern(let base, let tool, let pattern):
+                let binding = Binding(get: { pattern }, set: { operation = .pattern(base, tool, $0) })
+                Stepper("Repeticiones: \(pattern.count)", value: binding.count, in: 2...128)
+                TextField("Giro por repetición (°)", value: binding.step.degrees, format: .number)
+                TextField("Paso X (mm)", value: binding.step.x, format: .number)
+                TextField("Paso Y (mm)", value: binding.step.y, format: .number)
+                TextField("Paso Z (mm)", value: binding.step.z, format: .number)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .mirror(let id, let plane, let offset):
                 planePicker(plane) { .mirror(id,$0,offset) }
                 number("Desfase (mm)", offset) { .mirror(id,plane,$0) }
@@ -556,7 +570,8 @@ struct EditFields: View {
                     ForEach(RotationAxis.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
                 motionField("Giro (°)", id, motion, \.degrees)
-                Text("Giro alrededor del centro de cada cuerpo antes del desplazamiento.")
+                Text(motion.pivot.map { "Giro alrededor de (\($0.x.formatted()), \($0.y.formatted()), \($0.z.formatted())) antes del desplazamiento." }
+                     ?? "Giro alrededor del centro de cada cuerpo antes del desplazamiento.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .cut(let base, let tool), .common(let base, let tool), .fuse(let base, let tool):
@@ -611,7 +626,8 @@ private struct ToolLabel: LabelStyle {
 struct WorkspaceView: View {
     @ObservedObject var store: Workspace
     @State private var draft: Feature?
-    @State private var assistant = false
+    @StateObject private var chat: ChatSession
+    @State private var showChat = false
     @State private var partsReport: PartsReport?
     @State private var drawing = false
     @State private var simulating = false
@@ -630,6 +646,11 @@ struct WorkspaceView: View {
     @State private var showEdges = true
     @State private var showHistory = true
     @State private var showInspector = true
+
+    init(store: Workspace) {
+        self.store = store
+        _chat = StateObject(wrappedValue: ChatSession(store: store))
+    }
 
     private func orient(_ preset: String) {
         if preset == "Libre" && camera == preset { return }
@@ -752,6 +773,16 @@ struct WorkspaceView: View {
                     }
                     .padding(10)
                 }
+                if let plan = store.chatPlan {
+                    HStack {
+                        Text("Propuesta del asistente")
+                        Spacer()
+                        Button("Cancelar") { store.resolveChat(plan.id, approve: false) }
+                        Button("Aplicar") { store.resolveChat(plan.id, approve: true) }
+                            .disabled(store.busy)
+                    }
+                    .padding(10)
+                }
                 if store.featurePreview != nil {
                     HStack {
                         Text("Vista previa")
@@ -771,7 +802,9 @@ struct WorkspaceView: View {
                 .font(.caption).foregroundStyle(.secondary).padding(8)
             }
             .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
-            if showInspector { inspector }
+            // An unfinished edit needs the inspector; the chat comes back when it closes.
+            if showChat && draft == nil { ChatView(session: chat) }
+            else if showInspector { inspector }
         }
     }
 
@@ -806,13 +839,6 @@ struct WorkspaceView: View {
                 BarAnalysisView(feature: feature, material: part.material)
             }
         }
-        .sheet(isPresented: $assistant) {
-            AssistantSheet(bodyID: store.selectionIDs.count == 1 ? bodySelection?.id : nil) { feature in
-                draft = feature
-                showInspector = true
-                store.previewFeature(feature)
-            }
-        }
         .sheet(item: $polygonEditor) { feature in
             if case .polygon(let profile) = feature.operation {
                 PolygonEditor(store: store, feature: feature, profile: profile, triangles: faceTriangles)
@@ -826,7 +852,7 @@ struct WorkspaceView: View {
     }
 
     private var canSimulate: Bool {
-        draft == nil && !store.busy && store.featurePreview == nil && store.pendingAgentPlan == nil &&
+        draft == nil && !store.busy && store.featurePreview == nil && !store.hasProposal &&
             store.bodies.contains { $0.motion != nil }
     }
 
@@ -843,7 +869,7 @@ struct WorkspaceView: View {
                 } else if let feature = draft ?? selection {
                     Text(feature.title).font(.headline)
                     EditFields(feature: feature, bodies: store.bodies,
-                               canPreview: store.pendingAgentPlan == nil,
+                               canPreview: !store.hasProposal,
                                preview: store.previewFeature,
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) }) { edited in
                         if case .polygon = edited.operation { openProfile(edited) }
@@ -900,10 +926,21 @@ struct WorkspaceView: View {
                 } else {
                     Button("Autorizar documento actual") { store.startAgent() }
                 }
+                Divider()
+                let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/foxium-mcp-server").path
+                Button("Copiar comando para Claude Code") {
+                    let quoted = "'" + helper.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("claude mcp add --scope user foxium -- \(quoted)", forType: .string)
+                }
+                .disabled(!FileManager.default.isExecutableFile(atPath: helper))
             }
             Divider().frame(height: 28)
-            Button("Asistente", systemImage: "sparkles") { assistant = true }
-                .disabled(store.busy || store.pendingAgentPlan != nil || draft != nil)
+            Button("Asistente", systemImage: "sparkles") {
+                draft = nil
+                showChat.toggle()
+            }
+            .accessibilityValue(showChat ? "Visible" : "Oculto")
             Menu("Crear", systemImage: "plus") {
                 Button("Chapa plegada…") { draft = Feature(operation:.bend(SheetBend())) }
                 Menu("Componentes mecánicos") {
@@ -1009,7 +1046,7 @@ struct WorkspaceView: View {
                 Button("Simular mecanismo…") { simulating = true }
                     .disabled(!canSimulate)
                 Button("Vista explosionada…") { exploding = true }
-                    .disabled(store.bodies.isEmpty || draft != nil || store.busy || store.featurePreview != nil || store.pendingAgentPlan != nil)
+                    .disabled(store.bodies.isEmpty || draft != nil || store.busy || store.featurePreview != nil || store.hasProposal)
                 Divider()
                 Toggle("Historial", isOn: $showHistory)
                 Toggle("Inspector", isOn: $showInspector)
@@ -1181,9 +1218,92 @@ extension Workspace {
         }
         if pendingAgentPlan == id {
             pendingAgentPlan = nil
-            candidate = nil
-            if preview != nil { preview = nil; meshRevision += 1 }
+            clearProposal()
         }
+    }
+
+    private func clearProposal() {
+        candidate = nil
+        if preview != nil { preview = nil; meshRevision += 1 }
+    }
+
+    private func evaluate(_ operations: [AgentOperation]) async throws -> (Project, Result<[Body], Error>) {
+        let draft = try project.applying(operations)
+        busy = true
+        defer { busy = false }
+        return await withCheckedContinuation { continuation in
+            Kernel.queue.async { continuation.resume(returning: (draft, Result { try Kernel.bodies(draft) })) }
+        }
+    }
+
+    private func commit(_ candidate: Project, _ output: [Body]) {
+        undo.append(project)
+        if undo.count > 20 { undo.removeFirst() }
+        redo.removeAll()
+        install(candidate, output, select: output.last?.id)
+        dirty = true
+    }
+
+    private var proposalChanges: [String] {
+        guard let candidate else { return [] }
+        let kept = Set(candidate.features.map(\.id))
+        let removed = project.features.filter { !kept.contains($0.id) }.map { "Eliminar · \($0.title)" }
+        return removed + candidate.features.filter { feature in
+            guard let old = project.features.first(where: { $0.id == feature.id }) else { return true }
+            return old.operation != feature.operation || old.material != feature.material || old.finish != feature.finish
+        }.map { feature in
+            let values = feature.agentView.parameters.sorted { $0.key < $1.key }
+                .map { "\($0.key) = \($0.value.formatted(.number.grouping(.never).precision(.fractionLength(0...3))))" }
+            return ([feature.title] + (values.isEmpty ? [] : [values.joined(separator: ", ")])
+                    + [feature.material?.name, feature.finish?.rawValue].compactMap { $0 }).joined(separator: " · ")
+        }
+    }
+
+    var chatSnapshot: ChatSnapshot {
+        ChatSnapshot(document: project.documentId, revision: revision, selection: selectionIDs, face: face, edge: edge)
+    }
+
+    /// Checks the operations and shows the result in the viewport. Returns the changes as readable lines.
+    func proposeChat(_ operations: [AgentOperation], from snapshot: ChatSnapshot) async throws -> (plan: ChatPlan, changes: [String]) {
+        guard (1...OperationCatalog.maxOperations).contains(operations.count) else {
+            throw CADFailure.message("Una propuesta admite entre 1 y \(OperationCatalog.maxOperations) operaciones.")
+        }
+        let stale = CADFailure.message("La pieza o la selección cambiaron mientras se preparaba la respuesta. Vuelve a pedirlo.")
+        guard snapshot == chatSnapshot else { throw stale }
+        guard !hasProposal, !busy else {
+            throw CADFailure.message("Hay otra propuesta o un cálculo en curso. Resuélvelo y vuelve a pedirlo.")
+        }
+        let (draft, result) = try await evaluate(operations)
+        try Task.checkCancellation()
+        guard snapshot == chatSnapshot, !hasProposal else { throw stale }
+        let output = try result.get()
+        let plan = ChatPlan(id: UUID(), revision: revision, expires: now().addingTimeInterval(120))
+        clearFeaturePreview()
+        candidate = draft
+        preview = output
+        meshRevision += 1
+        chatPlan = plan
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+            if self?.chatPlan == plan { self?.finishChatPlan(.expired) }
+        }
+        return (plan, proposalChanges)
+    }
+
+    func resolveChat(_ id: UUID, approve: Bool) {
+        guard let plan = chatPlan, plan.id == id else { return }
+        guard approve else { finishChatPlan(.discarded); return }
+        guard !busy else { return }
+        guard now() < plan.expires else { finishChatPlan(.expired); return }
+        guard plan.revision == revision, let candidate, let preview else { finishChatPlan(.stale); return }
+        finishChatPlan(.applied)
+        commit(candidate, preview)
+    }
+
+    private func finishChatPlan(_ status: ChatPlan.Status) {
+        guard let plan = chatPlan else { return }
+        chatPlan = nil
+        clearProposal()
+        onChatPlanEnd?(plan.id, status)
     }
 
     func resolveAgent(approve: Bool) {
@@ -1195,18 +1315,10 @@ extension Workspace {
             finishPlan(id, "expired")
             return
         }
-        if let candidate, preview != nil {
-            let changes = candidate.features.filter { feature in
-                guard let old = project.features.first(where: { $0.id == feature.id }) else { return true }
-                return old.agentView.parameters != feature.agentView.parameters
-            }.map { feature in
-                let values = feature.agentView.parameters.sorted { $0.key < $1.key }
-                    .map { "\($0.key) = \($0.value)" }.joined(separator: ", ")
-                return "\(feature.title) · \(values)"
-            }
+        if candidate != nil, preview != nil {
             let alert = NSAlert()
             alert.messageText = "¿Aplicar la propuesta MCP?"
-            alert.informativeText = changes.joined(separator: "\n")
+            alert.informativeText = proposalChanges.joined(separator: "\n")
             alert.addButton(withTitle: "Aplicar")
             alert.addButton(withTitle: "Volver")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -1232,12 +1344,8 @@ extension Workspace {
             return
         }
         guard let candidate, let preview else { return }
-        undo.append(project)
-        if undo.count > 20 { undo.removeFirst() }
-        redo.removeAll()
         finishPlan(id, "applied")
-        install(candidate, preview, select: preview.last?.id)
-        dirty = true
+        commit(candidate, preview)
     }
 
     func agentCall(_ request: AgentRequest) async -> AgentReply {
@@ -1246,7 +1354,7 @@ extension Workspace {
               session.document == project.documentId,
               request.documentId == project.documentId || (request.tool == "get_document_summary" && request.documentId == nil)
         else { return AgentReply(error: "NOT_AUTHORIZED") }
-        guard session.calls < 20 else { return AgentReply(error: "LIMIT_EXCEEDED") }
+        guard session.calls < 200 else { return AgentReply(error: "LIMIT_EXCEEDED") }
         session.calls += 1
         if let id = pendingAgentPlan, let plan = session.plans[id], now() >= plan.expires {
             finishPlan(id, "expired")
@@ -1257,7 +1365,7 @@ extension Workspace {
             return AgentReply(documentId: project.documentId, revision: revision, units: project.units,
                               bodyIds: bodies.map(\.id), features: project.features.map(\.agentView),
                               selectedBodyId: bodies.first { $0.id == selected }?.id,
-                              faceNumber: face.map { $0 + 1 }, edgeNumber: edge)
+                              faceNumber: face.map { $0 + 1 }, edgeNumber: edge, state: chatContext)
         case "list_features":
             return AgentReply(features: project.features.map(\.agentView))
         case "get_measurements", "validate_geometry":
@@ -1296,26 +1404,20 @@ extension Workspace {
                 return AgentReply(planId: repeated.id, status: repeated.status)
             }
             guard base == revision else { return AgentReply(error: "STALE_REVISION") }
-            guard pendingAgentPlan == nil, !busy else { return AgentReply(error: "BUSY") }
+            guard !hasProposal, !busy else { return AgentReply(error: "BUSY") }
             let id = UUID()
             let expiration = now().addingTimeInterval(120)
             if request.tool == "propose_design" {
-                guard (1...15).contains(operations.count) else { return AgentReply(error: "LIMIT_EXCEEDED") }
+                guard (1...OperationCatalog.maxOperations).contains(operations.count) else { return AgentReply(error: "LIMIT_EXCEEDED") }
                 do {
-                    let draft = try project.applying(operations)
-                    busy = true
-                    let result: Result<[Body], Error> = await withCheckedContinuation { continuation in
-                        Kernel.queue.async { continuation.resume(returning: Result { try Kernel.bodies(draft) }) }
-                    }
-                    busy = false
-                    guard self.session === session, revision == base, now() < session.expires, now() < expiration else {
+                    let (draft, result) = try await evaluate(operations)
+                    guard self.session === session, revision == base, !hasProposal, now() < session.expires, now() < expiration else {
                         return AgentReply(error: "STALE_OR_EXPIRED")
                     }
-                    candidate = draft
                     preview = try result.get()
+                    candidate = draft
                     meshRevision += 1
                 } catch {
-                    candidate = nil
                     return AgentReply(error: "INVALID_GEOMETRY · \(error.localizedDescription)")
                 }
             } else {

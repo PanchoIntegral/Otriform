@@ -30,6 +30,36 @@ struct AgentOperation: Codable, Equatable {
     let axis: String?
     let parameter: String?
     let valueMm: Double?
+    let radiusVMm: Double?
+    let topRadiusMm: Double?
+    let tubeRadiusMm: Double?
+    let reverseMm: Double?
+    let depthMm: Double?
+    let offsetMm: Double?
+    let gapMm: Double?
+    let countersinkMm: Double?
+    let pitchUMm: Double?
+    let pitchVMm: Double?
+    let columns: Int?
+    let rows: Int?
+    let count: Int?
+    let arcsDegrees: [Double]?
+    let holesMm: [[Double]]?
+    let pivotMm: [Double]?
+    let teeth: Int?
+    let moduleMm: Double?
+    let boreMm: Double?
+    let outerMm: Double?
+    let ballMm: Double?
+    let part: String?
+    let metric: Int?
+    let legsMm: [Double]?
+    let anglesDegrees: [Double]?
+    let kFactor: Double?
+    let materialName: String?
+    let densityGcm3: Double?
+    let youngGPa: Double?
+    let finish: String?
 }
 
 struct AgentRequest: Codable {
@@ -61,6 +91,7 @@ struct AgentReply: Codable {
     var fitsBuildVolume: Bool?
     var planId: UUID?
     var status: String?
+    var state: String?
 }
 
 struct AgentFeature: Codable {
@@ -140,6 +171,9 @@ extension Feature {
             parameters = values
         case .transform(_, let motion):
             parameters = ["dx": motion.x, "dy": motion.y, "dz": motion.z, "degrees" + motion.axis.rawValue: motion.degrees]
+        case .pattern(_, _, let r):
+            parameters = ["count": Double(r.count), "dx": r.step.x, "dy": r.step.y, "dz": r.step.z,
+                          "degrees" + r.step.axis.rawValue: r.step.degrees]
         case .cut, .fuse, .common, .imported: parameters = [:]
         }
         return AgentFeature(id: id, title: title, parameters: parameters)
@@ -163,6 +197,8 @@ final class AgentSession {
     let token = UUID().uuidString + UUID().uuidString
     let document: UUID
     let folder: URL
+    // The MCP helper reads this file on every call, so clients register once.
+    static let connectionFile = URL.applicationSupportDirectory.appending(path: "Foxium/mcp.json")
     var path: String { folder.appendingPathComponent("cad.sock").path }
     private let listener: NWListener
     var calls = 0
@@ -179,6 +215,15 @@ final class AgentSession {
         parameters.requiredLocalEndpoint = .unix(path: folder.appendingPathComponent("cad.sock").path)
         do {
             listener = try NWListener(using: parameters)
+            try FileManager.default.createDirectory(at: Self.connectionFile.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            let connection = try JSONEncoder().encode(["socket": folder.appendingPathComponent("cad.sock").path,
+                                                       "token": token])
+            try? FileManager.default.removeItem(at: Self.connectionFile)
+            guard FileManager.default.createFile(atPath: Self.connectionFile.path, contents: connection,
+                                                 attributes: [.posixPermissions: 0o600]) else {
+                throw CADFailure.message("No se pudo guardar la conexión MCP.")
+            }
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -194,6 +239,11 @@ final class AgentSession {
 
     func stop() {
         listener.cancel()
+        // Another Foxium instance may have authorized a newer session.
+        if let data = try? Data(contentsOf: Self.connectionFile),
+           (try? JSONDecoder().decode([String: String].self, from: data))?["token"] == token {
+            try? FileManager.default.removeItem(at: Self.connectionFile)
+        }
         try? FileManager.default.removeItem(at: folder)
     }
 
@@ -201,9 +251,9 @@ final class AgentSession {
         _ connection: NWConnection, data: Data,
         handler: @escaping @MainActor (AgentRequest) async -> AgentReply
     ) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 32768) { chunk, _, complete, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 262144) { chunk, _, complete, error in
             let bytes = data + (chunk ?? Data())
-            guard error == nil, bytes.count <= 32768 else { connection.cancel(); return }
+            guard error == nil, bytes.count <= 262144 else { connection.cancel(); return }
             guard let newline = bytes.firstIndex(of: 10) else {
                 if complete { connection.cancel() } else { receive(connection, data: bytes, handler: handler) }
                 return
@@ -218,113 +268,5 @@ final class AgentSession {
                 connection.send(content: data + Data([10]), completion: .contentProcessed { _ in connection.cancel() })
             }
         }
-    }
-}
-
-extension Project {
-    func applying(_ operations: [AgentOperation]) throws -> Project {
-        var result = self
-        var aliases: [String: UUID] = [:]
-        let invalid = CADFailure.message("Operación, parámetros o referencia no válidos.")
-        for item in operations {
-            let operation: Operation
-            switch item.type {
-            case "create_box":
-                guard let w = item.widthMm, let l = item.lengthMm, let h = item.heightMm else { throw invalid }
-                operation = .box(w, l, h)
-            case "create_cylinder":
-                guard let r = item.radiusMm, let h = item.heightMm else { throw invalid }
-                operation = .cylinder(r, h)
-            case "create_sketch", "create_polygon":
-                let plane: Plane
-                switch item.plane {
-                case "XY": plane = .xy
-                case "XZ": plane = .xz
-                case "YZ": plane = .yz
-                default: throw invalid
-                }
-                if item.type == "create_polygon" {
-                    guard let points = item.pointsMm, (3...128).contains(points.count),
-                          points.allSatisfy({ $0.count == 2 }) else { throw invalid }
-                    let vertices = points.map { SketchVertex(position: SIMD2($0[0], $0[1])) }
-                    operation = .polygon(PolygonSketch(plane: plane, vertices: vertices))
-                    break
-                }
-                guard let u = item.xMm, let v = item.yMm else { throw invalid }
-                if item.profile == "circle", let r = item.radiusMm {
-                    operation = .sketch(plane, true, u, v, r, 0)
-                } else if item.profile == "rectangle", let w = item.widthMm, let l = item.lengthMm {
-                    operation = .sketch(plane, false, u, v, w, l)
-                } else { throw invalid }
-            case "extrude":
-                guard let target = item.target, let id = aliases[target] ?? UUID(uuidString: target),
-                      let height = item.heightMm else { throw invalid }
-                operation = .extrude(id, height)
-            case "fillet", "chamfer", "shell":
-                guard let kind = DetailKind(rawValue: item.type),
-                      let target = item.target, let id = aliases[target] ?? UUID(uuidString: target),
-                      item.faceNumber != 0, item.edgeNumber != 0 else { throw invalid }
-                let face = item.faceNumber ?? 0, edge = item.edgeNumber ?? 0
-                let scopes = [face > 0, edge > 0, item.allEdges == true]
-                guard scopes.filter({ $0 }).count == 1, kind != .shell || face > 0 else { throw invalid }
-                let size = kind == .shell ? item.thicknessMm : kind == .fillet ? item.radiusMm : item.distanceMm
-                guard let size else { throw invalid }
-                operation = .detail(id, Detail(kind: kind, face: face, edge: edge), size)
-            case "transform":
-                guard let target = item.target, let id = aliases[target] ?? UUID(uuidString: target),
-                      let x = item.dxMm, let y = item.dyMm, let z = item.dzMm,
-                      let axis = RotationAxis(rawValue: item.axis ?? ""),
-                      let degrees = item.degrees, let copy = item.copy else { throw invalid }
-                operation = .transform(id, Placement(x: x, y: y, z: z, axis: axis, degrees: degrees, copy: copy))
-            case "subtract", "union", "intersect":
-                guard let target = item.target, let id = aliases[target] ?? UUID(uuidString: target),
-                      let tool = item.tool, let toolId = aliases[tool] ?? UUID(uuidString: tool) else { throw invalid }
-                switch item.type {
-                case "union": operation = .fuse(id, toolId)
-                case "intersect": operation = .common(id, toolId)
-                default: operation = .cut(id, toolId)
-                }
-            case "through_hole":
-                guard let target = item.target, let id = aliases[target] ?? UUID(uuidString: target),
-                      let x = item.xMm, let y = item.yMm, let d = item.diameterMm else { throw invalid }
-                let plane: Plane
-                switch item.axis {
-                case "+Z": plane = .xy
-                case "+Y": plane = .xz
-                case "+X": plane = .yz
-                default: throw invalid
-                }
-                operation = .hole(id, plane, x, y, d)
-            case "set_parameter":
-                guard let id = item.featureId, let value = item.valueMm,
-                      let index = result.features.firstIndex(where: { $0.id == id }) else { throw invalid }
-                let original = result.features[index].operation
-                switch (original, item.parameter) {
-                case (.box(_, let y, let z), "width"): operation = .box(value, y, z)
-                case (.box(let x, _, let z), "length"): operation = .box(x, value, z)
-                case (.box(let x, let y, _), "height"): operation = .box(x, y, value)
-                case (.cylinder(_, let h), "radius"): operation = .cylinder(value, h)
-                case (.cylinder(let r, _), "height"): operation = .cylinder(r, value)
-                case (.detail(let target, let detail, _), let name):
-                    guard name == detail.kind.parameterName else { throw invalid }
-                    operation = .detail(target, detail, value)
-                case (.extrude(let sketch, _), "height"): operation = .extrude(sketch, value)
-                case (.hole(let target, let plane, let u, let v, _), "diameter"):
-                    operation = .hole(target, plane, u, v, value)
-                default: throw invalid
-                }
-                result.features[index].operation = operation
-                continue
-            default: throw invalid
-            }
-            let feature = Feature(operation: operation)
-            if let alias = item.resultRef {
-                guard !alias.isEmpty, alias.count <= 64, aliases[alias] == nil,
-                      UUID(uuidString: alias) == nil else { throw invalid }
-                aliases[alias] = feature.id
-            }
-            result.features.append(feature)
-        }
-        return result
     }
 }

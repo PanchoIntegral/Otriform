@@ -25,6 +25,31 @@ struct Placement: Codable, Equatable {
     var axis = RotationAxis.z
     var degrees = 0.0
     var copy = false
+    /// Turns around this point instead of the center of the body.
+    var pivot: SIMD3<Double>?
+
+    /// The same motion written as a turn around `center` and a shift, which is what the engine takes.
+    func resolved(about center: SIMD3<Double>) -> Placement {
+        guard let pivot else { return self }
+        var direction = SIMD3<Double>.zero
+        direction[Int(axis.index)] = 1
+        let arm = center - pivot
+        let shift = simd_quatd(angle: degrees.remainder(dividingBy: 360) * .pi / 180, axis: direction).act(arm) - arm
+        return Placement(x: x + shift.x, y: y + shift.y, z: z + shift.z, axis: axis, degrees: degrees, copy: copy)
+    }
+}
+
+/// Repeats a tool body and joins it to a base or cuts it from it.
+struct Repetition: Codable, Equatable {
+    /// Total, including the tool where it already is.
+    var count = 4
+    var step = Placement()
+    var subtract = false
+
+    func placement(_ i: Int) -> Placement {
+        let n = Double(i)
+        return Placement(x: n*step.x, y: n*step.y, z: n*step.z, axis: step.axis, degrees: n*step.degrees, pivot: step.pivot)
+    }
 }
 
 enum Finish: String, Codable, CaseIterable {
@@ -117,6 +142,7 @@ enum Operation: Codable, Equatable {
     case hole(UUID, Plane, Double, Double, Double)
     case transform(UUID, Placement)
     case detail(UUID, Detail, Double)
+    case pattern(UUID, UUID, Repetition)
     case fuse(UUID, UUID)
     case common(UUID, UUID)
     case cut(UUID, UUID)
@@ -153,6 +179,7 @@ struct Feature: Codable, Identifiable {
         case .hole: "Perforación"
         case .detail(_, let detail, _): detail.kind.title
         case .transform(_, let motion): motion.copy ? "Duplicar" : "Transformar"
+        case .pattern(_, _, let r): "Patrón de \(r.subtract ? "cortes" : "cuerpos") · \(r.count)"
         case .fuse: "Unión"
         case .common: "Intersección"
         case .cut: "Resta"
@@ -162,7 +189,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 4 // 4 adds materials, which older builds would drop on save
+    static let currentVersion = 5 // 5 adds rotation pivots, which older builds would drop on save
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -288,7 +315,7 @@ enum Kernel {
     }
 
     private static func evaluate(_ project: Project) throws -> (shapes: [UUID: Shape], visible: [UUID], motions: [UUID: KinematicMotion]) {
-        guard (1...Project.currentVersion).contains(project.schemaVersion), project.units == "mm", project.features.count <= 128 else {
+        guard (1...Project.currentVersion).contains(project.schemaVersion), project.units == "mm", project.features.count <= 512 else {
             throw CADFailure.message("Versión, unidades o cantidad de operaciones incompatibles.")
         }
         var shapes: [UUID: Shape] = [:]
@@ -472,7 +499,30 @@ enum Kernel {
                         pointer = fx_edges(base, detail.face, detail.edge, detail.kind == .chamfer ? 1 : 0, size, &error)
                     }
                     visible.removeAll { $0 == id }
-                case .transform(let id, let motion):
+                case .pattern(let base, let tool, let pattern):
+                    guard base != tool else { throw CADFailure.message("Selecciona dos cuerpos distintos.") }
+                    guard (2...128).contains(pattern.count) else { throw CADFailure.message("Usa entre 2 y 128 repeticiones.") }
+                    let origin = try input(base), part = try input(tool)
+                    let middle = try center(part)
+                    var result: Shape?
+                    for i in 0..<pattern.count {
+                        let move = pattern.placement(i).resolved(about: middle)
+                        guard let copy = fx_transform(part, move.x, move.y, move.z, move.axis.index, move.degrees, &error)
+                        else { throw failure(&error) }
+                        let placed = Shape(copy)
+                        let next = withExtendedLifetime((result, placed)) {
+                            pattern.subtract ? fx_cut(result?.pointer ?? origin, placed.pointer, &error)
+                                : fx_fuse(result?.pointer ?? origin, placed.pointer, &error)
+                        }
+                        guard let next else { throw CADFailure.message("Repetición \(i + 1): \(failure(&error).localizedDescription)") }
+                        result = Shape(next)
+                    }
+                    shapes[feature.id] = result
+                    visible.removeAll { $0 == base || $0 == tool }
+                    visible.append(feature.id)
+                    continue
+                case .transform(let id, let requested):
+                    let motion = try requested.pivot == nil ? requested : requested.resolved(about: center(input(id)))
                     pointer = fx_transform(try input(id), motion.x, motion.y, motion.z,
                                            motion.axis.index, motion.degrees, &error)
                     if motion.axis == .z || motion.degrees == 0 {
@@ -524,14 +574,18 @@ enum Kernel {
             switch feature.operation {
             case .polygon(let profile): source = profile.support?.body
             case .transmission(_,let id,_), .joint(_,let id,_), .press(let id, _, _), .mate(_, let id, _, _), .drill(let id, _), .mirror(let id, _, _), .relief(let id, _, _),
-                 .detail(let id, _, _), .transform(let id, _), .hole(let id, _, _, _, _), .cut(let id, _),
+                 .detail(let id, _, _), .transform(let id, _), .hole(let id, _, _, _, _), .cut(let id, _), .pattern(let id, _, _),
                  .fuse(let id, _), .common(let id, _): source = id
             default: source = nil
             }
             finishes[feature.id] = feature.finish ?? source.flatMap { finishes[$0] }
             var inherited = source.flatMap { materials[$0] }
             // A union of different materials has no single density, so it needs an explicit one.
-            if case .fuse(_, let tool) = feature.operation, materials[tool] != inherited { inherited = nil }
+            switch feature.operation {
+            case .fuse(_, let tool): if materials[tool] != inherited { inherited = nil }
+            case .pattern(_, let tool, let pattern): if !pattern.subtract, materials[tool] != inherited { inherited = nil }
+            default: break
+            }
             materials[feature.id] = feature.material ?? inherited
         }
         return try evaluated.visible.map { id in

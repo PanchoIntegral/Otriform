@@ -1,0 +1,87 @@
+import Foundation
+
+enum ChatProviderKind: String, CaseIterable, Identifiable {
+    case chatGPT = "ChatGPT", claude = "Claude", claudeKey = "Claude (API)", apple = "Apple Intelligence"
+    var id: Self { self }
+    var isExternal: Bool { self != .apple }
+}
+
+/// One finished message as the model sees it. Assistant text is the JSON it answered with.
+struct ChatTurn: Codable, Equatable {
+    enum Role: String, Codable { case user, assistant }
+    let role: Role
+    let text: String
+}
+
+struct ChatRequest {
+    /// Previous messages, oldest first, without the current one.
+    let history: [ChatTurn]
+    let prompt: String
+    /// CAD state as JSON, from `Workspace.chatContext`.
+    let context: String
+    let body: UUID?
+}
+
+struct ChatResponse: Codable, Equatable {
+    let message: String
+    let operations: [AgentOperation]
+}
+
+enum ChatConnection: Equatable {
+    case checking
+    case disconnected
+    case connecting
+    /// The text describes the account, never a credential.
+    case connected(String)
+    case unavailable(String)
+}
+
+enum ChatFailure: LocalizedError, Equatable {
+    case notConnected, invalidCredentials, limitReached, overloaded, offline, refused, invalidResponse
+    /// The model kept writing without end. The text says how.
+    case runaway(String)
+    case other(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConnected: "Conecta el proveedor en los ajustes del asistente."
+        case .invalidCredentials: "El proveedor rechazó las credenciales. Vuelve a conectar la cuenta."
+        case .limitReached: "Alcanzaste el límite de uso del proveedor. Espera o revisa tu plan."
+        case .overloaded: "El proveedor está saturado. Inténtalo de nuevo en unos minutos."
+        case .offline: "No hay conexión con el proveedor. Comprueba la red."
+        case .refused: "El proveedor no respondió a esta solicitud. Prueba a reformularla."
+        case .invalidResponse: "La respuesta llegó incompleta o con un formato no válido. Inténtalo de nuevo."
+        case .runaway(let how): "La respuesta no terminaba (\(how)) y Foxium la detuvo. Vuelve a pedirla o divide el diseño en partes."
+        case .other(let text): text
+        }
+    }
+}
+
+@MainActor
+protocol ChatProvider: AnyObject {
+    var connection: ChatConnection { get }
+    /// Called on every `connection` change.
+    var onConnectionChange: (() -> Void)? { get set }
+    /// Reads the real state of the account and updates `connection`.
+    func check() async
+    func disconnect() async
+    /// `onText` receives the whole visible message so far, not a delta, and how many operations have started.
+    /// Cancelling the surrounding task stops the generation and throws `CancellationError`.
+    func respond(to request: ChatRequest, onText: @escaping @MainActor (String, Int) -> Void) async throws -> ChatResponse
+}
+
+/// What an answer was computed against. A mismatch makes its operations obsolete.
+struct ChatSnapshot: Equatable {
+    let document: UUID
+    let revision: Int
+    let selection: [UUID]
+    let face: UInt32?
+    let edge: UInt32?
+}
+
+struct ChatPlan: Equatable {
+    enum Status: Equatable { case applied, discarded, expired, stale }
+    let id: UUID
+    let revision: Int
+    let expires: Date
+}

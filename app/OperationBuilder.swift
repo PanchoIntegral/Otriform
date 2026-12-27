@@ -1,0 +1,324 @@
+import Foundation
+import simd
+
+/// Reads the fields of one operation. The errors go back to the model, so they name what to correct.
+private struct Reader {
+    let item: AgentOperation
+    let aliases: [String: UUID]
+
+    func need<T>(_ value: T?, _ name: String) throws -> T {
+        guard let value else { throw CADFailure.message("falta \(name) o no es válido.") }
+        return value
+    }
+
+    func reference(_ text: String?, _ name: String) throws -> UUID {
+        let text = try need(text, name)
+        guard let id = aliases[text] ?? UUID(uuidString: text) else {
+            throw CADFailure.message("\(name) «\(text)» no es un id ni un resultRef anterior.")
+        }
+        return id
+    }
+
+    func target() throws -> UUID { try reference(item.target, "target") }
+    func tool() throws -> UUID { try reference(item.tool, "tool") }
+
+    func plane() throws -> Plane {
+        try need(Plane.allCases.first { $0.title == item.plane }, "plane (XY, XZ o YZ)")
+    }
+
+    func drillPlane() throws -> Plane {
+        switch item.axis {
+        case "+Z": .xy
+        case "+Y": .xz
+        case "+X": .yz
+        default: throw CADFailure.message("axis debe ser +X, +Y o +Z.")
+        }
+    }
+
+    func rotation() throws -> RotationAxis { try need(RotationAxis(rawValue: item.axis ?? ""), "axis (X, Y o Z)") }
+
+    func pivot() throws -> SIMD3<Double> {
+        let values = try need(item.pivotMm, "pivotMm")
+        guard values.count == 3, values.allSatisfy({ abs($0) <= 10000 }) else {
+            throw CADFailure.message("pivotMm necesita tres coordenadas [x,y,z].")
+        }
+        return SIMD3(values)
+    }
+
+    func motion() throws -> Placement {
+        Placement(x: try need(item.dxMm, "dxMm"), y: try need(item.dyMm, "dyMm"), z: try need(item.dzMm, "dzMm"),
+                  axis: try rotation(), degrees: try need(item.degrees, "degrees"))
+    }
+
+    func repetition() throws -> Repetition {
+        let count = try need(item.count, "count")
+        guard (2...128).contains(count) else { throw CADFailure.message("count debe estar entre 2 y 128.") }
+        var step = try motion()
+        step.pivot = try pivot()
+        return Repetition(count: count, step: step, subtract: item.type == "pattern_subtract")
+    }
+
+    func profile(open: Bool = false, on support: SketchSupport? = nil) throws -> PolygonSketch {
+        let points = try need(item.pointsMm, "pointsMm"), arcs = item.arcsDegrees ?? [], holes = item.holesMm ?? []
+        guard ((open ? 2 : 3)...128).contains(points.count), points.allSatisfy({ $0.count == 2 }) else {
+            throw CADFailure.message("pointsMm necesita de \(open ? 2 : 3) a 128 pares [u,v].")
+        }
+        let sides = points.count - (open ? 1 : 0)
+        guard arcs.isEmpty || arcs.count == sides else {
+            throw CADFailure.message("arcsDegrees debe estar vacío o tener \(sides) ángulos.")
+        }
+        guard holes.allSatisfy({ $0.count == 3 }) else { throw CADFailure.message("Cada hueco de holesMm es [u,v,radio].") }
+        var sketch = PolygonSketch(vertices: points.enumerated().map { i, p in
+            let arc = i < arcs.count && arcs[i] != 0 ? arcs[i] : nil
+            return SketchVertex(position: SIMD2(p[0], p[1]), arcDegrees: arc)
+        })
+        sketch.openings = holes.map { SIMD3($0) }
+        sketch.support = support
+        if open { sketch.openPath = true }
+        if support == nil { sketch.plane = try plane() }
+        return sketch
+    }
+
+    func drilling() throws -> Drilling {
+        let ring = item.type == "hole_ring"
+        var pattern = Drilling(layout: ring ? .ring : .grid, plane: try drillPlane(), u: try need(item.xMm, "xMm"),
+                               v: try need(item.yMm, "yMm"), diameter: try need(item.diameterMm, "diameterMm"))
+        pattern.countersink = (item.countersinkMm ?? 0) == 0 ? nil : item.countersinkMm
+        if ring {
+            pattern.columns = try need(item.count, "count")
+            pattern.radius = try need(item.radiusMm, "radiusMm")
+            pattern.angle = item.degrees ?? 0
+        } else {
+            pattern.columns = try need(item.columns, "columns")
+            pattern.rows = try need(item.rows, "rows")
+            pattern.pitchU = try need(item.pitchUMm, "pitchUMm")
+            pattern.pitchV = try need(item.pitchVMm, "pitchVMm")
+        }
+        return pattern
+    }
+
+    func sheet() throws -> SheetBend {
+        let legs = try need(item.legsMm, "legsMm"), angles = try need(item.anglesDegrees, "anglesDegrees")
+        guard (2...3).contains(legs.count), angles.count == legs.count - 1 else {
+            throw CADFailure.message("create_sheet necesita dos o tres tramos y un ángulo por pliegue.")
+        }
+        let radius = try need(item.radiusMm, "radiusMm"), k = item.kFactor ?? 0.4
+        var bend = SheetBend(a: legs[0], b: legs[1], width: try need(item.widthMm, "widthMm"),
+                             thickness: try need(item.thicknessMm, "thicknessMm"), radius: radius, k: k)
+        bend.angle = abs(angles[0])
+        bend.down = angles[0] < 0
+        if legs.count == 3 {
+            bend.second = SheetFold(length: legs[2], degrees: abs(angles[1]), radius: radius, k: k, down: angles[1] < 0)
+        }
+        return bend
+    }
+
+    /// A closed (radius, height) outline turned around Z.
+    private func turned(_ points: [SIMD2<Double>], arcs: [Double?] = []) -> [Feature] {
+        var profile = PolygonSketch(vertices: points.enumerated().map { i, p in
+            SketchVertex(position: p, arcDegrees: i < arcs.count ? arcs[i] : nil)
+        })
+        profile.plane = .xz
+        let outline = Feature(operation: .polygon(profile))
+        return [outline, Feature(operation: .revolve(outline.id, 360))]
+    }
+
+    /// The features that add up to this operation, the result last.
+    func features() throws -> [Feature] {
+        let operation: Operation
+        switch item.type {
+        case "create_box":
+            operation = .box(try need(item.widthMm, "widthMm"), try need(item.lengthMm, "lengthMm"), try need(item.heightMm, "heightMm"))
+        case "create_cylinder":
+            operation = .cylinder(try need(item.radiusMm, "radiusMm"), try need(item.heightMm, "heightMm"))
+        case "create_sphere":
+            let r = try need(item.radiusMm, "radiusMm")
+            return turned([[0, -r], [r, 0], [0, r]], arcs: [90, 90])
+        case "create_cone":
+            let r = try need(item.radiusMm, "radiusMm"), top = try need(item.topRadiusMm, "topRadiusMm")
+            let h = try need(item.heightMm, "heightMm")
+            guard r >= 0, top >= 0, max(r, top) > 0 else { throw CADFailure.message("Los radios del cono no pueden ser negativos.") }
+            return turned([[0, 0]] + (r > 0 ? [[r, 0]] : []) + (top > 0 ? [[top, h]] : []) + [[0, h]])
+        case "create_torus":
+            let r = try need(item.radiusMm, "radiusMm"), t = try need(item.tubeRadiusMm, "tubeRadiusMm")
+            guard t < r else { throw CADFailure.message("tubeRadiusMm debe ser menor que radiusMm.") }
+            return turned([[r, -t], [r + t, 0], [r, t], [r - t, 0]], arcs: [90, 90, 90, 90])
+        case "create_sketch":
+            let plane = try plane(), u = try need(item.xMm, "xMm"), v = try need(item.yMm, "yMm")
+            switch item.profile {
+            case "circle": operation = .sketch(plane, true, u, v, try need(item.radiusMm, "radiusMm"), 0)
+            case "rectangle": operation = .sketch(plane, false, u, v, try need(item.widthMm, "widthMm"), try need(item.lengthMm, "lengthMm"))
+            default: throw CADFailure.message("profile debe ser rectangle o circle.")
+            }
+        case "create_ellipse":
+            operation = .ellipse(try plane(), try need(item.xMm, "xMm"), try need(item.yMm, "yMm"),
+                                 try need(item.radiusMm, "radiusMm"), try need(item.radiusVMm, "radiusVMm"))
+        case "create_polygon": operation = .polygon(try profile())
+        case "create_path": operation = .polygon(try profile(open: true))
+        case "extrude":
+            let height = try need(item.heightMm, "heightMm"), reverse = item.reverseMm ?? 0
+            operation = reverse == 0 ? .extrude(try target(), height) : .twoSided(try target(), height, reverse)
+        case "revolve": operation = .revolve(try target(), try need(item.degrees, "degrees"))
+        case "loft": operation = .loft(try target(), try tool(), try need(item.heightMm, "heightMm"))
+        case "sweep": operation = .sweep(try target(), try need(item.radiusMm, "radiusMm"))
+        case "emboss", "engrave":
+            let support = SketchSupport(body: try target(), face: try need(item.faceNumber, "faceNumber"))
+            let sketch = Feature(operation: .polygon(try profile(on: support)))
+            return [sketch, Feature(operation: .relief(sketch.id, try need(item.depthMm, "depthMm"), item.type == "engrave"))]
+        case "press_face":
+            operation = .press(try target(), try need(item.faceNumber, "faceNumber"), try need(item.distanceMm, "distanceMm"))
+        case "fillet", "chamfer", "shell":
+            let kind = try need(DetailKind(rawValue: item.type), "type"), face = item.faceNumber ?? 0, edge = item.edgeNumber ?? 0
+            guard item.faceNumber != 0, item.edgeNumber != 0,
+                  [face > 0, edge > 0, item.allEdges == true].filter({ $0 }).count == 1, kind != .shell || face > 0 else {
+                throw CADFailure.message("indica solo una cara, una arista o allEdges true.")
+            }
+            let size = switch kind {
+            case .shell: try need(item.thicknessMm, "thicknessMm")
+            case .fillet: try need(item.radiusMm, "radiusMm")
+            case .chamfer: try need(item.distanceMm, "distanceMm")
+            }
+            operation = .detail(try target(), Detail(kind: kind, face: face, edge: edge), size)
+        case "through_hole":
+            operation = .hole(try target(), try drillPlane(), try need(item.xMm, "xMm"), try need(item.yMm, "yMm"),
+                              try need(item.diameterMm, "diameterMm"))
+        case "hole_grid", "hole_ring": operation = .drill(try target(), try drilling())
+        case "transform":
+            var motion = try motion()
+            motion.copy = try need(item.copy, "copy")
+            operation = .transform(try target(), motion)
+        case "rotate_about":
+            operation = .transform(try target(), Placement(axis: try rotation(), degrees: try need(item.degrees, "degrees"),
+                                                           copy: try need(item.copy, "copy"), pivot: try pivot()))
+        case "mirror": operation = .mirror(try target(), try plane(), try need(item.offsetMm, "offsetMm"))
+        case "union": operation = .fuse(try target(), try tool())
+        case "intersect": operation = .common(try target(), try tool())
+        case "subtract": operation = .cut(try target(), try tool())
+        case "pattern_union", "pattern_subtract": operation = .pattern(try target(), try tool(), try repetition())
+        case "pattern_copies":
+            let source = try target(), pattern = try repetition()
+            return (1..<pattern.count).map { i in
+                var motion = pattern.placement(i)
+                motion.copy = true
+                return Feature(operation: .transform(source, motion))
+            }
+        case "align":
+            operation = .mate(try target(), try tool(), try rotation(), try need(item.gapMm, "gapMm"))
+        case "create_gear":
+            operation = .gear(SpurGear(teeth: try need(item.teeth, "teeth"), module: try need(item.moduleMm, "moduleMm"),
+                                       thickness: try need(item.thicknessMm, "thicknessMm"), bore: try need(item.boreMm, "boreMm")))
+        case "mesh_gears": operation = .transmission(try target(), try tool(), try need(item.degrees, "degrees"))
+        case "create_bearing":
+            operation = .bearing(Bearing(bore: try need(item.boreMm, "boreMm"), outer: try need(item.outerMm, "outerMm"),
+                                         width: try need(item.widthMm, "widthMm"), ball: try need(item.ballMm, "ballMm"),
+                                         count: try need(item.count, "count")))
+        case "create_fastener":
+            let parts: [String: Fastener] = ["bolt": .bolt, "nut": .nut, "washer": .washer, "stud": .stud]
+            operation = .hardware(try need(parts[item.part ?? ""], "part"),
+                                  try need(item.metric.flatMap(Metric.init), "metric (3, 4, 5, 6, 8 o 10)"), item.lengthMm ?? 16)
+        case "create_sheet": operation = .bend(try sheet())
+        default: throw CADFailure.message("tipo de operación desconocido.")
+        }
+        return [Feature(operation: operation)]
+    }
+
+    /// One measure of an existing operation.
+    func parameter(of original: Operation) throws -> Operation {
+        let value = try need(item.valueMm, "valueMm")
+        switch (original, item.parameter) {
+        case (.box(_, let y, let z), "width"): return .box(value, y, z)
+        case (.box(let x, _, let z), "length"): return .box(x, value, z)
+        case (.box(let x, let y, _), "height"): return .box(x, y, value)
+        case (.cylinder(_, let h), "radius"): return .cylinder(value, h)
+        case (.cylinder(let r, _), "height"): return .cylinder(r, value)
+        case (.detail(let target, let detail, _), let name) where name == detail.kind.parameterName: return .detail(target, detail, value)
+        case (.extrude(let sketch, _), "height"): return .extrude(sketch, value)
+        case (.hole(let target, let plane, let u, let v, _), "diameter"): return .hole(target, plane, u, v, value)
+        default:
+            throw CADFailure.message("esa medida no se cambia con set_parameter. Envía la operación completa con resultRef igual a su id.")
+        }
+    }
+}
+
+private extension Project {
+    func index(of id: UUID?, _ name: String) throws -> Int {
+        guard let index = features.firstIndex(where: { $0.id == id }) else {
+            throw CADFailure.message("\(name) no corresponde a ninguna operación.")
+        }
+        return index
+    }
+
+    /// Later operations go on from what `feature` was built on.
+    mutating func remove(_ feature: Feature) throws {
+        let base = feature.operation.inputs.first
+        for i in features.indices where features[i].operation.inputs.contains(feature.id) {
+            guard let base else { throw CADFailure.message("otra operación depende de \(feature.title).") }
+            let json = String(decoding: try JSONEncoder().encode(features[i]), as: UTF8.self)
+                .replacingOccurrences(of: feature.id.uuidString, with: base.uuidString)
+            features[i] = try JSONDecoder().decode(Feature.self, from: Data(json.utf8))
+        }
+        features.removeAll { $0.id == feature.id }
+    }
+
+    /// Removes an operation and whatever only existed for it.
+    mutating func removeTree(_ id: UUID) throws {
+        let feature = features[try index(of: id, "target")]
+        guard !features.contains(where: { $0.operation.inputs.contains(id) }) else {
+            // shortcut: a body others were built from stays, delete those first
+            throw CADFailure.message("otra operación depende de \(feature.title).")
+        }
+        features.removeAll { $0.id == id }
+        for input in feature.operation.inputs where features.contains(where: { $0.id == input })
+            && !features.contains(where: { $0.operation.inputs.contains(input) }) {
+            try removeTree(input)
+        }
+    }
+}
+
+extension Project {
+    func applying(_ operations: [AgentOperation]) throws -> Project {
+        var result = self
+        var aliases: [String: UUID] = [:]
+        for (number, item) in operations.enumerated() {
+            do { try result.apply(item, &aliases) } catch {
+                throw CADFailure.message("Operación \(number + 1) (\(item.type)): \(error.localizedDescription)")
+            }
+        }
+        return result
+    }
+
+    private mutating func apply(_ item: AgentOperation, _ aliases: inout [String: UUID]) throws {
+        let reader = Reader(item: item, aliases: aliases)
+        switch item.type {
+        case "set_parameter":
+            let i = try index(of: item.featureId, "featureId")
+            features[i].operation = try reader.parameter(of: features[i].operation)
+        case "set_material":
+            let i = try index(of: reader.target(), "target")
+            let material = PhysicalMaterial(name: try reader.need(item.materialName, "materialName"),
+                                            density: try reader.need(item.densityGcm3, "densityGcm3"),
+                                            youngModulus: (item.youngGPa ?? 0) == 0 ? nil : item.youngGPa)
+            try material.validate()
+            features[i].material = material
+        case "set_finish":
+            features[try index(of: reader.target(), "target")].finish = try reader.need(Finish(rawValue: item.finish ?? ""), "finish")
+        case "remove_feature": try remove(features[try index(of: item.featureId, "featureId")])
+        case "delete_body": try removeTree(reader.target())
+        default:
+            let added = try reader.features()
+            if let alias = item.resultRef {
+                if let id = UUID(uuidString: alias) {
+                    let i = try index(of: id, "resultRef")
+                    guard added.count == 1 else { throw CADFailure.message("no puede sustituir a una operación existente.") }
+                    features[i].operation = added[0].operation
+                    return
+                }
+                guard !alias.isEmpty, alias.count <= 64, aliases[alias] == nil else {
+                    throw CADFailure.message("resultRef debe ser único y tener de 1 a 64 caracteres.")
+                }
+                aliases[alias] = added.last?.id
+            }
+            features += added
+        }
+    }
+}
