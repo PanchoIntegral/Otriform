@@ -10,6 +10,7 @@ bundle="$staging/Foxium.app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 cp examples/Transmision.foxium "$bundle/Resources/"
 cp app/Info.plist "$bundle/Info.plist"
+cp app/Foxium.icns "$bundle/Resources/"
 link=(-L "$occt/lib" -lTKHLR -lTKGeomAlgo -lTKPrim -lTKBO -lTKFillet -lTKOffset -lTKMesh -lTKDESTEP -lTKDESTL
       -lTKernel -lTKMath -lTKGeomBase -lTKXSBase -lTKBRep -lTKG3d -lTKTopAlgo -lc++)
 compile=(-module-cache-path build/swift-cache -swift-version 5 -target arm64-apple-macosx27.0 -O

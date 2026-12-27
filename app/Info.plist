@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>Foxium</string>
+  <key>CFBundleIconFile</key>
+  <string>Foxium</string>
   <key>CFBundleIdentifier</key><string>local.foxium.cad</string>
   <key>CFBundleName</key><string>Foxium</string>
   <key>CFBundlePackageType</key><string>APPL</string>
