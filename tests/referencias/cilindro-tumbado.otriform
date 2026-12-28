@@ -1,0 +1,47 @@
+{
+  "documentId" : "2FCC3B8A-FE4C-4A41-A647-19888F9FC997",
+  "features" : [
+    {
+      "id" : "A3966A7E-6AFD-40E9-8FFC-369FEC5DB29A",
+      "name" : "Cilindro",
+      "operation" : {
+        "cylinder" : {
+          "_0" : 10,
+          "_1" : 20
+        }
+      }
+    },
+    {
+      "id" : "8F952BF1-A995-4759-A3C7-42FE6482CF47",
+      "name" : "Giro",
+      "operation" : {
+        "transform" : {
+          "_0" : "A3966A7E-6AFD-40E9-8FFC-369FEC5DB29A",
+          "_1" : {
+            "axis" : "X",
+            "copy" : false,
+            "degrees" : 90,
+            "x" : 0,
+            "y" : 0,
+            "z" : 0
+          }
+        }
+      }
+    },
+    {
+      "id" : "0F10424F-5013-4557-A6BA-610E63F7F974",
+      "name" : "Taladro",
+      "operation" : {
+        "hole" : {
+          "_0" : "8F952BF1-A995-4759-A3C7-42FE6482CF47",
+          "_1" : 0,
+          "_2" : 0,
+          "_3" : 0.5,
+          "_4" : 3
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}
