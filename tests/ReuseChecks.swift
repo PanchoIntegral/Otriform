@@ -57,6 +57,7 @@ func checkReuse() throws {
     try checkSameSteps()
     try checkWheels()
     try checkLimit()
+    if ProcessInfo.processInfo.environment["OTRIFORM_LIMIT"] != nil { try checkFull() }
     try checkImported()
     try checkOutside()
     Kernel.forget()
@@ -167,6 +168,27 @@ private func checkLimit() throws {
     try same(opened)
     try expect(same(opened).made.count == 30)
     inQueue { Kernel.keptLimit = limit }
+}
+
+/// More than fits: a document with all the steps it can have, a plate with 511 holes. Takes some minutes, so only OTRIFORM_LIMIT=1 asks for it.
+private func checkFull() throws {
+    Kernel.forget()
+    let limit = 256 * 1024 * 1024, start = Date()
+    expect(inQueue { Kernel.keptLimit } == limit)
+    let opened = try inQueue { try Kernel.regenerate(Project(features: holes(511))) }.project, ids = opened.features.map(\.id)
+    let bytes = inQueue { Kernel.keptBytes }
+    expect(bytes > limit * 9 / 10 && bytes <= limit, "\(bytes)")
+    guard case .hole(let base, let plane, let u, let v, _) = opened.features[511].operation else { preconditionFailure() }
+    let made = try same(edited(opened, 511, .hole(base, plane, u, v, 4))).made
+    expect(made.count > 1 && made.count < 256 && made == ids.suffix(made.count), "\(made.count) pasos")
+    expect(inQueue { Kernel.keptBytes } <= limit)
+    let before = bytesInUse()
+    inQueue { Kernel.forget() }
+    inQueue {}
+    let real = before - bytesInUse()
+    expect(real <= limit * 11 / 10, "\(real) ocupados")
+    print(String(format: "Limit: 511 holes keep %.0f MiB (%.0f in use) and make the last %d steps again, as calculated from nothing. %.0f s.",
+                 Double(bytes) / 1_048_576, Double(real) / 1_048_576, made.count, Date().timeIntervalSince(start)))
 }
 
 private func checkImported() throws {

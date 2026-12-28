@@ -3,8 +3,9 @@ import Foundation
 import OtriformEngine
 
 // Times of a whole regeneration, one history per process so that its peak memory means something:
-//   OTRIFORM_BENCH="cadena 100" workspace-check     also «ramas 100» and «archivo examples/Transmision.otriform»
-// OTRIFORM_BENCH_ROUNDS sets the rounds, and OTRIFORM_BENCH_SHARES=0 leaves out where the time goes.
+//   OTRIFORM_BENCH="cadena 100" workspace-check     also «taladros 100», «ramas 100» and «archivo examples/Transmision.otriform»
+// OTRIFORM_BENCH_ROUNDS sets the rounds, and OTRIFORM_BENCH_SHARES=0 leaves out where the time goes. OTRIFORM_BENCH_KEPT=1 only
+// compares the size that the kept shapes are thought to have with what they take up.
 
 private let environment = ProcessInfo.processInfo.environment
 
@@ -25,6 +26,13 @@ func chain(_ count: Int) -> [Feature] {
             holes += 1
         }
     }
+    return features
+}
+
+/// A plate with a hole in every step.
+func holes(_ count: Int) -> [Feature] {
+    var features = [Feature(operation: .box(330, 170, 10))]
+    for i in 0..<count { features.append(Feature(operation: .hole(features.last!.id, .xy, 10 + 10 * Double(i % 32), 10 + 10 * Double(i / 32), 5))) }
     return features
 }
 
@@ -50,12 +58,6 @@ private extension Operation {
         default: return nil
         }
     }
-}
-
-private func bytesInUse() -> Int {
-    var statistics = malloc_statistics_t()
-    malloc_zone_statistics(nil, &statistics)
-    return statistics.size_in_use
 }
 
 /// The same figure as «Memoria» in Activity Monitor, at its highest.
@@ -133,6 +135,17 @@ private func shares(seconds: Int, of action: () throws -> Void) throws {
     }.joined(separator: ", "))
 }
 
+/// Regenerates the documents one after the other and compares the size of what is kept in the end with what letting go of it frees.
+private func showKept(_ label: String, _ projects: [Project]) throws {
+    Kernel.forget()
+    for project in projects { _ = try Kernel.queue.sync { try Kernel.regenerate(project) } }
+    let thought = Kernel.queue.sync { Kernel.keptBytes }, before = bytesInUse()
+    Kernel.forget()
+    Kernel.queue.sync {}
+    let real = before - bytesInUse(), mib = 1024.0 * 1024
+    print("\(label): lo guardado se estima en " + String(format: "%.1f MiB y ocupa %.1f MiB (%.2f)", Double(thought) / mib, Double(real) / mib, Double(thought) / Double(real)))
+}
+
 /// False when nobody asked for it.
 func runRegenerationBenchmark() throws -> Bool {
     guard let request = environment["OTRIFORM_BENCH"] else { return false }
@@ -140,6 +153,7 @@ func runRegenerationBenchmark() throws -> Bool {
     var project: Project
     switch (words.first, words.count == 2 ? Int(words[1]) : nil) {
     case ("cadena", let count?): project = Project(features: chain(count))
+    case ("taladros", let count?): project = Project(features: holes(count))
     case ("ramas", let count?): project = Project(features: branches(count))
     case ("archivo", _) where words.count == 2: project = try JSONDecoder().decode(Project.self, from: Kernel.read(URL(fileURLWithPath: words[1])))
     default: throw CADFailure.message("OTRIFORM_BENCH: «cadena N», «ramas N» o «archivo RUTA».")
@@ -150,6 +164,12 @@ func runRegenerationBenchmark() throws -> Bool {
     let opened = try Kernel.queue.sync { try Kernel.regenerate(project) }
     precondition(opened.stops.isEmpty, "The benchmark has stopped steps")
     project = opened.project
+    if environment["OTRIFORM_BENCH_KEPT"] == "1" {
+        Kernel.queue.sync { Kernel.keptLimit = .max }
+        try showKept("De una vez", [project])
+        try showKept("Paso a paso", (1...project.features.count).map { Project(features: Array(project.features.prefix($0))) })
+        return true
+    }
     let count = project.features.count, data = try JSONEncoder().encode(project)
     func editable(_ start: Int, _ step: Int) -> Int {
         stride(from: start, through: step > 0 ? count - 1 : 0, by: step).first { project.features[$0].operation.resized(by: 0.1) != nil }!

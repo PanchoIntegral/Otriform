@@ -349,7 +349,7 @@ private final class Shape {
 }
 
 /// Of the whole process: what other threads do meanwhile makes it an estimate.
-private func bytesInUse() -> Int {
+func bytesInUse() -> Int {
     var statistics = malloc_statistics_t()
     malloc_zone_statistics(nil, &statistics)
     return statistics.size_in_use
@@ -867,9 +867,10 @@ enum Kernel {
             }
         }
         let new = project.features.map(\.id).filter { shapes[$0] != nil && shapes[$0] !== last?.shapes[$0] }
-        // Asking after every step would take longer than some of them.
-        let faces = new.reduce(1) { $0 + shapes[$1]!.faces }, bytes = max(0, bytesInUse() - before)
-        for id in new { shapes[id]!.bytes = bytes / faces * shapes[id]!.faces }
+        // Asking after every step would take longer than some of them. What is freed meanwhile hides part of a small step, so a face
+        // counts at least for what it takes up in the engine: 12, 78 and 307 MiB in plates with 100, 256 and 512 holes.
+        let faces = new.reduce(1) { $0 + shapes[$1]!.faces }, each = max(2400, (bytesInUse() - before) / faces)
+        for id in new { shapes[id]!.bytes = each * shapes[id]!.faces }
         if inQueue { made = new }
         for id in visible where held[id] == nil {
             if let driver = motions[id]?.wheel?.driver, !visible.contains(driver) {
