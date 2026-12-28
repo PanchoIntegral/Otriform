@@ -107,15 +107,6 @@ private extension Placement {
 }
 
 extension Project {
-    /// The body whose shape this step changes, or nil when it creates, moves or repeats one.
-    func reshaped(by feature: Feature) -> UUID? {
-        switch feature.operation {
-        case .relief(let sketch, _, _): features.first { $0.id == sketch }?.operation.base
-        case .polygon: nil
-        default: feature.operation.repeated == nil ? feature.operation.base : nil
-        }
-    }
-
     /// Every piece equal to the one `id` changed gets the change as well. With `piece`, the body that now stands where the work was being done.
     func updatingCopies(of id: UUID) throws -> (project: Project, piece: UUID) {
         var centers: ((UUID) throws -> SIMD3<Double>)?
@@ -134,8 +125,9 @@ extension Project {
         guard let step = old[id], let piece = reshaped(by: step) else {
             throw CADFailure.message("Este paso no cambia la forma de una pieza.")
         }
+        let graph = StepGraph(self)
         var consumers: [UUID: [Feature]] = [:]
-        for feature in features where feature.id != id { for body in consumed(by: feature) { consumers[body, default: []].append(feature) } }
+        for feature in features where feature.id != id { for body in graph.consumed[feature.id]! { consumers[body, default: []].append(feature) } }
         func path(_ body: UUID) -> [UUID] { Array(sequence(first: body) { old[$0]?.operation.repeated }) }
         let pieces = features.filter { roots[$0.id] == roots[piece] && consumers[$0.id] == nil }.map(\.id)
         guard pieces.count > 1, pieces.contains(piece) else { throw CADFailure.message("No hay otras piezas iguales que cambiar.") }
@@ -223,14 +215,14 @@ extension Project {
         let sides = Set(after.values).union(before.values)
         if target == source {
             // Whatever rested on the source goes on resting on it, unless the change needs that.
-            let needed = next.ancestors(of: id)
+            let needed = StepGraph(next).ancestors(of: id)
             for i in next.features.indices where !sides.contains(next.features[i].id) && !needed.contains(next.features[i].id) {
                 if case .polygon = next.features[i].operation { continue }
                 next.features[i].operation = try next.features[i].operation.replacing(source, with: id)
             }
         }
         // Bodies that were not in view stay out of it: the last piece that comes from each takes it along.
-        let used = Set(next.features.flatMap(next.consumed))
+        let used = Set(StepGraph(next).consumed.values.joined())
         for host in sides where host != source && !used.contains(host) && !pieces.contains(host == id ? source : host) {
             guard let last = next.features.lastIndex(where: { sides.contains($0.id) && $0.operation.copied == host && $0.operation.isTransform }),
                   case .transform(let from, var motion) = next.features[last].operation else {
@@ -243,30 +235,13 @@ extension Project {
         return (next, piece == source ? id : piece)
     }
 
-    /// The bodies a step takes out of the design.
-    func consumed(by feature: Feature) -> [UUID] {
-        let operation = feature.operation
-        if operation.copied != nil { return [] }
-        return [operation.moved ?? reshaped(by: feature), operation.tool].compactMap { $0 }
-    }
-
-    func ancestors(of id: UUID) -> Set<UUID> {
-        let inputs = Dictionary(features.map { ($0.id, $0.operation.inputs) }, uniquingKeysWith: { $1 })
-        var found: Set<UUID> = [], pending = inputs[id] ?? []
-        while let next = pending.popLast() { if found.insert(next).inserted { pending += inputs[next] ?? [] } }
-        return found
-    }
-
     /// Puts every step after what it uses and before what takes that away, moving as few as possible.
     private mutating func sort() throws {
-        var users: [UUID: Set<UUID>] = [:], earlier: [UUID: Set<UUID>] = [:]
-        for feature in features {
-            earlier[feature.id] = Set(feature.operation.inputs + consumed(by: feature))
-            for body in earlier[feature.id]! { users[body, default: []].insert(feature.id) }
-        }
-        for feature in features {
-            for body in consumed(by: feature) { earlier[feature.id]!.formUnion(users[body]!.subtracting([feature.id])) }
-        }
+        let graph = StepGraph(self)
+        let earlier = Dictionary(uniqueKeysWithValues: features.map { feature in
+            let used = graph.consumed[feature.id]!
+            return (feature.id, Set(feature.operation.inputs + used + used.flatMap { graph.users[$0]! }.filter { $0 != feature.id }))
+        })
         var pending = features, done: Set<UUID> = []
         features = []
         while let i = pending.firstIndex(where: { earlier[$0.id]!.isSubset(of: done) }) {
