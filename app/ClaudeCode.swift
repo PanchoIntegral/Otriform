@@ -7,6 +7,9 @@ final class ClaudeCodeProvider: ChatProvider {
     private(set) var connection = ChatConnection.checking { didSet { if connection != oldValue { onConnectionChange?() } } }
     var onConnectionChange: (() -> Void)?
     private(set) var executable: URL?
+    /// Names that Claude Code resolves to the latest version. The plan decides which ones answer.
+    let models = [ChatModel(id: "", name: "Automático"), ChatModel(id: "fable", name: "Fable"), ChatModel(id: "opus", name: "Opus"),
+                  ChatModel(id: "sonnet", name: "Sonnet"), ChatModel(id: "haiku", name: "Haiku")]
     private let home: URL
     private let defaults: UserDefaults
     private let candidates: [URL]
@@ -187,11 +190,20 @@ final class ClaudeCodeProvider: ChatProvider {
     // MARK: Answers
 
     /// No tools, settings, servers or saved sessions: Claude Code only writes the answer.
-    static func arguments() throws -> [String] {
+    static func arguments(for request: ChatRequest) throws -> [String] {
         let schema = try JSONSerialization.data(withJSONObject: ChatDesign.schema, options: [.sortedKeys, .withoutEscapingSlashes])
         return ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "",
-                "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--no-session-persistence", "--effort", "medium",
+                "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--no-session-persistence", "--effort", request.effort,
                 "--system-prompt", ChatDesign.instructions, "--json-schema", String(decoding: schema, as: UTF8.self)]
+            + (request.model.isEmpty ? [] : ["--model", request.model])
+            + (request.images.isEmpty ? [] : ["--input-format", "stream-json"])
+    }
+
+    private static func input(for request: ChatRequest) throws -> Data {
+        let text = try ChatDesign.transcript(for: request)
+        guard !request.images.isEmpty else { return Data(text.utf8) }
+        let message: [String: Any] = ["role": "user", "content": ClaudeProvider.content(text, images: request.images)]
+        return try JSONSerialization.data(withJSONObject: ["type": "user", "message": message]) + Data([10])
     }
 
     func respond(to request: ChatRequest, onText: @escaping @MainActor (String, Int) -> Void) async throws -> ChatResponse {
@@ -202,7 +214,7 @@ final class ClaudeCodeProvider: ChatProvider {
             throw ChatFailure.notConnected
         }
         // The conversation goes through stdin: other programs can read arguments.
-        let (process, chunks) = try launch(executable, Self.arguments(), input: Data(ChatDesign.transcript(for: request).utf8))
+        let (process, chunks) = try launch(executable, Self.arguments(for: request), input: Self.input(for: request))
         answering = process
         defer {
             if process.isRunning { process.terminate() }

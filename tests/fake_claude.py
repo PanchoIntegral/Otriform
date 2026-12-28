@@ -60,7 +60,15 @@ if args == ["auth", "logout"]:
 assert args[0] == "-p" and args[args.index("--tools") + 1] == "" and args[args.index("--setting-sources") + 1] == ""
 assert "--strict-mcp-config" in args and "--no-session-persistence" in args
 assert json.loads(args[args.index("--json-schema") + 1])["required"] == ["message", "operations", "title"]
+log("answer " + " ".join(args[args.index("--effort") + 1:][:1] + args[args.index("--model"):] if "--model" in args else []))
 text = sys.stdin.read()
+if "--input-format" in args:
+    message = json.loads(text)
+    assert message["type"] == "user" and text.count("\n") == 1
+    label, image, words = message["message"]["content"]
+    assert image["source"]["media_type"] == "image/jpeg" and image["source"]["data"].startswith("/9j/")
+    log("image after " + label["text"])
+    text = words["text"]
 assert text and not any("CASE" in arg for arg in args)
 for case, kind, status in [("CASE-auth", "authentication_failed", 401), ("CASE-limit", "rate_limit", 429),
                            ("CASE-busy", "server_error", 529), ("CASE-offline", "server_error", None)]:

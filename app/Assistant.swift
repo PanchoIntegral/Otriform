@@ -55,6 +55,7 @@ struct PartProposal {
 final class AppleProvider: ChatProvider {
     private(set) var connection = ChatConnection.checking { didSet { if connection != oldValue { onConnectionChange?() } } }
     var onConnectionChange: (() -> Void)?
+    let models = [ChatModel(id: "", name: "Apple Intelligence", efforts: [])]
 
     func check() async {
         connection = SystemLanguageModel.default.isAvailable ? .connected("En este Mac")

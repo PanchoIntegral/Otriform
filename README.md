@@ -6,7 +6,9 @@ CAD paramétrico local para macOS, de la familia Otrilsoft. Antes se llamaba Fox
 
 CAD mecánico local para macOS en Apple Silicon. SwiftUI y MetalKit presentan el modelo. Open CASCADE construye y valida los sólidos en C++20 mediante una API C. Las operaciones y los documentos manuales funcionan sin conexión.
 
-[Guía de desarrollo con varios agentes](README-AGENTES.md) · Encargos, dependencias, pruebas y orden de integración.
+[Plan maestro de integración](README-INTEGRACION.md) · Fases 27 a 35, tablero de progreso, encargos y pruebas.
+
+[Guía anterior de desarrollo con varios agentes](README-AGENTES.md) · Historial de las fases 21 a 26.
 
 ## Estado del desarrollo
 
@@ -40,7 +42,7 @@ La numeración sigue el plan de implementación de Otriform, que adelantó la pl
 | **18. Montaje** | Alineación por eje, articulaciones de giro y deslizamiento con límites y medición de interferencias. | Ver 18.1. |
 | **18.1. Simulación** | Trenes planos de engranajes externos, rodamientos, giros y deslizamientos en Metal. | Dinámica de contacto, fuerzas, ejes inclinados y acoplamiento de ruedas solidarias en un mismo eje. |
 | **19 y 19.1. Planos técnicos** | Tres proyecciones, líneas ocultas, cotas exteriores con tolerancia simétrica, diámetro seleccionable en planta, sección XZ desplazable, PDF A0 a A4 y DXF de una vista. | Cotas asociativas, tolerancias individuales y geométricas, ejes, detalles ampliados y cortes en otros planos. Validar el intercambio en CAD/CAM externo. |
-| **20. Asistente** | Chat con ChatGPT, Claude o Apple Intelligence. Propone hasta 60 operaciones juntas de un catálogo de 45, con vista previa, aprobación y deshacer. Corrige solo las propuestas que el motor rechaza. Apple Intelligence se limita a una caja, cilindro o perforación pasante XY por mensaje. | Verificar respuestas reales de ChatGPT y Claude. Imágenes, planos PDF, articulaciones e historial persistente. |
+| **20. Asistente** | Chat con ChatGPT, Claude o Apple Intelligence. Propone hasta 60 operaciones juntas de un catálogo de 45, con vista previa, aprobación y deshacer. Corrige solo las propuestas que el motor rechaza. Apple Intelligence se limita a una caja, cilindro o perforación pasante XY por mensaje. | Verificar con cuentas reales la elección de modelo y los adjuntos. Articulaciones. |
 | **21. Restricciones** | Puntos fijos, longitudes fijas combinables con reglas de dirección e igualdad de cuerdas con referencia editable. Grados de libertad locales en perfiles rectos y detección de reglas dependientes o incompatibles, con los segmentos implicados. | Solución simultánea general, ecuaciones y splines. Incluir arcos y reglas relativas en el recuento. Probar el panel a mano. |
 | **22. Componentes** | Inventario de cuerpos visibles con material y masa, exportación CSV por instancia y vista explosionada que no altera el documento. | Agrupar por referencia de pieza, subensamblajes y colisiones dinámicas. Probar a mano la vista explosionada. |
 | **23. Chapa** | Uno o dos pliegues de 1° a 179°, cada uno con sentido, radio y factor K. Rechazo de tramos que se tocan o se cruzan. Desarrollo y perímetro de corte DXF. | Más de dos pliegues, alivios, marcas de pliegue en el DXF y desarrollo tras operaciones posteriores. Abrir el DXF en un lector externo. |
@@ -177,7 +179,7 @@ Usa **Previsualizar** y **Aplicar**. Puedes cambiar la medida desde **Historial*
 
 ## Diseñar con el asistente
 
-Pulsa **Asistente**, elige un proveedor y conéctalo en los ajustes del chat.
+Pulsa **Asistente** y conecta tus cuentas en los ajustes del chat. Después, el menú de la caja de escritura reúne los modelos de todas las cuentas conectadas: elige uno para cada mensaje, también a mitad de una conversación. El menú de al lado fija cuánto razona; más nivel tarda y consume más.
 
 | Proveedor | Conexión | Coste |
 |---|---|---|
@@ -188,7 +190,9 @@ Pulsa **Asistente**, elige un proveedor y conéctalo en los ajustes del chat.
 
 Prueba «Crea una placa de 80 × 50 × 10 mm con cuatro agujeros», responde a las medidas que falten y revisa el resultado en el visor. **Aplicar** añade todas las operaciones y `⌘Z` las deshace juntas. Cada propuesta caduca a los dos minutos y se descarta si cambia la pieza. Solo puede haber una propuesta pendiente, sea del chat o de MCP.
 
-La conversación se conserva al ocultar el panel y se borra al cambiar de documento o cerrar la app. Antes del primer envío a cada proveedor externo, Otriform pide confirmación. Envía los mensajes, las operaciones, las medidas y la selección. No envía el archivo ni su nombre.
+Las conversaciones se guardan en este Mac, en `~/Library/Application Support/Otriform/Chats`, y aparecen en la portada del chat y en el botón del reloj. Ahí puedes buscarlas, retomarlas o eliminarlas. Al cambiar de documento empieza una nueva. Si retomas una con otra pieza abierta, el asistente trabaja sobre la pieza actual. Antes del primer envío a cada proveedor externo, Otriform pide confirmación. Envía los mensajes, las operaciones, las medidas y la selección. No envía el archivo ni su nombre.
+
+Para dar una referencia, pulsa **+**, arrastra archivos al chat o pega una imagen con `⌘V`. Admite imágenes, PDF y archivos de texto, hasta diez por mensaje; cada página de un PDF cuenta como una imagen. Otriform reduce las imágenes a 2000 píxeles, les quita los metadatos y pide otra confirmación la primera vez que envía adjuntos a un proveedor. El asistente recibe el contenido y el nombre del archivo, no su ubicación ni acceso a tus carpetas. Los adjuntos se guardan con la conversación. Apple Intelligence no los lee. Los archivos STEP se abren con **Archivo → Importar STEP**.
 
 Puedes pedir un objeto completo, por ejemplo «diseña un soporte para el móvil» o «hazme una polea con cinco radios». El asistente elige medidas razonables y te dice cuáles. Dispone de primitivas, perfiles con arcos y huecos, revolución, transición, barrido, relieves, patrones, booleanas, engranajes, rodamientos, tornillería, chapa, materiales y edición o borrado de lo existente. No crea roscas a medida, texto, superficies libres ni articulaciones. Si el motor rechaza una propuesta, el modelo recibe el motivo y tiene dos intentos más, que cuentan en tu consumo.
 
@@ -198,7 +202,7 @@ El asistente nombra cada paso y cada propuesta. En **Historial**, una propuesta 
 
 El catálogo y su guía están en `app/OperationCatalog.swift`. El helper MCP compila el mismo archivo.
 
-Codex se ejecuta con una configuración propia en `~/Library/Application Support/Otriform/Codex`, sin acceso a la terminal, a tus archivos ni a tus herramientas personales. Claude Code tiene la suya en `~/Library/Application Support/Otriform/Claude`, sin herramientas, y usa el modelo predeterminado de tu plan. Claude (API) usa `claude-opus-5-6`, que exige una retención de datos de 30 días. Una organización con retención cero recibirá un error.
+Codex se ejecuta con una configuración propia en `~/Library/Application Support/Otriform/Codex`, sin acceso a la terminal, a tus archivos ni a tus herramientas personales. Claude Code tiene la suya en `~/Library/Application Support/Otriform/Claude`, sin herramientas. Con **Automático**, cada uno usa el modelo predeterminado de tu plan. La lista de ChatGPT viene de tu cuenta; en Claude, tu plan decide qué modelos responden. Claude (API) empieza con `claude-opus-5-6`. Opus 5.6 y Fable 5.2 exigen una retención de datos de 30 días, así que una organización con retención cero recibirá un error.
 
 ## Conectar un cliente MCP
 

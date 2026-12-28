@@ -15,6 +15,13 @@ enum ChatProviderKind: String, CaseIterable, Identifiable {
     var isExternal: Bool { self != .apple }
 }
 
+/// Something the user can pick in the chat. An empty `id` leaves the choice to the provider.
+struct ChatModel: Identifiable, Equatable {
+    let id: String
+    let name: String
+    var efforts = ["low", "medium", "high", "xhigh", "max"]
+}
+
 /// One finished message as the model sees it. Assistant text is the JSON it answered with.
 struct ChatTurn: Codable, Equatable {
     enum Role: String, Codable { case user, assistant }
@@ -24,11 +31,16 @@ struct ChatTurn: Codable, Equatable {
 
 struct ChatRequest {
     /// Previous messages, oldest first, without the current one.
-    let history: [ChatTurn]
-    let prompt: String
+    var history: [ChatTurn]
+    var prompt: String
     /// CAD state as JSON, from `Workspace.chatContext`.
     let context: String
     let body: UUID?
+    /// The `id` of a `ChatModel` of the provider.
+    var model = ""
+    var effort = "medium"
+    /// Of the whole conversation, oldest first. The texts name them by `label`.
+    var images: [ChatAttachment] = []
 }
 
 struct ChatResponse: Codable, Equatable {
@@ -71,6 +83,8 @@ enum ChatFailure: LocalizedError, Equatable {
 @MainActor
 protocol ChatProvider: AnyObject {
     var connection: ChatConnection { get }
+    /// Never empty. The first one is used until the user picks another.
+    var models: [ChatModel] { get }
     /// Called on every `connection` change.
     var onConnectionChange: (() -> Void)? { get set }
     /// Reads the real state of the account and updates `connection`.

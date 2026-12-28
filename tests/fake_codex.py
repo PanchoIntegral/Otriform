@@ -41,8 +41,13 @@ def say(thread, item, pieces, **extra):
 
 
 def turn(params):
-    thread, text = params["threadId"], params["input"][0]["text"]
-    assert params["outputSchema"]["required"] == ["message", "operations", "title"] and params["effort"] == "medium"
+    thread, text = params["threadId"], params["input"][-1]["text"]
+    for item in params["input"]:
+        if item["type"] == "image":
+            assert item["url"].startswith("data:image/jpeg;base64,/9j/")
+            log("image after " + params["input"][0]["text"])
+    assert params["outputSchema"]["required"] == ["message", "operations", "title"]
+    log(f"turn {params.get('model')} {params['effort']}")
     errors = {
         "CASE-limit": "usageLimitExceeded",
         "CASE-auth": "unauthorized",
@@ -109,6 +114,10 @@ while line := sys.stdin.readline():
             after = lambda: send(method="account/login/completed", params={"loginId": login, "success": True})
     elif method == "account/login/cancel":
         log("cancelled " + params["loginId"])
+    elif method == "model/list":
+        efforts = [{"reasoningEffort": level, "description": ""} for level in ("low", "high", "ultra")]
+        result = {"data": [{"id": "a", "model": "gpt-a", "displayName": "GPT A", "hidden": False, "supportedReasoningEfforts": efforts},
+                           {"id": "b", "model": "gpt-b", "displayName": "GPT B", "hidden": True, "supportedReasoningEfforts": []}]}
     elif method == "account/logout":
         os.path.exists(account) and os.remove(account)
     elif method == "thread/start":

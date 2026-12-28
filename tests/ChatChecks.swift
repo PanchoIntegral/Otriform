@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import PDFKit
 
 @MainActor
 private final class ScriptedProvider: ChatProvider {
@@ -16,6 +17,7 @@ private final class ScriptedProvider: ChatProvider {
 
     func check() async { connection = .connected("Prueba"); onConnectionChange?() }
     func disconnect() async {}
+    var models = [ChatModel(id: "", name: "Automático"), ChatModel(id: "x", name: "X", efforts: ["low", "high"])]
     func respond(to request: ChatRequest, onText: @escaping @MainActor (String, Int) -> Void) async throws -> ChatResponse {
         requests.append(request)
         let answer = queue.isEmpty ? answer : queue.removeFirst(), failure = failure
@@ -195,6 +197,122 @@ private func checkComponents() {
     precondition(project.originals == [motor.id: motor.id, second.id: motor.id, third.id: motor.id, drilled.id: drilled.id, loose.id: loose.id])
 }
 
+/// Saved conversations survive the app, and the model learns that the part may be another one.
+@MainActor
+private func checkSavedChats(_ provider: ScriptedProvider, _ defaults: UserDefaults, _ archive: ChatArchive) async throws {
+    let store = Workspace(), chat = ChatSession(store: store, override: provider, defaults: defaults, archive: archive)
+    chat.loadChats()
+    precondition(!chat.chats.isEmpty, "The earlier conversations were not saved")
+    chat.chats.forEach { chat.delete($0.id) }
+    precondition(chat.chats.isEmpty && archive.entries().isEmpty && chat.archiveIssue == nil)
+
+    chat.use(provider.models[1], of: .claude)
+    chat.effort = "high"
+    provider.answer = ChatResponse(message: "Lista.", operations: try operations(#"[{"type":"create_box","widthMm":1,"lengthMm":2,"heightMm":3}]"#))
+    chat.input = "Caja pequeña\ncon detalles"
+    chat.send()
+    try await wait("No answer.") { !chat.generating }
+    precondition(provider.requests.last?.model == "x" && provider.requests.last?.effort == "high")
+    precondition(chat.messages[1].proposal?.status == .pending && chat.messages[1].author == "Claude · X")
+    let files = FileManager.default, saved = archive.folder.appending(path: chat.chatID.uuidString + ".json")
+    let mode = try files.attributesOfItem(atPath: saved.path)[.posixPermissions] as? Int
+    precondition(mode == 0o600)
+
+    // The app closes with a proposal on screen.
+    let reopened = ChatSession(store: Workspace(), override: provider, defaults: defaults, archive: archive)
+    reopened.loadChats()
+    precondition(reopened.model.id == "x" && reopened.effort == "high")
+    precondition(reopened.chats.map(\.title) == ["Caja pequeña"])
+    reopened.input = "Otra vez"
+    reopened.open(reopened.chats[0].id)
+    precondition(reopened.input == "Otra vez" && reopened.messages.map(\.text) == ["Caja pequeña\ncon detalles", "Lista."])
+    precondition(reopened.messages[1].proposal?.status == .expired)
+    provider.answer = ChatResponse(message: "Vale.", operations: [])
+    for _ in 0..<2 {
+        reopened.input = "Sigue"
+        reopened.send()
+        try await wait("No answer.") { !reopened.generating }
+    }
+    let last = provider.requests.last!
+    precondition(!last.prompt.contains("conversación guardada") && last.history[2].text.contains("conversación guardada"))
+    precondition(last.history[1].text.contains("create_box"), "The operations were lost")
+    precondition(reopened.chats.count == 1 && archive.entries().count == 1)
+
+    // An unsupported effort is not sent, and the choice comes back with a model that has it.
+    provider.models[1].efforts = ["low"]
+    precondition(reopened.effort == "low")
+    provider.models.removeLast()
+    precondition(reopened.model.id.isEmpty && reopened.effort == "high")
+    reopened.delete(reopened.chatID)
+    precondition(reopened.messages.isEmpty && archive.entries().isEmpty)
+    try Data("roto".utf8).write(to: archive.folder.appending(path: UUID().uuidString + ".json"))
+    reopened.loadChats()
+    precondition(reopened.chats.isEmpty)
+}
+
+/// Files become images or text, go with every later request and come back with the saved conversation.
+@MainActor
+private func checkAttachments(_ provider: ScriptedProvider, _ defaults: UserDefaults, _ archive: ChatArchive) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "otriform-files-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func file(_ name: String, _ data: Data) throws -> URL { let url = folder.appending(path: name); try data.write(to: url); return url }
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3000, pixelsHigh: 1500, bitsPerSample: 8, samplesPerPixel: 4,
+                                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let png = bitmap.representation(using: .png, properties: [:])!
+    let picture = try file("foto.png", png), table = try file("medidas.csv", Data("ancho;80\nalto;50 ñ".utf8))
+    let document = PDFDocument()
+    for index in 0..<12 { document.insert(PDFPage(image: NSImage(data: png)!)!, at: index) }
+    document.page(at: 0)!.rotation = 90
+    let pdf = try file("plano.pdf", document.dataRepresentation()!)
+
+    // Clear pixels turn white, not black.
+    let small = NSBitmapImageRep(data: try ChatAttachment.read(picture, room: 10).files[0].data)!
+    precondition(small.pixelsWide == 2000 && small.pixelsHigh == 1000 && small.colorAt(x: 9, y: 9)!.usingColorSpace(.sRGB)!.redComponent > 0.98)
+    let pages = try ChatAttachment.read(pdf, room: 3)
+    precondition(pages.files.map(\.name) == (1...3).map { "plano.pdf, página \($0)" } && pages.notice?.contains("12") == true)
+    let turned = NSBitmapImageRep(data: pages.files[0].data)!, straight = NSBitmapImageRep(data: pages.files[1].data)!
+    precondition(turned.pixelsHigh == 2000 && turned.pixelsWide < 2000 && straight.pixelsWide == 2000 && straight.pixelsHigh < 2000)
+    for bad in [try file("a.bin", Data([1, 0, 2])), try file("vacio.txt", Data()), try file("pieza.step", Data("ISO".utf8)), folder,
+                try file("p.otriform", Data("{}".utf8)), try file("largo.txt", Data(String(repeating: "x", count: ChatAttachment.maxText + 1).utf8))] {
+        do { _ = try ChatAttachment.read(bad, room: 10); fatalError("Accepted \(bad.lastPathComponent)") } catch {}
+    }
+
+    let chat = ChatSession(store: Workspace(), override: provider, defaults: defaults, archive: archive)
+    chat.kind = .claude
+    chat.attach([picture, folder, table])
+    try await wait("The files were not read.") { !chat.attaching }
+    precondition(chat.attachments.map(\.kind) == [.image, .text] && chat.attachmentIssue != nil)
+    // The local model cannot read them, and another provider needs a consent that names them.
+    chat.kind = .apple
+    precondition(!chat.canSend)
+    chat.kind = .claude
+    provider.answer = ChatResponse(message: "Vale.", operations: [])
+    let asked = provider.requests.count
+    chat.send()
+    precondition(chat.askingConsent && provider.requests.count == asked && chat.attachments.count == 2)
+    chat.allowSending()
+    try await wait("No answer.") { !chat.generating }
+    let image = chat.messages[0].attachments![0]
+    precondition(chat.attachments.isEmpty && chat.title == "foto.png" && provider.requests.last!.images == [image])
+    precondition(provider.requests.last!.prompt.contains("alto;50 ñ") && provider.requests.last!.prompt.contains(image.label))
+
+    let reopened = ChatSession(store: Workspace(), override: provider, defaults: defaults, archive: archive)
+    reopened.open(chat.chatID)
+    precondition(reopened.messages[0].attachments == chat.messages[0].attachments, "The attachments were lost")
+    reopened.input = "Más alto"
+    reopened.send()
+    try await wait("No answer.") { !reopened.generating }
+    precondition(provider.requests.last!.images == [image] && provider.requests.last!.history[0].text.contains("alto;50 ñ"))
+    reopened.attach([pdf])
+    try await wait("The file was not read.") { !reopened.attaching }
+    precondition(reopened.attachments.count == ChatAttachment.limit)
+    reopened.detach(reopened.attachments[0].id)
+    precondition(reopened.attachments.count == ChatAttachment.limit - 1)
+    reopened.delete(reopened.chatID)
+    precondition(!FileManager.default.fileExists(atPath: archive.folder.appending(path: chat.chatID.uuidString).path) && reopened.attachments.isEmpty)
+}
+
 @MainActor
 func checkChat() async throws {
     try checkChatParsing()
@@ -212,7 +330,9 @@ func checkChat() async throws {
 
     var clock = Date()
     let store = Workspace(now: { clock })
-    let chat = ChatSession(store: store, override: provider, defaults: defaults)
+    let archive = ChatArchive(folder: FileManager.default.temporaryDirectory.appending(path: suite))
+    defer { try? FileManager.default.removeItem(at: archive.folder) }
+    let chat = ChatSession(store: store, override: provider, defaults: defaults, archive: archive)
     chat.kind = .claude
     func say(_ text: String, _ message: String = "Listo.", _ operations: [AgentOperation] = []) async throws {
         provider.answer = ChatResponse(message: message, operations: operations)
@@ -236,7 +356,7 @@ func checkChat() async throws {
     try await wait("No answer after consent.") { !chat.generating }
     precondition(chat.messages.count == 2 && chat.messages[1].text == "¿Qué medidas necesitas?")
     precondition(chat.messages[1].proposal == nil && store.revision == 0 && store.preview == nil)
-    precondition(ChatSession(store: Workspace(), override: provider, defaults: defaults).kind == .claude)
+    precondition(ChatSession(store: Workspace(), override: provider, defaults: defaults, archive: archive).kind == .claude)
     chat.kind = .chatGPT
     chat.input = "x"
     chat.send()
@@ -393,5 +513,7 @@ func checkChat() async throws {
     }
     precondition(chat.messages.isEmpty && store.preview == nil && store.chatPlan == nil && store.location == file)
     precondition(store.project.features.count == 1 && abs(store.bodies[0].volume - 6) < 1e-6)
-    print("Chat conversation, proposals, late answers, expiry, MCP exclusion and consent passed.")
+    try await checkSavedChats(provider, defaults, archive)
+    try await checkAttachments(provider, defaults, archive)
+    print("Chat models, saved conversations, proposals, late answers, expiry, MCP exclusion and consent passed.")
 }

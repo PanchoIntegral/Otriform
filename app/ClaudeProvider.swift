@@ -5,6 +5,8 @@ import Security
 final class ClaudeProvider: ChatProvider {
     private(set) var connection = ChatConnection.checking { didSet { if connection != oldValue { onConnectionChange?() } } }
     var onConnectionChange: (() -> Void)?
+    let models = [ChatModel(id: "claude-opus-5-6", name: "Opus 5.6"), ChatModel(id: "claude-fable-5-2", name: "Fable 5.2"),
+                  ChatModel(id: "claude-sonnet-5-6", name: "Sonnet 5.6"), ChatModel(id: "claude-haiku-5-5", name: "Haiku 5.5")]
     private let session: URLSession
     private let service: String
     private var enforcingSchema = true
@@ -91,25 +93,37 @@ final class ClaudeProvider: ChatProvider {
         return request
     }
 
+    /// A plain text, or blocks when images go before it. Claude Code takes the same format.
+    static func content(_ text: String, images: [ChatAttachment]) -> Any {
+        guard !images.isEmpty else { return text }
+        return images.flatMap { image -> [[String: Any]] in
+            [["type": "text", "text": image.label],
+             ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": image.data.base64EncodedString()]]]
+        } + [["type": "text", "text": text]]
+    }
+
     private static func body(_ request: ChatRequest, enforcingSchema: Bool) throws -> Data {
         // The API rejects empty messages and conversations that open with the assistant.
         let history = request.history.filter { !$0.text.isEmpty }.drop { $0.role == .assistant }
-        let messages = history.map { ["role": $0.role.rawValue, "content": $0.text] }
-            + [["role": "user", "content": ChatDesign.prompt(for: request)]]
+        let messages: [[String: Any]] = history.map { ["role": $0.role.rawValue, "content": $0.text] }
+            + [["role": "user", "content": content(ChatDesign.prompt(for: request), images: request.images)]]
         var system = ChatDesign.instructions
-        var output: [String: Any] = ["effort": "medium"]
+        var output: [String: Any] = ["effort": request.effort]
         if enforcingSchema { output["format"] = ["type": "json_schema", "schema": ChatDesign.schema] }
         else {
             let schema = try JSONSerialization.data(withJSONObject: ChatDesign.schema, options: [.sortedKeys, .withoutEscapingSlashes])
             system += "\n\nResponde solo con el objeto JSON, sin texto ni marcas alrededor. Debe cumplir este esquema:\n"
                 + String(decoding: schema, as: UTF8.self)
         }
-        let body: [String: Any] = [
-            "model": "claude-opus-5-6", "max_tokens": 64000, "stream": true, "fallbacks": "default",
+        let model = request.model.isEmpty ? "claude-opus-5-6" : request.model
+        var body: [String: Any] = [
+            "model": model, "max_tokens": 64000, "stream": true,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
             "messages": messages,
             "output_config": output
         ]
+        // The API has no fallback model for Haiku.
+        if model != "claude-haiku-5-5" { body["fallbacks"] = "default" }
         // Sorted keys keep the prompt cache valid and make "message" stream before "operations".
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
     }
@@ -197,7 +211,7 @@ final class ClaudeProvider: ChatProvider {
         switch type {
         case "authentication_error": .invalidCredentials
         case "billing_error", "rate_limit_error": .limitReached
-        case "permission_error": .other("La clave no tiene permiso para usar Claude Opus 5.6.")
+        case "permission_error": .other("La clave no tiene permiso para usar este modelo.")
         case "api_error", "overloaded_error", "timeout_error": .overloaded
         default: .other("Claude rechazó la solicitud. \(message ?? "")")
         }

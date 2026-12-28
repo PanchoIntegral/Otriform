@@ -122,6 +122,8 @@ final class ChatGPTProvider: ChatProvider {
     private(set) var connection = ChatConnection.checking { didSet { if connection != oldValue { onConnectionChange?() } } }
     var onConnectionChange: (() -> Void)?
     private(set) var executable: URL?
+    private(set) var models = [automatic]
+    private static let automatic = ChatModel(id: "", name: "Automático", efforts: ["low", "medium", "high"])
     var openBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
     private let home: URL
     private let defaults: UserDefaults
@@ -256,9 +258,22 @@ final class ChatGPTProvider: ChatProvider {
                 connection = .disconnected
                 return
             }
+            models = [Self.automatic] + (await readModels())
             let plan = (account["planType"] as? String).flatMap { $0 == "unknown" ? nil : $0.capitalized }
             connection = .connected([account["email"] as? String ?? "ChatGPT", plan].compactMap { $0 }.joined(separator: " · "))
         } catch { connection = .unavailable(error.localizedDescription) }
+    }
+
+    /// What the plan of the account offers. Without the list, Codex still chooses a model by itself.
+    private func readModels() async -> [ChatModel] {
+        let result = try? await server().request("model/list")
+        return (result?["data"] as? [[String: Any]] ?? []).compactMap { model in
+            guard let id = model["model"] as? String, let name = model["displayName"] as? String, model["hidden"] as? Bool != true else { return nil }
+            let efforts = model["supportedReasoningEfforts"] as? [[String: Any]] ?? []
+            // Codex has levels above these for long work with several agents, which Otriform does not allow.
+            let single = ChatModel(id: id, name: name).efforts
+            return ChatModel(id: id, name: name, efforts: efforts.compactMap { $0["reasoningEffort"] as? String }.filter(single.contains))
+        }
     }
 
     /// Starts over when another sign-in is waiting. A code works even if the browser cannot reach this Mac.
@@ -347,11 +362,15 @@ final class ChatGPTProvider: ChatProvider {
             Task { try? await server.request("thread/unsubscribe", ["threadId": thread]) }
         }
         try Task.checkCancellation()
-        let turn = try await server.request("turn/start", [
-            "threadId": thread, "input": [["type": "text", "text": try ChatDesign.transcript(for: request)]],
+        var options: [String: Any] = [
+            "threadId": thread, "input": request.images.flatMap { [
+                ["type": "text", "text": $0.label], ["type": "image", "url": "data:image/jpeg;base64," + $0.data.base64EncodedString()]
+            ] } + [["type": "text", "text": try ChatDesign.transcript(for: request)]],
             // Codex starts at low, which leaves parts of the design out.
-            "effort": "medium", "outputSchema": ChatDesign.schema
-        ])
+            "effort": request.effort, "outputSchema": ChatDesign.schema
+        ]
+        if !request.model.isEmpty { options["model"] = request.model }
+        let turn = try await server.request("turn/start", options)
         guard let id = (turn["turn"] as? [String: Any])?["id"] as? String else { throw ChatFailure.invalidResponse }
         do {
             return try await answer(events, onText: onText)

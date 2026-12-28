@@ -75,6 +75,12 @@ private func wait(line: UInt = #line, _ condition: () -> Bool) async throws {
 private let answerPieces = ["{\"message\":\"Lista ", "la caja\",\"operations\":[{\"type\":\"create_box\",",
                             "\"resultRef\":\"a\",\"widthMm\":1,\"lengthMm\":2,\"heightMm\":3}]}"]
 
+private func pictureRequest() -> ChatRequest {
+    let pixel = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
+    let image = ChatAttachment(id: UUID(), name: "plano.png", kind: .image, data: ChatAttachment.image(from: pixel)!)
+    return ChatRequest(history: [], prompt: "Hola", context: "{}", body: nil, images: [image])
+}
+
 @MainActor
 private func checkClaude() async throws {
     let configuration = URLSessionConfiguration.ephemeral
@@ -113,6 +119,16 @@ private func checkClaude() async throws {
     precondition(messages.map { $0["role"] } == ["user", "assistant", "user"] && messages[2]["content"]!.contains("Caja"))
     precondition(body["model"] as? String == "claude-opus-5-6" && body["fallbacks"] as? String == "default")
 
+    _ = try await claude.respond(to: ChatRequest(history: [], prompt: "Caja", context: "{}", body: nil, model: "claude-haiku-5-5", effort: "low")) { _, _ in }
+    let small = FakeAnthropic.last!.body
+    precondition(small["model"] as? String == "claude-haiku-5-5" && small["fallbacks"] == nil
+                 && (small["output_config"] as? [String: Any])?["effort"] as? String == "low")
+
+    let picture = pictureRequest()
+    _ = try await claude.respond(to: picture) { _, _ in }
+    let blocks = (FakeAnthropic.last!.body["messages"] as! [[String: Any]])[0]["content"] as! [[String: Any]]
+    precondition(blocks.map { $0["type"] as? String } == ["text", "image", "text"] && blocks[0]["text"] as? String == picture.images[0].label)
+
     for (stop, expected) in [("refusal", ChatFailure.refused), ("schema_enforcement_failed", .invalidResponse),
                              ("max_tokens", .other("La respuesta superó la longitud máxima. Pide la pieza por partes."))] {
         FakeAnthropic.answer(200, FakeAnthropic.stream(answerPieces, stop: stop))
@@ -122,7 +138,7 @@ private func checkClaude() async throws {
     await fails(claude, "Hola", .runaway("espacios sin fin"))
     for (status, type, expected) in [(402, "billing_error", ChatFailure.limitReached), (429, "rate_limit_error", .limitReached),
                                      (529, "overloaded_error", .overloaded),
-                                     (403, "permission_error", .other("La clave no tiene permiso para usar Claude Opus 5.6."))] {
+                                     (403, "permission_error", .other("La clave no tiene permiso para usar este modelo."))] {
         FakeAnthropic.answer(status, failure(type))
         await fails(claude, "Hola", expected)
     }
@@ -209,6 +225,14 @@ private func checkChatGPT() async throws {
     precondition(response.message == "Lista la caja ñ" && response.operations.first?.heightMm == 3)
     precondition(texts.count >= 2 && texts.last == response.message && !texts.contains("Un aviso"), "\(texts)")
 
+    precondition(logged("turn None medium"))
+    precondition(gpt.models.map(\.name) == ["Automático", "GPT A"] && gpt.models[1].efforts == ["low", "high"], "\(gpt.models)")
+    _ = try await gpt.respond(to: ChatRequest(history: [], prompt: "Hola", context: "{}", body: nil, model: "gpt-a", effort: "high")) { _, _ in }
+    precondition(logged("turn gpt-a high"))
+    let picture = pictureRequest()
+    _ = try await gpt.respond(to: picture) { _, _ in }
+    precondition(logged("image after " + picture.images[0].label))
+
     await fails(gpt, "CASE-limit", .limitReached)
     await fails(gpt, "CASE-offline", .offline)
     await fails(gpt, "CASE-busy", .overloaded)
@@ -284,6 +308,11 @@ private func checkClaudeCode() async throws {
     let context = String(repeating: "x", count: 300_000)
     let response = try await claude.respond(to: ChatRequest(history: history, prompt: "CASE-memory", context: context, body: nil)) { text, _ in texts.append(text) }
     precondition(response.message == "Lista la caja ñ" && response.operations.first?.heightMm == 3 && texts.last == response.message, "\(texts)")
+    _ = try await claude.respond(to: ChatRequest(history: [], prompt: "Hola", context: "{}", body: nil, model: "sonnet", effort: "high")) { _, _ in }
+    precondition(count("answer high --model sonnet") == 1)
+    let picture = pictureRequest()
+    _ = try await claude.respond(to: picture) { _, _ in }
+    precondition(count("image after " + picture.images[0].label) == 1)
     await fails(claude, "CASE-limit", .limitReached)
     await fails(claude, "CASE-busy", .overloaded)
     await fails(claude, "CASE-offline", .offline)
