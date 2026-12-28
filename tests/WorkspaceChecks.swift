@@ -693,6 +693,7 @@ struct WorkspaceChecks {
         try await checkLinkedCopies()
         try checkReferenceNaming()
         try await checkDocumentReferences()
+        try await checkStoppedSteps()
         try await checkReferences()
         if MTLCreateSystemDefaultDevice() != nil {
             let viewport = MetalViewport()
