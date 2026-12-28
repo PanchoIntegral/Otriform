@@ -695,6 +695,8 @@ struct WorkspaceChecks {
         try await checkLinkedCopies()
         try checkReferenceNaming()
         try checkStepGraph()
+        try checkReuse()
+        try await checkReuseInWindows()
         try await checkDocumentReferences()
         try await checkStoppedSteps()
         try await checkStepStops()

@@ -268,6 +268,7 @@ final class Workspace: ObservableObject {
     func new() {
         guard !busy, confirmDiscard() else { return }
         replace(with: Project(), bodies: [], stops: [:], url: nil)
+        Kernel.forget()
     }
 
     private func replace(with next: Project, bodies: [Body], stops: [UUID: StepStop], url: URL?) {
