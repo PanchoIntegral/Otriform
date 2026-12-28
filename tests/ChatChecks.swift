@@ -184,11 +184,22 @@ private func checkChatHistory() throws {
     do { _ = try project.applying(operations(#"[{"type":"rename","featureId":"\#(manual.id)","name":" "}]"#)); fatalError("Empty name accepted") } catch {}
 }
 
+private func checkComponents() {
+    let motor = Feature(operation: .cylinder(5, 20), component: "Dron/Motores")
+    let second = Feature(operation: .transform(motor.id, Placement(x: 50, copy: true)))
+    let third = Feature(operation: .mirror(second.id, .xz, 0), component: "Repuestos")
+    let drilled = Feature(operation: .hole(second.id, .xy, 50, 0, 2)), loose = Feature(operation: .box(1, 1, 1))
+    let project = Project(features: [motor, second, third, drilled, loose])
+    precondition(project.components == [motor.id: "Dron/Motores", second.id: "Dron/Motores", third.id: "Repuestos", drilled.id: "Dron/Motores"])
+    precondition(project.originals == [motor.id: motor.id, second.id: motor.id, third.id: motor.id, drilled.id: drilled.id, loose.id: loose.id])
+}
+
 @MainActor
 func checkChat() async throws {
     try checkChatParsing()
     try checkChatStream()
     try checkChatHistory()
+    checkComponents()
     try checkChatSchema()
 
     let suite = "foxium.chat.checks." + UUID().uuidString

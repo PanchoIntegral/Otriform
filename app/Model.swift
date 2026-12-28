@@ -163,6 +163,8 @@ struct Feature: Codable, Identifiable {
     /// What the step stands for in the design, such as «Ala».
     var name: String?
     var batch: Batch?
+    /// Path in the component tree, such as «Dron/Motores». Without one, a body belongs where its base did.
+    var component: String?
     var title: String { name ?? kind }
     var kind: String {
         switch operation {
@@ -199,11 +201,47 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 6 // 6 adds names and batches, which older builds would drop on save
+    static let currentVersion = 7 // 7 adds components, which older builds would drop on save
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
     var features: [Feature] = []
+
+    /// Where each feature belongs, in one pass: a base always comes before what is built on it.
+    var components: [UUID: String] {
+        features.reduce(into: [:]) { paths, feature in
+            paths[feature.id] = feature.component ?? feature.operation.base.flatMap { paths[$0] }
+        }
+    }
+
+    /// The body each feature repeats, or itself. Copies of a copy share the first original.
+    var originals: [UUID: UUID] {
+        features.reduce(into: [:]) { originals, feature in
+            originals[feature.id] = feature.operation.copied.flatMap { originals[$0] } ?? feature.id
+        }
+    }
+}
+
+extension Operation {
+    /// The body whose finish, material and component carry over to the result.
+    var base: UUID? {
+        switch self {
+        case .polygon(let profile): profile.support?.body
+        case .transmission(_, let id, _), .joint(_, let id, _), .press(let id, _, _), .mate(_, let id, _, _), .drill(let id, _),
+             .mirror(let id, _, _), .relief(let id, _, _), .detail(let id, _, _), .transform(let id, _), .hole(let id, _, _, _, _),
+             .cut(let id, _), .pattern(let id, _, _), .fuse(let id, _), .common(let id, _): id
+        default: nil
+        }
+    }
+
+    /// The body this operation repeats while leaving it in place.
+    var copied: UUID? {
+        switch self {
+        case .transform(let id, let motion) where motion.copy: id
+        case .mirror(let id, _, _): id
+        default: nil
+        }
+    }
 }
 
 struct Body: Identifiable {
@@ -580,14 +618,7 @@ enum Kernel {
         var finishes: [UUID: Finish] = [:]
         var materials: [UUID: PhysicalMaterial] = [:]
         for feature in project.features {
-            let source: UUID?
-            switch feature.operation {
-            case .polygon(let profile): source = profile.support?.body
-            case .transmission(_,let id,_), .joint(_,let id,_), .press(let id, _, _), .mate(_, let id, _, _), .drill(let id, _), .mirror(let id, _, _), .relief(let id, _, _),
-                 .detail(let id, _, _), .transform(let id, _), .hole(let id, _, _, _, _), .cut(let id, _), .pattern(let id, _, _),
-                 .fuse(let id, _), .common(let id, _): source = id
-            default: source = nil
-            }
+            let source = feature.operation.base
             finishes[feature.id] = feature.finish ?? source.flatMap { finishes[$0] }
             var inherited = source.flatMap { materials[$0] }
             // A union of different materials has no single density, so it needs an explicit one.
