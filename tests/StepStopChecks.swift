@@ -161,7 +161,7 @@ func checkStepStops() async throws {
 
     // Escape leaves everything as it was.
     precondition(stage.escape())
-    try await stage.wait("Still repairing") { store.featurePreview == nil && !stage.shows("clic en una arista") }
+    try await stage.wait("Still repairing") { store.featurePreview == nil && !stage.offers("Cancelar") }
     precondition(store.stops == stops && store.selected == round.id && store.revision == revision)
     precondition(store.project.features.map(\.operation) == saved)
 
@@ -192,5 +192,21 @@ func checkStepStops() async throws {
         try await stage.wait("Not resolved") { store.chatPlan == nil && !store.busy }
     }
     precondition(store.project.features.map(\.id) == [box.id, hole.id, nut.id] && store.project.features[1].operation.inputs == [box.id])
+
+    // A sketch moves to another face as it is, and its cut comes back with it.
+    var profile = PolygonSketch(support: SketchSupport(body: nut.id, face: 1))
+    profile.vertices = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map { SketchVertex(position: $0) }
+    let sketch = Feature(operation: .polygon(profile)), cut = Feature(operation: .relief(sketch.id, 2, true))
+    try await stage.apply([sketch, cut])
+    try await stage.stop([sketch.id: StepStop(cause: .ambiguous, message: "Hay dos caras posibles."),
+                          cut.id: StepStop(cause: .dependency(sketch.id), message: "Necesita «Boceto en cara».")])
+    store.selected = sketch.id
+    try await stage.press("Elegir otra cara")
+    try await stage.wait("No menu") { stage.shows("Sin elegir") }
+    stage.viewport.pick?(nut.id, 3, nil, false)
+    try await stage.wait("No preview") { store.featurePreview?.contains { $0.id == cut.id && abs($0.volume - 117) < 1e-3 } == true && !store.busy }
+    try await stage.press("Aplicar")
+    try await stage.wait("Not repaired") { store.stops.isEmpty && !store.busy }
+    precondition(store.project.features.first { $0.id == sketch.id }!.operation.selection?.face == 4 && store.bodies.contains { $0.id == cut.id })
     print("Stopped steps: history, warning, repair, escape, undo and removal passed.")
 }

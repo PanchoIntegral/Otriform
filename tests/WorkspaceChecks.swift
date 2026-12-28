@@ -694,6 +694,7 @@ struct WorkspaceChecks {
         try checkReferenceNaming()
         try await checkDocumentReferences()
         try await checkReferences()
+        try await checkStepStops()
         if MTLCreateSystemDefaultDevice() != nil {
             let viewport = MetalViewport()
             precondition(viewport.isAccessibilityElement() && viewport.accessibilityLabel() == "Modelo 3D")

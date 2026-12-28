@@ -814,7 +814,7 @@ struct StopPanel: View {
     let input: Body?
     let inputName: String
     let choosing: Bool
-    let canRemove: Bool
+    let canChange: Bool
     let start: () -> Void
     let choose: (UInt32) -> Void
     let goToOrigin: () -> Void
@@ -829,10 +829,12 @@ struct StopPanel: View {
             if let origin {
                 Button("Ir a «\(origin)»", systemImage: "arrow.turn.up.left", action: goToOrigin)
             } else if let input, let selection {
-                Button(onEdge ? "Elegir otra arista" : "Elegir otra cara", systemImage: "cursorarrow.click", action: start)
+                Button(onEdge ? "Elegir otra arista" : "Elegir otra cara", systemImage: "cursorarrow.click", action: start).disabled(!canChange)
                 if choosing {
-                    Text(onEdge ? "⌥ + clic en una arista de «\(inputName)»." : "Haz clic en una cara de «\(inputName)».")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if selection.isPinned {
+                        Text(onEdge ? "⌥ + clic en una arista de «\(inputName)»." : "Haz clic en una cara de «\(inputName)».")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     // The way to choose without a pointer.
                     // shortcut: a flat menu, group it if pieces with thousands of edges make it slow
                     Picker(onEdge ? "Arista" : "Cara", selection: Binding(get: { selection.isPinned ? 0 : max(selection.face, selection.edge) },
@@ -844,7 +846,7 @@ struct StopPanel: View {
                     }
                 }
             }
-            Button("Eliminar paso…", systemImage: "trash", role: .destructive, action: remove).disabled(!canRemove)
+            Button("Eliminar paso…", systemImage: "trash", role: .destructive, action: remove).disabled(!canChange)
         }
     }
 }
@@ -862,7 +864,9 @@ private struct BatchHeader: View {
                 Image(systemName: "chevron.right").font(.caption2.bold()).rotationEffect(.degrees(open ? 90 : 0))
                 Text(title).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 4)
-                if stopped > 0 { Label("\(stopped)", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize() }
+                if stopped > 0 {
+                    Label { Text("\(stopped)") } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }.font(.caption).fixedSize()
+                }
                 Text("\(count) pasos").font(.caption).foregroundStyle(.secondary).fixedSize()
             }
             .contentShape(Rectangle())
@@ -1262,7 +1266,7 @@ struct WorkspaceView: View {
                     if let stop {
                         let input = store.bodies.first { $0.id == feature.operation.selection?.body }
                         StopPanel(feature: feature, stop: stop, origin: stop.origin.map(title), input: input, inputName: input.map { title(of: $0.id) } ?? "",
-                                  choosing: repairing != nil, canRemove: !store.hasProposal,
+                                  choosing: repairing != nil, canChange: !store.hasProposal,
                                   start: {
                                       store.selected = feature.id
                                       draft = store.project.features.first { $0.id == feature.id }
