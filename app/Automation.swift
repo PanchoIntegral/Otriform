@@ -61,6 +61,7 @@ struct AgentOperation: Codable, Equatable {
     let youngGPa: Double?
     let finish: String?
     let name: String?
+    let component: String?
 }
 
 struct AgentRequest: Codable {

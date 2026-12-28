@@ -98,6 +98,33 @@ final class Workspace: ObservableObject {
         face = nil
     }
 
+    /// The new step that must leave the other equal pieces alone.
+    @Published var soloStep: UUID?
+
+    /// The bodies equal to this one, itself included.
+    func equalPieces(_ id: UUID) -> [UUID] {
+        let originals = project.originals
+        return bodies.map(\.id).filter { originals[$0] == originals[id] }
+    }
+
+    /// How many equal pieces a new step can change, or why only its own. Nil when there are no others.
+    func reach(of feature: Feature) -> (count: Int, issue: String?)? {
+        guard !project.features.contains(where: { $0.id == feature.id }), let piece = project.reshaped(by: feature) else { return nil }
+        let count = equalPieces(piece).count
+        guard count > 1 else { return nil }
+        var next = project
+        next.features.append(feature)
+        do { _ = try next.updatingCopies(of: feature.id) { _ in .zero } } catch { return (count, error.localizedDescription) }
+        return (count, nil)
+    }
+
+    /// The edited project and the body to select in it. It may need the kernel.
+    private func editing(_ feature: Feature) -> () throws -> (project: Project, piece: UUID) {
+        let next = projectEditing(feature)
+        guard soloStep != feature.id, let reach = reach(of: feature), reach.issue == nil else { return { (next, feature.id) } }
+        return { try next.updatingCopies(of: feature.id) }
+    }
+
     private func projectEditing(_ feature: Feature) -> Project {
         var next = project
         if let index = next.features.firstIndex(where: { $0.id == feature.id }) {
@@ -132,8 +159,8 @@ final class Workspace: ObservableObject {
         let request = UUID()
         previewOwner = feature.id
         previewRequest = request
-        let candidate = projectEditing(feature)
-        work({ try Kernel.bodies(candidate) }, failed: {
+        let edit = editing(feature)
+        work({ try Kernel.bodies(edit().project) }, failed: {
             if self.previewRequest == request { self.previewRequest = nil }
         }) { output in
             guard self.previewRequest == request else { return }
@@ -158,14 +185,17 @@ final class Workspace: ObservableObject {
     func apply(_ feature: Feature, onCommit: @escaping () -> Void = {}) {
         guard !busy else { return }
         clearFeaturePreview()
-        let candidate = projectEditing(feature)
-        work({ try Kernel.bodies(candidate) }) { output in
+        let edit = editing(feature)
+        work({
+            let (candidate, piece) = try edit()
+            return (candidate, piece, try Kernel.bodies(candidate))
+        }) { candidate, piece, output in
             self.undo.append(self.project)
             if self.undo.count > 20 { self.undo.removeFirst() }
             self.redo.removeAll()
             let added = candidate.features.dropFirst(self.project.features.count)
-            self.install(candidate, output, select: feature.id)
-            if added.count > 1 { self.selectionIDs = added.map(\.id) }
+            self.install(candidate, output, select: piece)
+            if case .transform = feature.operation, added.count > 1 { self.selectionIDs = added.map(\.id) }
             self.dirty = true
             onCommit()
         }
@@ -317,6 +347,8 @@ struct EditFields: View {
     let preview: (Feature) -> Void
     let invalidatePreview: () -> Void
     let canPreview: Bool
+    let reach: (Feature) -> (count: Int, issue: String?)?
+    @Binding var soloStep: UUID?
     @State private var operation: Operation
 
     private func motionField(_ label: String, _ id: UUID, _ motion: Placement,
@@ -328,11 +360,14 @@ struct EditFields: View {
         }
     }
 
-    init(feature: Feature, bodies: [Body], canPreview: Bool, preview: @escaping (Feature) -> Void,
+    init(feature: Feature, bodies: [Body], canPreview: Bool,
+         reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
          invalidatePreview: @escaping () -> Void, apply: @escaping (Feature) -> Void) {
         self.feature = feature
         self.bodies = bodies
         self.canPreview = canPreview
+        self.reach = reach
+        _soloStep = soloStep
         self.preview = preview
         self.invalidatePreview = invalidatePreview
         self.apply = apply
@@ -613,6 +648,19 @@ struct EditFields: View {
             case .imported:
                 Text("Sólido base importado")
             }
+            if let (count, issue) = reach(edited) {
+                if let issue {
+                    Text("Se aplicará solo a esta pieza. \(issue)").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Picker("Piezas iguales", selection: Binding(get: { soloStep == feature.id }, set: { solo in
+                        soloStep = solo ? feature.id : nil
+                        invalidatePreview()
+                    })) {
+                        Text("Cambiar las \(count)").tag(false)
+                        Text("Solo esta").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden()
+                }
+            }
             if case .polygon = operation {
                 Button("Editar boceto…") { apply(edited) }
             } else {
@@ -653,15 +701,17 @@ enum HistoryRow: Identifiable {
     }
 
     static func rows(_ features: [Feature], bodies: Set<UUID>, expanded: Set<UUID>) -> [HistoryRow] {
-        let counts = Dictionary(grouping: features.compactMap(\.batch), by: \.id).mapValues(\.count)
-        var rows: [HistoryRow] = [], last: UUID?
+        // Copies that follow a later change of their original stay listed with their batch.
+        let batches = Dictionary(grouping: features, by: { $0.batch?.id })
+        var rows: [HistoryRow] = [], listed: Set<UUID> = []
         for feature in features {
-            guard let batch = feature.batch, let count = counts[batch.id], count > 1 else {
+            guard let batch = feature.batch, let steps = batches[batch.id], steps.count > 1 else {
                 rows.append(.step(feature, grouped: false))
                 continue
             }
-            if batch.id != last { rows.append(.batch(batch, count: count)); last = batch.id }
-            if expanded.contains(batch.id) || bodies.contains(feature.id) { rows.append(.step(feature, grouped: true)) }
+            guard listed.insert(batch.id).inserted else { continue }
+            rows.append(.batch(batch, count: steps.count))
+            rows += steps.filter { expanded.contains(batch.id) || bodies.contains($0.id) }.map { .step($0, grouped: true) }
         }
         return rows
     }
@@ -949,8 +999,11 @@ struct WorkspaceView: View {
                         .foregroundStyle(.secondary)
                 } else if let feature = draft ?? selection {
                     Text(feature.title).font(.headline)
+                    if draft == nil, let body = bodySelection, case let count = store.equalPieces(body.id).count, count > 1 {
+                        Label("\(count) piezas iguales", systemImage: "square.on.square").foregroundStyle(.secondary)
+                    }
                     EditFields(feature: feature, bodies: store.bodies,
-                               canPreview: !store.hasProposal,
+                               canPreview: !store.hasProposal, reach: store.reach, soloStep: $store.soloStep,
                                preview: store.previewFeature,
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) }) { edited in
                         if case .polygon = edited.operation { openProfile(edited) }
@@ -1308,12 +1361,17 @@ extension Workspace {
         if preview != nil { preview = nil; meshRevision += 1 }
     }
 
-    private func evaluate(_ operations: [AgentOperation], title: String? = nil) async throws -> (Project, Result<[Body], Error>) {
-        let draft = try project.applying(operations, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "Propuesta")
+    private func evaluate(_ operations: [AgentOperation], title: String? = nil) async -> Result<(Project, [Body]), Error> {
+        let start = project
         busy = true
         defer { busy = false }
         return await withCheckedContinuation { continuation in
-            Kernel.queue.async { continuation.resume(returning: (draft, Result { try Kernel.bodies(draft) })) }
+            Kernel.queue.async {
+                continuation.resume(returning: Result {
+                    let draft = try start.applying(operations, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "Propuesta")
+                    return (draft, try Kernel.bodies(draft))
+                })
+            }
         }
     }
 
@@ -1331,12 +1389,12 @@ extension Workspace {
         let removed = project.features.filter { !kept.contains($0.id) }.map { "Eliminar · \($0.title)" }
         return removed + candidate.features.filter { feature in
             guard let old = project.features.first(where: { $0.id == feature.id }) else { return true }
-            return old.operation != feature.operation || old.material != feature.material || old.finish != feature.finish || old.name != feature.name
+            return old.operation != feature.operation || old.material != feature.material || old.finish != feature.finish || old.name != feature.name || old.component != feature.component
         }.map { feature in
             let values = feature.agentView.parameters.sorted { $0.key < $1.key }
                 .map { "\($0.key) = \($0.value.formatted(.number.grouping(.never).precision(.fractionLength(0...3))))" }
             return ([feature.title] + (feature.name == nil ? [] : [feature.kind]) + (values.isEmpty ? [] : [values.joined(separator: ", ")])
-                    + [feature.material?.name, feature.finish?.rawValue].compactMap { $0 }).joined(separator: " · ")
+                    + [feature.material?.name, feature.finish?.rawValue, feature.component].compactMap { $0 }).joined(separator: " · ")
         }
     }
 
@@ -1354,10 +1412,10 @@ extension Workspace {
         guard !hasProposal, !busy else {
             throw CADFailure.message("Hay otra propuesta o un cálculo en curso. Resuélvelo y vuelve a pedirlo.")
         }
-        let (draft, result) = try await evaluate(operations, title: title)
+        let result = await evaluate(operations, title: title)
         try Task.checkCancellation()
         guard snapshot == chatSnapshot, !hasProposal else { throw stale }
-        let output = try result.get()
+        let (draft, output) = try result.get()
         let plan = ChatPlan(id: UUID(), revision: revision, expires: now().addingTimeInterval(120))
         clearFeaturePreview()
         candidate = draft
@@ -1491,11 +1549,12 @@ extension Workspace {
             if request.tool == "propose_design" {
                 guard (1...OperationCatalog.maxOperations).contains(operations.count) else { return AgentReply(error: "LIMIT_EXCEEDED") }
                 do {
-                    let (draft, result) = try await evaluate(operations)
+                    let result = await evaluate(operations)
                     guard self.session === session, revision == base, !hasProposal, now() < session.expires, now() < expiration else {
                         return AgentReply(error: "STALE_OR_EXPIRED")
                     }
-                    preview = try result.get()
+                    let (draft, output) = try result.get()
+                    preview = output
                     candidate = draft
                     meshRevision += 1
                 } catch {

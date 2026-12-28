@@ -31,6 +31,7 @@ enum ChatDesign {
     - Descompón el objeto en volúmenes sencillos y combínalos. Usa un perfil con arcos y extrusión para siluetas, revolve para lo redondo, loft para lo que cambia de sección, sweep para tubos y asas, y patrones para lo que se repite.
     - Deja las piezas móviles o desmontables como cuerpos separados en su posición de montaje, con holgura de 0.2 a 0.4 mm. Une lo que sea una sola pieza.
     - Añade los detalles que la hacen utilizable: paredes de 2 a 3 mm si es de plástico, agujeros de paso, aristas suavizadas. Deja fillet y chamfer para el final, con radios pequeños, y evita allEdges en piezas complejas.
+    - Modela una sola vez cada pieza que se repite y haz copias. En un conjunto, organiza las piezas con set_component.
     - Entrega la pieza completa en la misma propuesta. Si vas a escribir que falta algo, como un taladro o una ranura, añádelo a operations. Los sólidos auxiliares para cortar no deben quedar sueltos: réstalos con subtract.
     - Comprueba tus coordenadas antes de responder: cada unión debe solaparse y cada corte debe atravesar lo que quiere cortar.
 
@@ -170,6 +171,8 @@ private struct ChatContext: Encodable {
         let min: [Double]
         let max: [Double]
         let volumeMm3: Double
+        let component: String?
+        let original: UUID?
         let faces: [String: [Double]]?
         let edges: [String: [Double]]?
     }
@@ -203,6 +206,8 @@ extension Workspace {
     var chatContext: String {
         // shortcut: only the first 12 bodies and the selected one list faces and edges, raise it if large assemblies need more
         let detailed = Set(bodies.prefix(12).map(\.id)).union(selectionIDs.prefix(1))
+        let components = project.components, originals = project.originals
+        let pieces = Dictionary(grouping: bodies, by: { originals[$0.id] }).mapValues(\.count)
         let context = ChatContext(
             features: project.features.map {
                 let view = $0.agentView
@@ -220,6 +225,8 @@ extension Workspace {
                 return .init(id: body.id, sizeMm: (0..<3).map { rounded(body.dimensions[$0]) },
                              min: (0..<3).map { rounded(Double(body.minimum[$0])) },
                              max: (0..<3).map { rounded(Double(body.maximum[$0])) }, volumeMm3: rounded(body.volume),
+                             component: components[body.id].flatMap { $0.isEmpty ? nil : $0 },
+                             original: pieces[originals[body.id]] == 1 ? nil : originals[body.id],
                              faces: detail ? extents(body.vertices, offset: 1, limit: 40) : nil,
                              edges: detail ? extents(body.outlines, offset: 0, limit: 60) : nil)
             },
