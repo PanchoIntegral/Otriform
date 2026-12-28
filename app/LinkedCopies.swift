@@ -244,7 +244,7 @@ extension Project {
     }
 
     /// The bodies a step takes out of the design.
-    private func consumed(by feature: Feature) -> [UUID] {
+    func consumed(by feature: Feature) -> [UUID] {
         let operation = feature.operation
         if operation.copied != nil { return [] }
         return [operation.moved ?? reshaped(by: feature), operation.tool].compactMap { $0 }

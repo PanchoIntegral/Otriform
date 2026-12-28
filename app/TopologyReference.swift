@@ -256,6 +256,7 @@ struct Selection: Equatable {
     var isPinned: Bool { faceReference != nil || edgeReference != nil }
 
     /// Finds what the reference stands for in `shape`, or makes one for the number. If that is not possible the number stays alone.
+    /// Throws a `StepStop` when what it stands for is gone or could be several.
     mutating func pin(to shape: () throws -> NamedTopology) throws {
         guard isPinned else {
             if edge != 0 { edgeReference = try? shape().reference(edge: edge) }
@@ -265,8 +266,8 @@ struct Selection: Equatable {
         let what = edgeReference == nil ? "cara" : "arista"
         switch try edgeReference.map(shape().resolve) ?? faceReference.map(shape().resolve) ?? .lost {
         case .found(let number): if edgeReference == nil { face = number } else { edge = number }
-        case .lost: throw CADFailure.message("Con este cambio desaparece la \(what) elegida. Usa otra medida o elimina antes este paso.")
-        case .ambiguous: throw CADFailure.message("Con este cambio no se puede saber cuál es la \(what) elegida. Usa otra medida o elimina antes este paso.")
+        case .lost: throw StepStop(cause: .lost, message: "Ya no existe la \(what) elegida.")
+        case .ambiguous: throw StepStop(cause: .ambiguous, message: "No se puede saber cuál es ahora la \(what) elegida.")
         }
     }
 }
@@ -303,6 +304,8 @@ extension Operation {
 
 extension Project {
     /// A number without a reference only holds while the body it was picked on is made in the same way.
+    ///
+    /// The edit fails instead of stopping the step: the document could not tell later that the number was already wrong.
     func checkNumbers(since shown: Project) throws {
         let old = Dictionary(shown.features.map { ($0.id, $0.operation) }, uniquingKeysWith: { $1 })
         let now = Dictionary(features.map { ($0.id, $0.operation) }, uniquingKeysWith: { $1 })

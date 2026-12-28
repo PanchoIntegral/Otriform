@@ -186,6 +186,8 @@ private struct ChatContext: Encodable {
     let features: [Item]
     let bodies: [Solid]
     let selection: Selection
+    /// Why each step without a body stopped.
+    let stoppedSteps: [String: String]?
 }
 
 private func rounded(_ value: Double) -> Double { (value * 1000).rounded() / 1000 }
@@ -231,7 +233,8 @@ extension Workspace {
                              faces: detail ? extents(body.vertices, offset: 1, limit: 40) : nil,
                              edges: detail ? extents(body.outlines, offset: 0, limit: 60) : nil)
             },
-            selection: .init(bodies: selectionIDs, faceNumber: face.map { $0 + 1 }, edgeNumber: edge))
+            selection: .init(bodies: selectionIDs, faceNumber: face.map { $0 + 1 }, edgeNumber: edge),
+            stoppedSteps: stops.isEmpty ? nil : Dictionary(uniqueKeysWithValues: stops.map { ($0.key.uuidString, $0.value.message) }))
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return (try? encoder.encode(context)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
