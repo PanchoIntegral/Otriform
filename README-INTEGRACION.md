@@ -228,6 +228,7 @@ Añadido al revisar 27.03, para 27.04:
 - **Una propuesta con varias operaciones** fija los números de cuerpos existentes con la revisión mostrada, antes de aplicar sus cambios.
 - Una arista degenerada lleva la misma cara dos veces, como una costura. Ninguna fila de `FXEdgeTopology` tiene una cara 0.
 - **El resumen de `twin` conserva el orden de las filas y de los vértices de cada arista.** Al girar un cilindro 180° solo cambia ese orden, y sin él se elegiría el otro borde.
+- **El resumen de `twin` incluye también la orientación**: eje y ángulo de los giros, y planos de simetrías, bocetos y taladros anteriores. Al cambiarla, OCCT puede intercambiar dos bordes gemelos sin que cambie nada más. Las medidas y los desplazamientos no cuentan.
 - **Los `id` que se asignan al migrar se derivan del documento**, no son aleatorios. Dos aperturas guardan los mismos bytes.
 - **`openings` conserva su tipo**, con los `id` en una lista paralela opcional. Al recibir una lista nueva, un hueco igual a uno anterior conserva su `id`. Si la cantidad no cambia, los demás lo conservan por posición. El resto recibe uno nuevo.
 - **Un lado se identifica por el punto donde empieza.** Borrar ese punto pierde el lado. Borrar el punto donde termina lo conserva.
