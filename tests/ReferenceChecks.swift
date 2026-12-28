@@ -25,6 +25,59 @@ private struct Solid {
         Solid(d * d / 2 * length, at: middle + inward * (d / 3))
     }
 
+    static func cylinder(_ radius: Double, _ height: Double, at center: SIMD3<Double>) -> Solid { Solid(.pi * radius * radius * height, at: center) }
+
+    /// What a chamfer takes from the rim of a hole that opens at `top`, looking up.
+    static func rim(_ top: SIMD3<Double>, _ r: Double, _ d: Double) -> Solid {
+        let volume = .pi * (r * d * d + d * d * d / 3), depth = .pi * (r * d * d * d / 3 + d * d * d * d / 12)
+        return Solid(volume: volume, moment: top * volume - [0, 0, depth])
+    }
+
+    /// What a round hole takes from a cylinder it crosses at right angles through the axis.
+    static func crossing(_ r: Double, _ radius: Double, at center: SIMD3<Double>) -> Solid {
+        let n = 2000 // Simpson
+        let sum = (0...n).reduce(0.0) { sum, i in
+            let a = .pi / 2 * Double(i) / Double(n), x = r * sin(a)
+            return sum + (i == 0 || i == n ? 1 : i % 2 == 1 ? 4 : 2) * pow(r * cos(a), 2) * (radius * radius - x * x).squareRoot()
+        }
+        return Solid(8 * sum * .pi / 2 / Double(n) / 3, at: center)
+    }
+
+    /// A round bar along a path of straight sides that meet at right angles, on XZ.
+    static func bar(_ path: [SIMD3<Double>], _ r: Double) -> Solid {
+        var solid = Solid(0, at: .zero)
+        for (a, b) in zip(path, path.dropFirst()) { solid = solid + Solid(.pi * r * r * length(b - a), at: (a + b) / 2) }
+        // The miter takes from the inside of each corner what it adds outside.
+        for i in 1..<(path.count - 1) {
+            solid.moment += (normalize(path[i] - path[i-1]) - normalize(path[i+1] - path[i])) * (1.5 * .pi * pow(r, 4) / 4)
+        }
+        return solid
+    }
+
+    /// Involute teeth of 20°, area by Green's theorem.
+    static func gear(_ gear: SpurGear, height: Double) -> Solid {
+        let pitch = gear.pitchDiameter / 2, base = pitch * cos(.pi / 9), root = pitch - 1.25 * gear.module, tip = pitch + gear.module
+        func parameter(_ r: Double) -> Double { max(0, r * r / (base * base) - 1).squareRoot() }
+        let step = 2 * .pi / Double(gear.teeth), half = step / 4 + tan(.pi / 9) - .pi / 9, t0 = parameter(root), t1 = parameter(tip)
+        func angle(_ t: Double) -> Double { half - t + atan(t) }
+        let tooth = base * base * (pow(t1, 3) - pow(t0, 3)) / 3 + tip * tip * angle(t1) + root * root * (step / 2 - angle(t0))
+        return Solid((Double(gear.teeth) * tooth - .pi * gear.bore * gear.bore / 4) * height, at: [0, 0, height / 2])
+    }
+
+    /// Two races with a round groove, and the balls.
+    static func bearing(_ bearing: Bearing) -> Double {
+        let track = (bearing.bore + bearing.outer) / 4, r = bearing.ball / 2, gap = 0.72 * r, groove = 1.04 * r
+        let ring = pow(track - gap, 2) - pow(bearing.bore / 2, 2) + pow(bearing.outer / 2, 2) - pow(track + gap, 2)
+        let segment = groove * groove * acos(gap / groove) - gap * (groove * groove - gap * gap).squareRoot()
+        return .pi * bearing.width * ring - 4 * .pi * track * segment + Double(bearing.count) * 4 / 3 * .pi * pow(r, 3)
+    }
+
+    /// Turned 90° around the vertical through `center`, and then moved.
+    func turned(_ center: SIMD3<Double>, _ shift: SIMD3<Double>) -> Solid {
+        let arm = centroid - center
+        return Solid(volume, at: center + shift + [-arm.y, arm.x, arm.z])
+    }
+
     /// Together with a copy at X 100 and its reflection on X −20, like «copias».
     var tripled: Solid { Solid(volume: 3 * volume, moment: moment * [1, 3, 3] + [60 * volume, 0, 0]) }
 }
@@ -35,11 +88,27 @@ private enum Outcome {
     case volume(Double)
     /// The step must refuse to continue, with an error that names it.
     case stop
-    /// Stopping is also safe here, because the sketch does not say which side is which.
+    /// Stopping is also safe here: the names do not say which one it was.
     case solidOrStop(Solid)
+    /// The step takes something from this solid, around this point. For fillets on curved edges, which have no simple volume.
+    case removes(Solid, near: SIMD3<Double>)
+    case removesOrStop(Solid, near: SIMD3<Double>)
+
+    var mayStop: Bool {
+        switch self {
+        case .stop, .solidOrStop, .removesOrStop: true
+        default: false
+        }
+    }
 }
 
-private typealias Edit = (Project) -> Feature
+private enum Change {
+    case feature(Feature)
+    /// A proposal of the assistant, which is the only way to remove a step.
+    case operations([AgentOperation])
+}
+
+private typealias Edit = (Project) -> Change
 
 private struct Case {
     let document: String, edit: String
@@ -55,23 +124,23 @@ private struct Case {
 
 private func change(_ step: String, _ body: @escaping (inout Operation) -> Void) -> Edit {
     { project in
-        var feature = project.features.first { $0.name == step }!
+        var feature = project.features.first { $0.title == step }!
         body(&feature.operation)
-        return feature
+        return .feature(feature)
     }
 }
 
 private func set(_ step: String, _ operation: Operation) -> Edit { change(step) { $0 = operation } }
 
-private func place(_ x: Double, _ y: Double, _ z: Double) -> Edit {
-    change("Posición") { operation in
+private func place(_ x: Double, _ y: Double, _ z: Double, _ step: String = "Posición") -> Edit {
+    change(step) { operation in
         guard case .transform(let id, _) = operation else { fatalError("Not a placement") }
         operation = .transform(id, Placement(x: x, y: y, z: z))
     }
 }
 
-private func profile(_ body: @escaping (inout PolygonSketch) throws -> Void) -> Edit {
-    change("Perfil") { operation in
+private func profile(_ step: String = "Perfil", _ body: @escaping (inout PolygonSketch) throws -> Void) -> Edit {
+    change(step) { operation in
         guard case .polygon(var sketch) = operation else { fatalError("Not a profile") }
         try! body(&sketch)
         operation = .polygon(sketch)
@@ -95,10 +164,45 @@ private func repeated(_ count: Int) -> Edit {
 
 /// A new step on the named one, with numbers of the current revision.
 private func add(_ name: String, on step: String, _ operation: @escaping (UUID) -> Operation) -> Edit {
-    { project in Feature(operation: operation(project.features.first { $0.name == step }!.id), name: name) }
+    { project in .feature(Feature(operation: operation(project.features.first { $0.name == step }!.id), name: name)) }
 }
 
-/// Every document in tests/referencias, written by version 7, and its volume there.
+/// Words that start with @ stand for the step of that name.
+private func propose(_ operations: [String: Any]...) -> Edit {
+    { project in
+        .operations(operations.map { operation in
+            let values = operation.mapValues { value -> Any in
+                guard let name = value as? String, name.hasPrefix("@") else { return value }
+                return project.features.first { "@" + $0.title == name }!.id.uuidString
+            }
+            return try! JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: values))
+        })
+    }
+}
+
+private func remove(_ step: String) -> Edit { propose(["type": "remove_feature", "featureId": "@" + step]) }
+
+private func drilling(_ step: String = "Taladros", _ body: @escaping (inout Drilling) -> Void) -> Edit {
+    change(step) { operation in
+        guard case .drill(let id, var pattern) = operation else { fatalError("Not a pattern of holes") }
+        body(&pattern)
+        operation = .drill(id, pattern)
+    }
+}
+
+/// The way the editor removes a point.
+private func removePoint(_ i: Int) -> Edit {
+    profile {
+        $0.vertices.remove(at: i)
+        $0.repairReferences(afterRemoving: i)
+    }
+}
+
+private func insertPoint(_ i: Int, _ point: SIMD2<Double>, in step: String = "Perfil") -> Edit {
+    profile(step) { $0.vertices.insert(SketchVertex(position: point), at: i) }
+}
+
+/// Every document in tests/referencias, written by version 7, and its volume there. «version-1» only has what the first version saved.
 private let documents: [String: Double] = [
     "bolsillo-redondeo": 23000 - (4 - .pi) * 10,
     "bolsillo-chaflan": 23000 - 20,
@@ -126,6 +230,23 @@ private let documents: [String: Double] = [
     "copias-redondeo": 3 * (23000 - (4 - .pi) * 10),
     "propia-copia": 46000 - (4 - .pi) * 10,
     "patron-redondeo": 20750 - (1 - .pi / 4) * 10,
+    "perfil-punto": 30000,
+    "perfil-huecos": 24000 - 500 * .pi - 16 * .pi / 3,
+    "taladros-rejilla": 60000 - 540 * .pi - 10 * .pi / 3,
+    "taladros-circulo": 60000 - 360 * .pi - 10 * .pi / 3,
+    "taladros-girados": 120000 - 540 * .pi - 10 * .pi / 3,
+    "revolucion-extrusion": 10500 * .pi,
+    "transicion-redondeo": 48000 - (4 - .pi) * 30,
+    "transicion-extrusion": 30000,
+    "barrido-extrusion": 1875 * .pi,
+    "engranaje-extrusion": Solid.gear(SpurGear(), height: 10).volume,
+    "engranaje-chaflan": Solid.gear(SpurGear(), height: 8).volume - 10 * .pi / 3,
+    "taladro-esquina": 24000 - 10 * (16 * .pi - 16 * acos(0.5) + 2 * 12.0.squareRoot()) - (4 - .pi) * 10,
+    "taladro-borde": 24000 - 250 * .pi - 16 * .pi / 3,
+    "version-1": 23000 - (4 - .pi) * 10,
+    // The volume of a fillet on a curved edge is the one of version 7.
+    "gemelas-redondeo": 46855.584613,
+    "gemelas-giro": 47138.325544,
 ]
 
 // To add a case: save the document in tests/referencias, write its volume above and its edit here.
@@ -145,8 +266,15 @@ private func cases() -> [Case] {
     let board = Solid.block(.zero, [100, 20, 10])
     let fillet = add("Esquina", on: "Copia") { .detail($0, Detail(kind: .fillet, face: 0, edge: 15), 2) }
     let press = add("Estirado", on: "Copia") { .press($0, 4, 2) }
+    let wall = add("Pared movida", on: "Copia") { .press($0, 9, -3) }
     let hole = add("Taladro", on: "Esquina") { .hole($0, .xy, 10, 32, 4) }
     let bore = Solid(40 * .pi, at: [10, 32, 5])
+    let cross = Solid.crossing(5, 20, at: [0, 0, 20]), front: SIMD3<Double> = [0, 19.4, 20]
+    let left = Solid.cylinder(5, 10, at: [15, 20, 5]), right = Solid.cylinder(5, 10, at: [45, 20, 5]), third = Solid.cylinder(3, 10, at: [30, 20, 5])
+    let panel = Solid.block(.zero, [100, 60, 10])
+    func holes(_ count: Double) -> Solid { Solid(count * 90 * .pi, at: [50, 30, 5]) }
+    let wide = panel - holes(8) - .rim([42.5, 40, 10], 3, 1)
+    let turn = add("Copia", on: "Borde") { .transform($0, Placement(x: 200, degrees: 90, copy: true)) }
 
     return [
         // Fillet, chamfer and contour.
@@ -183,7 +311,7 @@ private func cases() -> [Case] {
              gives: .solid(.block(.zero, [60, 40, 15]) - Solid(375 * .pi, at: [30, 20, 7.5]))),
         Case("perfil-tapa", "perfil en el plano XZ", "Estirado", profile { $0.plane = .xz }, gives: .solid(.block(.zero, [60, 15, 40]))),
         Case("perfil-lado", "otra esquina del perfil recortada", "Estirado", profile { try $0.trimCorner(0, distance: 5) },
-             gives: .solidOrStop(trimmed(0, 0, height: 10) + .block([0, 40, 0], [60, 5, 10]))),
+             gives: .solid(trimmed(0, 0, height: 10) + .block([0, 40, 0], [60, 5, 10]))),
         Case("prolongada-extrusion", "prolongación de 15 mm de alto", "Estirado", set("Herramienta", .box(30, 40, 15)),
              gives: .solid(.block(.zero, [60, 45, 10]) + .block([60, 0, 0], [30, 45, 15]))),
         Case("agujero-extrusion", "taladro en el plano YZ", "Estirado", drill(.yz, 20, 5),
@@ -233,8 +361,79 @@ private func cases() -> [Case] {
              gives: .solid((0..<3).reduce(board) { $0 + .block([5 + 15 * Double($1), 0, 10], [5, 5, 10]) }
                            - .fillet([40, 5, 15], [-1, -1, 0], 1, length: 10))),
         Case("patron-redondeo", "de 3 a 2 tacos, sin el redondeado", "Taco redondeado", repeated(2), gives: .stop),
+        Case("copias", "pared movida en una copia y bolsillo a Y 12", "Pared movida", wall, place(20, 12, 5),
+             gives: .solid((plate - .block([20, 12, 5], [20, 13, 5])).tripled)),
+
+        // Twins: the two rims of a hole across a cylinder have the same names.
+        Case("gemelas-redondeo", "cilindro de 50 mm", "Borde", set("Cilindro", .cylinder(20, 50)),
+             gives: .removes(.cylinder(20, 50, at: [0, 0, 25]) - .cylinder(1.5, 50, at: [12, 0, 25]) - cross, near: front)),
+        Case("gemelas-redondeo", "otro taladro anterior", "Borde", drilling("Taladros previos") { $0.rows = 2 },
+             gives: .removesOrStop(.cylinder(20, 40, at: [0, 0, 20]) - .cylinder(1.5, 40, at: [12, 6, 20]) - .cylinder(1.5, 40, at: [12, -6, 20]) - cross, near: front)),
+        Case("gemelas-giro", "cilindro girado 180° antes del taladro", "Borde", change("Giro") { operation in
+            guard case .transform(let id, _) = operation else { fatalError("Not a placement") }
+            operation = .transform(id, Placement(degrees: 180))
+        }, gives: .removesOrStop(.cylinder(20, 40, at: [0, 0, 20]) - cross, near: front)),
+
+        // Points and openings of a profile.
+        Case("perfil-lado", "punto nuevo antes del lado", "Estirado", insertPoint(1, [30, -10]),
+             gives: .solid(.block(.zero, [60, 45, 10]) + Solid(3000, at: [30, -10 / 3.0, 5]))),
+        Case("perfil-punto", "punto borrado antes del lado", "Estirado", removePoint(1), gives: .solid(.block(.zero, [60, 45, 10]))),
+        Case("perfil-punto", "punto que abre el lado borrado", "Estirado", removePoint(3), gives: .stop),
+        Case("perfil-huecos", "hueco nuevo al final", "Borde", profile { $0.openings.append([30, 20, 3]) },
+             gives: .solid(plate - left - right - third - .rim([45, 20, 10], 5, 1))),
+        Case("perfil-huecos", "hueco nuevo antes del elegido", "Borde", profile { $0.openings.insert([30, 20, 3], at: 0) },
+             gives: .solidOrStop(plate - left - right - third - .rim([45, 20, 10], 5, 1))),
+        Case("perfil-huecos", "sin el hueco anterior", "Borde", profile { $0.openings.remove(at: 0) },
+             gives: .solid(plate - right - .rim([45, 20, 10], 5, 1))),
+        Case("perfil-huecos", "sin el hueco elegido", "Borde", profile { $0.openings.remove(at: 1) }, gives: .stop),
+
+        // Holes of a pattern, chosen by row and column.
+        Case("taladros-rejilla", "de 3 a 4 columnas", "Borde", drilling { $0.columns = 4 },
+             gives: .solid(panel - holes(8) - .rim([42.5, 40, 10], 3, 1))),
+        Case("taladros-rejilla", "de 3 a 2 columnas", "Borde", drilling { $0.columns = 2 },
+             gives: .solid(panel - holes(4) - .rim([57.5, 40, 10], 3, 1))),
+        Case("taladros-rejilla", "de 3 a 1 columna, sin el agujero", "Borde", drilling { $0.columns = 1 }, gives: .stop),
+        Case("taladros-rejilla", "de 2 a 3 filas", "Borde", drilling { $0.rows = 3 },
+             gives: .solid(panel - holes(9) - .rim([50, 30, 10], 3, 1))),
+        Case("taladros-rejilla", "copia girada 90° y 4 columnas", "Borde", turn, drilling { $0.columns = 4 },
+             gives: .solid(wide + wide.turned([50, 30, 5], [200, 0, 0]))),
+        Case("taladros-girados", "taladros repetidos en la pieza sin girar", "Borde", propose(["type": "update_copies", "target": "@Taladros"]),
+             gives: .solid(panel - holes(6) + (panel - holes(6)).turned([50, 30, 5], [200, 0, 0]) - .rim([265, 40, 10], 3, 1))),
+        Case("taladros-circulo", "de 4 a 6 agujeros", "Borde", drilling { $0.columns = 6 },
+             gives: .solid(panel - holes(6) - .rim([60, 30 + 300.0.squareRoot(), 10], 3, 1))),
+
+        // Revolution, loft, sweep and gear.
+        Case("revolucion-extrusion", "esquina del perfil recortada", "Estirado", profile { try $0.trimCorner(1, distance: 3) },
+             gives: .solid(.cylinder(20, 35, at: [0, 0, 17.5]) - .cylinder(10, 35, at: [0, 0, 17.5]) - Solid(171 * .pi, at: [0, 0, 77 / 76.0]))),
+        Case("revolucion-extrusion", "revolución de 180°", "Estirado", change("Aro") { operation in
+            guard case .revolve(let id, _) = operation else { fatalError("Not a revolution") }
+            operation = .revolve(id, 180)
+        }, gives: .solid(Solid(5250 * .pi, at: [0, 280 / (9 * .pi), 17.5]))),
+        Case("transicion-redondeo", "punto nuevo en los dos perfiles", "Arista", insertPoint(1, [20, 0]), insertPoint(1, [20, 0], in: "Perfil superior"),
+             gives: .solid(.block(.zero, [40, 40, 30]) - .fillet([40, 40, 15], [-1, -1, 0], 2, length: 30))),
+        Case("transicion-extrusion", "punto nuevo en los dos perfiles", "Estirado", insertPoint(1, [20, 0]), insertPoint(1, [20, 10], in: "Perfil superior"),
+             gives: .solid(Solid(28000, at: [20, 20, 165 / 14.0]) + .block([10, 10, 30], [20, 20, 5]))),
+        Case("barrido-extrusion", "tramo nuevo al principio", "Estirado", insertPoint(0, [0, -20]),
+             gives: .solid(.bar([[0, 0, -20], [0, 0, 0], [40, 0, 0], [40, 0, 35]], 5))),
+        Case("engranaje-extrusion", "de 24 a 30 dientes", "Estirado", set("Engranaje", .gear(SpurGear(teeth: 30))),
+             gives: .solid(.gear(SpurGear(teeth: 30), height: 10))),
+        Case("engranaje-chaflan", "de 24 a 30 dientes", "Borde", set("Engranaje", .gear(SpurGear(teeth: 30))),
+             gives: .solid(.gear(SpurGear(teeth: 30), height: 8) - .rim([0, 0, 8], 3, 1))),
+
+        // Removed steps and proposals.
+        Case("taladro-esquina", "sin el taladro", "Esquina", remove("Taladro"), gives: .solid(plate - corner)),
+        Case("taladro-borde", "sin el taladro del borde", "Borde", remove("Taladro"), gives: .stop),
+        Case("bolsillo-redondeo", "propuesta que mueve el bolsillo y elige una arista de la pieza mostrada", "Esquina",
+             propose(["type": "transform", "target": "@Herramienta", "resultRef": "@Posición", "dxMm": 20, "dyMm": -5, "dzMm": 5,
+                      "axis": "Z", "degrees": 0, "copy": false],
+                     ["type": "chamfer", "target": "@Esquina", "edgeNumber": 17, "distanceMm": 2]),
+             gives: .solid(open - corner - .chamfer([60, 0, 5], [-1, 1, 0], 2, length: 10))),
+        Case("version-1", "bolsillo a Y −5", "Redondeo", place(20, -5, 5, "Transformar"), gives: .solid(open - corner)),
     ]
 }
+
+/// The engine interpolates each involute through 17 points, so a gear is not exactly the calculated one.
+private func tolerance(_ name: String) -> Double { name.hasPrefix("engranaje") || name == "Transmision" ? 0.5 : 0.01 }
 
 @MainActor
 func checkReferences() async throws {
@@ -250,6 +449,15 @@ func checkReferences() async throws {
         store.apply(feature)
         try await settle(store)
         return store.issue
+    }
+    func apply(_ change: Change, to store: Workspace) async throws -> String? {
+        switch change {
+        case .feature(let feature): return try await apply(feature, to: store)
+        case .operations(let operations):
+            do { store.resolveChat(try await store.proposeChat(operations, from: store.chatSnapshot).plan.id, approve: true) }
+            catch { return error.localizedDescription }
+            return store.issue
+        }
     }
     func opened(_ url: URL) async throws -> Workspace {
         let store = Workspace()
@@ -267,32 +475,38 @@ func checkReferences() async throws {
         return store
     }
     // The moment shows a small feature that moved; the centroid of the whole piece hardly does.
-    func same(_ a: Solid, _ b: Solid) -> Bool { abs(a.volume - b.volume) < 0.01 && length(a.moment - b.moment) < 1 }
+    func same(_ a: Solid, _ b: Solid, _ name: String = "") -> Bool {
+        abs(a.volume - b.volume) < tolerance(name) && length(a.moment - b.moment) < (tolerance(name) > 0.01 ? 10 : 1)
+    }
     func text(_ solid: Solid) -> String {
         String(format: "%.3f mm³, centro (%.5f, %.5f, %.5f)", solid.volume, solid.centroid.x, solid.centroid.y, solid.centroid.z)
+    }
+
+    func removed(_ solid: Solid, _ after: Solid, near point: SIMD3<Double>) -> String? {
+        let part = solid - after
+        return part.volume > 0.01 && length(part.centroid - point) < 1.5 ? nil : "quita \(text(part)); correcto: cerca de (\(point.x), \(point.y), \(point.z))"
     }
 
     /// What went wrong, or nil.
     func problem(_ item: Case, in store: Workspace) async throws -> String? {
         guard store.issue == nil else { return "no se abre: \(store.issue!)" }
-        guard abs(Solid(store.bodies).volume - documents[item.document]!) < 0.01 else { return "antes de editar: \(text(Solid(store.bodies)))" }
+        guard abs(Solid(store.bodies).volume - documents[item.document]!) < tolerance(item.document) else { return "antes de editar: \(text(Solid(store.bodies)))" }
         for edit in item.edits.dropLast() {
             if let issue = try await apply(edit(store.project), to: store) { return "se detiene en una edición anterior: \(issue)" }
         }
         let before = Solid(store.bodies), revision = store.revision, last = item.edits.last!(store.project)
-        let original = store.project.features.first { $0.id == last.id }
+        var original: Feature?
+        if case .feature(let feature) = last { original = store.project.features.first { $0.id == feature.id } }
         let issue = try await apply(last, to: store), after = Solid(store.bodies)
         if let issue {
-            switch item.expected {
-            case .solid, .volume: return "se detiene: \(issue)"
-            case .stop, .solidOrStop: break
-            }
+            guard item.expected.mayStop else { return "se detiene: \(issue)" }
             guard issue.contains(item.step) else { return "el error no nombra «\(item.step)»: \(issue)" }
             return store.revision == revision && same(before, after) ? nil : "el error cambió el documento"
         }
         switch item.expected {
-        case .solid(let solid), .solidOrStop(let solid): guard same(solid, after) else { return "\(text(after)); correcto: \(text(solid))" }
+        case .solid(let solid), .solidOrStop(let solid): guard same(solid, after, item.document) else { return "\(text(after)); correcto: \(text(solid))" }
         case .volume(let volume): guard abs(volume - after.volume) < 0.01 else { return String(format: "%.3f mm³; correcto: %.3f mm³", after.volume, volume) }
+        case .removes(let solid, let point), .removesOrStop(let solid, let point): if let wrong = removed(solid, after, near: point) { return wrong }
         case .stop: return "sigue sin avisar: \(text(after))"
         }
 
@@ -316,18 +530,35 @@ func checkReferences() async throws {
     var failures: [String] = []
     let found = Set(try FileManager.default.contentsOfDirectory(atPath: "tests/referencias").filter { $0.hasSuffix(".otriform") })
     if found != Set(documents.keys.map { $0 + ".otriform" }) { failures.append("tests/referencias no coincide con la tabla de documentos") }
-    for (name, volume) in documents.sorted(by: { $0.key < $1.key }) {
-        let data = try Data(contentsOf: file(name)), raw = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let project = try JSONDecoder().decode(Project.self, from: data), got = Solid(try Kernel.bodies(project)).volume
-        if raw?["schemaVersion"] as? Int != 7 { failures.append("\(name): el documento no es de versión 7") }
-        if abs(got - volume) >= 0.01 { failures.append("\(name) sin editar: \(got) mm³; correcto: \(volume) mm³") }
-        let store = try await opened(file(name))
-        if store.dirty || store.issue != nil { failures.append("\(name): abrirlo lo modifica o falla. \(store.issue ?? "")") }
+    // Opening migrates in memory only, and always the same way.
+    let gears = [(20, 1.5), (40, 1.5), (24, 1.5)].map { Solid.gear(SpurGear(teeth: $0.0, module: $0.1), height: 8).volume }
+    let sources = documents.map { ($0.key, file($0.key), $0.value) }
+        + [("Transmision", URL(fileURLWithPath: "examples/Transmision.otriform"), gears.reduce(Solid.bearing(Bearing()), +))]
+    for (name, url, volume) in sources.sorted(by: { $0.0 < $1.0 }) {
+        let data = try Data(contentsOf: url), raw = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let version = name == "version-1" ? 1 : name == "Transmision" ? raw?["schemaVersion"] as? Int : 7
+        if raw?["schemaVersion"] as? Int != version { failures.append("\(name): el documento no es de versión \(version!)") }
+        let project = try JSONDecoder().decode(Project.self, from: data), got = Solid(try Kernel.bodies(project))
+        if abs(got.volume - volume) >= tolerance(name) { failures.append("\(name) sin editar: \(got.volume) mm³; correcto: \(volume) mm³") }
+        var saved: [Data] = []
+        // Twice from the original and once from what was saved.
+        for i in 0..<3 {
+            let copy = folder.appendingPathComponent("\(name)-\(i).otriform")
+            let store = try await opened(i < 2 ? url : folder.appendingPathComponent("\(name)-0.otriform"))
+            if store.dirty || store.issue != nil || !same(Solid(store.bodies), got) {
+                failures.append("\(name): abrirlo lo modifica o falla. \(store.issue ?? text(Solid(store.bodies)))")
+            }
+            store.save(to: copy)
+            try await settle(store)
+            if let issue = store.issue { failures.append("\(name): no se guarda. \(issue)") } else { saved.append(try Data(contentsOf: copy)) }
+        }
+        if Set(saved).count > 1 { failures.append("\(name): dos aperturas no guardan los mismos bytes") }
+        if try Data(contentsOf: url) != data { failures.append("\(name): abrirlo cambia el archivo") }
     }
     let all = cases()
     for item in all {
         let project = try JSONDecoder().decode(Project.self, from: Data(contentsOf: file(item.document)))
-        for (origin, store) in [("versión 7", try await opened(file(item.document))), ("nuevo", try await rebuilt(project))] {
+        for (origin, store) in [("documento", try await opened(file(item.document))), ("nuevo", try await rebuilt(project))] {
             if let problem = try await problem(item, in: store) { failures.append("\(item.document) · \(item.edit) · \(origin): \(problem)") }
         }
     }

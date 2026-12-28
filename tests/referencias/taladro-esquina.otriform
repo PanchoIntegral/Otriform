@@ -1,0 +1,46 @@
+{
+  "documentId" : "9BAA10BA-0044-49E1-B13B-2FCE95C5F77D",
+  "features" : [
+    {
+      "id" : "3DEB7F83-1017-42E1-A417-BBDA71F8AABB",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "94297F2C-9A1C-41BD-A299-64306DF06175",
+      "name" : "Taladro",
+      "operation" : {
+        "hole" : {
+          "_0" : "3DEB7F83-1017-42E1-A417-BBDA71F8AABB",
+          "_1" : 0,
+          "_2" : 30,
+          "_3" : 2,
+          "_4" : 8
+        }
+      }
+    },
+    {
+      "id" : "652682BD-6A3B-4FFA-B85F-A8553B293ADB",
+      "name" : "Esquina",
+      "operation" : {
+        "detail" : {
+          "_0" : "94297F2C-9A1C-41BD-A299-64306DF06175",
+          "_1" : {
+            "edge" : 14,
+            "face" : 0,
+            "kind" : "fillet"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

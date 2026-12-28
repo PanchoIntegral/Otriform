@@ -1,0 +1,62 @@
+{
+  "documentId" : "3259008B-66CD-4432-85A0-E53DEBF1D626",
+  "features" : [
+    {
+      "id" : "D4966657-4A18-4765-BE52-90043C237330",
+      "name" : "Cilindro",
+      "operation" : {
+        "cylinder" : {
+          "_0" : 20,
+          "_1" : 40
+        }
+      }
+    },
+    {
+      "id" : "ACBE3FEF-E8DC-4A57-8A9D-CF918867A091",
+      "name" : "Giro",
+      "operation" : {
+        "transform" : {
+          "_0" : "D4966657-4A18-4765-BE52-90043C237330",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 0,
+            "y" : 0,
+            "z" : 0
+          }
+        }
+      }
+    },
+    {
+      "id" : "CA2AD4D1-A59F-4FA0-A5FB-3AEE9D8028E6",
+      "name" : "Taladro",
+      "operation" : {
+        "hole" : {
+          "_0" : "ACBE3FEF-E8DC-4A57-8A9D-CF918867A091",
+          "_1" : 1,
+          "_2" : 0,
+          "_3" : 20,
+          "_4" : 10
+        }
+      }
+    },
+    {
+      "id" : "7F56566E-B146-49B3-960D-BE9B7314FBE2",
+      "name" : "Borde",
+      "operation" : {
+        "detail" : {
+          "_0" : "CA2AD4D1-A59F-4FA0-A5FB-3AEE9D8028E6",
+          "_1" : {
+            "edge" : 4,
+            "face" : 0,
+            "kind" : "fillet"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

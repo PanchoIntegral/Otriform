@@ -1,0 +1,32 @@
+{
+  "documentId" : "44ACE0D3-AEF6-4969-A57F-DFA61294D159",
+  "features" : [
+    {
+      "id" : "2C48CEEE-B746-4DE4-B00C-825E8AABB1A7",
+      "name" : "Engranaje",
+      "operation" : {
+        "gear" : {
+          "_0" : {
+            "bore" : 6,
+            "module" : 1.5,
+            "teeth" : 24,
+            "thickness" : 8
+          }
+        }
+      }
+    },
+    {
+      "id" : "FBFA5683-5BD0-4D50-A011-3019D622671E",
+      "name" : "Estirado",
+      "operation" : {
+        "press" : {
+          "_0" : "2C48CEEE-B746-4DE4-B00C-825E8AABB1A7",
+          "_1" : 147,
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

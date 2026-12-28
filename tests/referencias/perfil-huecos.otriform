@@ -1,0 +1,85 @@
+{
+  "documentId" : "5E3F8DF4-CA0B-47F4-BA42-082D1D636C0B",
+  "features" : [
+    {
+      "id" : "6049F6E8-0C4A-418F-946A-17F46B757BA9",
+      "name" : "Perfil",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "extraOpenings" : [
+              [
+                45,
+                20,
+                5
+              ]
+            ],
+            "opening" : [
+              15,
+              20,
+              5
+            ],
+            "plane" : 0,
+            "vertices" : [
+              {
+                "position" : [
+                  0,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  60,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  60,
+                  40
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  0,
+                  40
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "1E5BF605-F608-4D6B-86B0-9CB7CFE8AB05",
+      "name" : "Placa",
+      "operation" : {
+        "extrude" : {
+          "_0" : "6049F6E8-0C4A-418F-946A-17F46B757BA9",
+          "_1" : 10
+        }
+      }
+    },
+    {
+      "id" : "331DC564-F6C9-4FF4-A5BE-3A3B68A1700C",
+      "name" : "Borde",
+      "operation" : {
+        "detail" : {
+          "_0" : "1E5BF605-F608-4D6B-86B0-9CB7CFE8AB05",
+          "_1" : {
+            "edge" : 18,
+            "face" : 0,
+            "kind" : "chamfer"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}
