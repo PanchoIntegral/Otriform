@@ -35,9 +35,9 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 | Tarea | Entrega | Responsable | Estado | Rama y commit | Notas |
 |---|---|---|---|---|---|
 | 27.01 Reproducir el fallo de referencias | E1 | QA | 🔵 | `fase27/27.01-regresion` | `104c278`: 75 ediciones, 55 fallan hoy, 50 de ellas sin avisar. Se une con 27.04 |
-| 27.02 Seguimiento de caras y aristas | E1 | A | 🟡 | `fase27/27.02-historial` | |
+| 27.02 Seguimiento de caras y aristas | E1 | A | 🟢 | `fase27/27.02-historial` | `271a4e4`: motor 2/2 y suite completa. Ninguna cara sin origen conocido |
 | 27.03 Referencias persistentes y migración | E1 | B | 🟢 | `fase27/27.03-referencias` | `8121f73`: suite completa aprobada con datos simulados. Sin conectar hasta 27.04 |
-| 27.04 Integración en las operaciones | E1 | A, B | ⬜ | | |
+| 27.04 Integración en las operaciones | E1 | A, B | 🟡 | `fase27/27.04-motor`, `fase27/27.04-documento` | |
 | 27.05 Diagnóstico y reparación | E1 | K, B | ⬜ | | |
 | 27.06 Grafo de dependencias | E2 | B | ⬜ | | |
 | 27.07 Regeneración incremental | E2 | M | ⬜ | | |
@@ -67,6 +67,7 @@ Añade una fila al terminar cada sesión, también si se interrumpe.
 | Fecha | Commit de partida | Integrado | Pruebas | Siguiente paso o bloqueo |
 |---|---|---|---|---|
 | 27/12/2026 | `db3bc86` | Contrato de referencias | Base aprobada: motor 2/2, app, MCP y Codex, firma | Turno 1: 27.01, 27.02 y 27.03 |
+| 27/12/2026 | `fb8cf1b` | 27.02 y 27.03 | Suite completa con Codex, código 0. `checkMetalSheet` necesita la pantalla desbloqueada | Turno 2: 27.04. 27.01 se une con ella |
 
 ## 2. Agentes y turnos
 
@@ -230,6 +231,8 @@ Añadido al revisar 27.03, para 27.04:
 - **Los `id` que se asignan al migrar se derivan del documento**, no son aleatorios. Dos aperturas guardan los mismos bytes.
 - **`openings` conserva su tipo**, con los `id` en una lista paralela opcional. Al recibir una lista nueva, un hueco igual a uno anterior conserva su `id`. Si la cantidad no cambia, los demás lo conservan por posición. El resto recibe uno nuevo.
 - **Un lado se identifica por el punto donde empieza.** Borrar ese punto pierde el lado. Borrar el punto donde termina lo conserva.
+- **Los índices de `FX_NEW` cuentan los puntos que recibe el motor.** Si Swift añade puntos al redondear una esquina, traduce desde esa lista ampliada. En la transición, el papel es `100 + 128 * i + j`.
+- **La numeración de caras debe repetirse entre ejecuciones.** Hoy varía al vaciar algunos cuerpos con chaflanes curvos. A lo corrige en 27.04 sin cambiar los números de los demás resultados.
 - Si al migrar no se puede crear una referencia, el documento se abre igual y conserva el número solo para esa revisión.
 
 | Pieza | Propietario |
