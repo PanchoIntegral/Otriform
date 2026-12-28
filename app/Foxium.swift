@@ -27,6 +27,22 @@ final class Workspace: ObservableObject {
         edge = nil
     }
 
+    /// Bodies left out of the 3D view. They stay in the document, in exports and in checks.
+    @Published private(set) var hidden: Set<UUID> = []
+
+    func setHidden(_ ids: Set<UUID>, _ hide: Bool) {
+        if hide {
+            hidden.formUnion(ids.intersection(bodies.map(\.id)))
+            if !hidden.isDisjoint(with: selectionIDs) { select(Set(selectionIDs).subtracting(hidden)) }
+        } else { hidden.subtract(ids) }
+    }
+
+    /// Leaves only these bodies in view.
+    func isolate(_ ids: Set<UUID>) {
+        hidden = []
+        setHidden(Set(bodies.map(\.id)).subtracting(ids), true)
+    }
+
     @Published var face: UInt32?
     @Published var edge: UInt32?
     @Published private(set) var location: URL?
@@ -75,6 +91,7 @@ final class Workspace: ObservableObject {
         finishChatPlan(.stale)
         project = candidate
         bodies = output
+        hidden.formIntersection(output.map(\.id))
         revision += 1
         meshRevision += 1
         selected = select
