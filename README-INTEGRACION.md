@@ -36,7 +36,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 |---|---|---|---|---|---|
 | 27.01 Reproducir el fallo de referencias | E1 | QA | 🔵 | `fase27/27.01-regresion` | `4b90308`: 46 ediciones, 32 fallan hoy sin avisar. Se une con 27.04 |
 | 27.02 Seguimiento de caras y aristas | E1 | A | 🟡 | `fase27/27.02-historial` | |
-| 27.03 Referencias persistentes y migración | E1 | B | 🟡 | `fase27/27.03-referencias` | |
+| 27.03 Referencias persistentes y migración | E1 | B | 🟢 | `fase27/27.03-referencias` | `8121f73`: suite completa aprobada con datos simulados. Sin conectar hasta 27.04 |
 | 27.04 Integración en las operaciones | E1 | A, B | ⬜ | | |
 | 27.05 Diagnóstico y reparación | E1 | K, B | ⬜ | | |
 | 27.06 Grafo de dependencias | E2 | B | ⬜ | | |
@@ -217,6 +217,16 @@ Registrado el 27 de diciembre de 2026 en `engine/include/otriform.h` y `app/Topo
 - **Lo que llega como herramienta o repetición** recibe un nombre nuevo, derivado del paso que lo combina, del índice de la repetición y del nombre anterior. Así una pieza unida a su propia copia no tiene nombres repetidos.
 - **Una cara dividida** da el mismo nombre a sus partes. Deciden las vecinas guardadas en la referencia. Si la referencia se creó con varias partes y ahora queda una sola, esta solo vale si coinciden las vecinas: puede ser la otra parte.
 - `Detail`, `press` y `SketchSupport` conservan su número y ganan una referencia opcional. **Si hay referencia, manda ella.** Sin referencia, el número solo vale para la revisión en la que se eligió y se convierte al aplicar el paso o al migrar un documento anterior.
+
+Añadido al revisar 27.03, para 27.04:
+
+- **Caras y aristas gemelas.** Los nombres no distinguen, por ejemplo, los dos bordes de un taladro que cruza un cilindro. La referencia gana `twin: Twin?`, con el número elegido y un resumen de los nombres y de `FXEdgeTopology` de todo el cuerpo. Solo se guarda si hace falta, y solo vale mientras ese resumen no cambie. Si cambia, es `ambiguous`.
+- **Los lados y huecos de un perfil no se identifican por su posición.** `SketchVertex` y los huecos ganan un `id` estable y opcional, que se asigna al aplicar o migrar. `Kernel.evaluate` traduce el papel de `FX_NEW` a ese `id` antes de nombrar. Así, insertar o borrar un punto no convierte un lado en otro. Vale para todas las operaciones con perfil o trayectoria.
+- **En un taladro rectangular** el índice de repetición es `64 * fila + columna`, en la orientación original de la pieza.
+- **Reemplazar un cuerpo por otro no toca los nombres.** `Operation.replacing` cambia cuerpos, nunca `FaceName.step`.
+- **Una propuesta con varias operaciones** fija los números de cuerpos existentes con la revisión mostrada, antes de aplicar sus cambios.
+- Una arista degenerada lleva la misma cara dos veces, como una costura. Ninguna fila de `FXEdgeTopology` tiene una cara 0.
+- Si al migrar no se puede crear una referencia, el documento se abre igual y conserva el número solo para esa revisión.
 
 | Pieza | Propietario |
 |---|---|
