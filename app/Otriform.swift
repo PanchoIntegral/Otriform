@@ -369,6 +369,8 @@ struct EditFields: View {
     let preview: (Feature) -> Void
     let invalidatePreview: () -> Void
     let canPreview: Bool
+    /// A stopped step needs another face or edge first.
+    let canApply: Bool
     let reach: (Feature) -> (count: Int, issue: String?)?
     @Binding var soloStep: UUID?
     @State private var operation: Operation
@@ -382,12 +384,13 @@ struct EditFields: View {
         }
     }
 
-    init(feature: Feature, bodies: [Body], canPreview: Bool,
+    init(feature: Feature, bodies: [Body], canPreview: Bool, canApply: Bool,
          reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
          invalidatePreview: @escaping () -> Void, apply: @escaping (Feature) -> Void) {
         self.feature = feature
         self.bodies = bodies
         self.canPreview = canPreview
+        self.canApply = canApply
         self.reach = reach
         _soloStep = soloStep
         self.preview = preview
@@ -684,12 +687,16 @@ struct EditFields: View {
                 }
             }
             if case .polygon = operation {
-                Button("Editar boceto…") { apply(edited) }
+                Button("Editar boceto…") { apply(edited) }.disabled(!canApply)
             } else {
-                Button("Aplicar") { apply(edited) }.keyboardShortcut(.defaultAction)
+                Button("Aplicar") { apply(edited) }.keyboardShortcut(.defaultAction).disabled(!canApply)
             }
         }
-        .onChange(of: operation) { _, _ in invalidatePreview() }
+        // Keeps the measures typed so far when another face or edge is chosen.
+        .onChange(of: feature.operation.selection) { _, chosen in operation.selection = chosen }
+        .onChange(of: operation) { old, new in
+            if canApply && old.selection != new.selection { preview(edited) } else { invalidatePreview() }
+        }
         .onDisappear(perform: invalidatePreview)
     }
 }
@@ -697,6 +704,7 @@ struct EditFields: View {
 private struct EditorIdentity: Hashable {
     let feature: UUID
     let revision: Int
+    let repairing: Bool
 }
 
 private struct ToolLabel: LabelStyle {
@@ -739,9 +747,112 @@ enum HistoryRow: Identifiable {
     }
 }
 
+extension Feature {
+    /// The same step on another face or edge of its body, one-based. Nil when what was chosen does not fit it.
+    func repaired(body: UUID?, face: UInt32?, edge: UInt32?) -> Feature? {
+        guard let old = operation.selection, old.body == body, let number = old.edge == 0 ? face : edge, number > 0 else { return nil }
+        var next = self
+        next.operation.selection = old.edge == 0 ? Selection(body: old.body, face: number, edge: 0) : Selection(body: old.body, face: 0, edge: number)
+        return next
+    }
+}
+
+extension StepStop {
+    /// The step to repair instead of this one.
+    var origin: UUID? { if case .dependency(let id) = cause { id } else { nil } }
+
+    static func count(_ steps: Int) -> String { steps == 1 ? "1 paso detenido" : "\(steps) pasos detenidos" }
+}
+
+extension Project {
+    /// What goes away with a step. A sketch on a face and its cuts are only worth something together.
+    func removal(of feature: Feature) -> [Feature] {
+        let sketch: UUID
+        switch feature.operation {
+        case .polygon: sketch = feature.id
+        // Later steps go on from the body, not from the sketch.
+        case .relief(let id, _, _) where features.contains { $0.operation.inputs.contains(feature.id) }: sketch = id
+        default: return [feature]
+        }
+        return features.filter { if case .relief(sketch, _, _) = $0.operation { true } else { $0.id == sketch } }
+    }
+}
+
+struct StepLabel: View {
+    let title: String
+    let icon: String
+    let stop: StepStop?
+    /// Title of the step this one waits for.
+    let origin: String?
+
+    var body: some View {
+        if let stop {
+            let state = origin.map { "Espera a «\($0)»" } ?? "Detenido"
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    Text(state).font(.caption).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+            } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            .accessibilityElement(children: .ignore)
+            // A row of a list only says the label.
+            .accessibilityLabel("\(title). \(state). \(stop.message)")
+        } else {
+            Label(title, systemImage: icon)
+        }
+    }
+}
+
+/// Why the step stopped and the ways out.
+struct StopPanel: View {
+    let feature: Feature
+    let stop: StepStop
+    /// The step to repair first, when it is not this one.
+    let origin: String?
+    /// The body to choose on.
+    let input: Body?
+    let inputName: String
+    let choosing: Bool
+    let canRemove: Bool
+    let start: () -> Void
+    let choose: (UInt32) -> Void
+    let goToOrigin: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        let selection = feature.operation.selection, onEdge = selection?.edge ?? 0 != 0
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text(stop.message).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true) }
+            if let origin {
+                Button("Ir a «\(origin)»", systemImage: "arrow.turn.up.left", action: goToOrigin)
+            } else if let input, let selection {
+                Button(onEdge ? "Elegir otra arista" : "Elegir otra cara", systemImage: "cursorarrow.click", action: start)
+                if choosing {
+                    Text(onEdge ? "⌥ + clic en una arista de «\(inputName)»." : "Haz clic en una cara de «\(inputName)».")
+                        .font(.caption).foregroundStyle(.secondary)
+                    // The way to choose without a pointer.
+                    // shortcut: a flat menu, group it if pieces with thousands of edges make it slow
+                    Picker(onEdge ? "Arista" : "Cara", selection: Binding(get: { selection.isPinned ? 0 : max(selection.face, selection.edge) },
+                                                                        set: { if $0 != 0 { choose($0) } })) {
+                        Text("Sin elegir").tag(UInt32(0))
+                        ForEach(onEdge ? Set(input.outlines.map(\.face)).sorted() : Set(input.vertices.map { $0.face + 1 }).sorted(), id: \.self) {
+                            Text("\($0)").tag($0)
+                        }
+                    }
+                }
+            }
+            Button("Eliminar paso…", systemImage: "trash", role: .destructive, action: remove).disabled(!canRemove)
+        }
+    }
+}
+
 private struct BatchHeader: View {
     let title: String
     let count: Int
+    let stopped: Int
     let open: Bool
     let toggle: () -> Void
 
@@ -751,13 +862,14 @@ private struct BatchHeader: View {
                 Image(systemName: "chevron.right").font(.caption2.bold()).rotationEffect(.degrees(open ? 90 : 0))
                 Text(title).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 4)
+                if stopped > 0 { Label("\(stopped)", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize() }
                 Text("\(count) pasos").font(.caption).foregroundStyle(.secondary).fixedSize()
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(open ? "Mostrar solo las piezas de «\(title)»" : "Mostrar todos los pasos de «\(title)»")
-        .accessibilityLabel("\(title), \(count) pasos")
+        .help((stopped > 0 ? StepStop.count(stopped) + ". " : "") + (open ? "Mostrar solo las piezas de «\(title)»" : "Mostrar todos los pasos de «\(title)»"))
+        .accessibilityLabel("\(title), \(count) pasos" + (stopped > 0 ? ", " + StepStop.count(stopped) : ""))
         .accessibilityValue(open ? "Desplegado" : "Plegado")
     }
 }
@@ -788,6 +900,9 @@ struct WorkspaceView: View {
     @State private var sidebarTab: SidebarTab?
     @State private var expanded: Set<UUID> = []
     @State private var showInspector = true
+    /// The step the history must bring into view.
+    @State private var goal: UUID?
+    @State private var removal: (plan: UUID, title: String)?
 
     init(store: Workspace) {
         self.store = store
@@ -819,7 +934,72 @@ struct WorkspaceView: View {
         draft = Feature(operation: make(base, tool))
     }
 
+    /// The body where a stopped step is getting another face or edge.
+    private var repairing: Body? {
+        guard let draft, let stop = store.stops[draft.id], stop.origin == nil else { return nil }
+        return store.bodies.first { $0.id == draft.operation.selection?.body }
+    }
+
+    /// What the repair has chosen so far.
+    private var chosen: Selection? {
+        guard let draft, let selection = draft.operation.selection,
+              selection != store.project.features.first(where: { $0.id == draft.id })?.operation.selection else { return nil }
+        return selection
+    }
+
+    private func choose(_ body: UUID?, face: UInt32?, edge: UInt32?) {
+        guard !store.busy else { return }
+        guard let next = draft?.repaired(body: body, face: face, edge: edge) else { NSSound.beep(); return }
+        draft = next
+    }
+
+    private func title(of id: UUID) -> String {
+        let feature = store.project.features.first { $0.id == id }
+        guard let index = store.bodies.firstIndex(where: { $0.id == id }) else { return feature?.title ?? "" }
+        return feature?.name ?? "\(feature?.title ?? "") · \(index + 1)"
+    }
+
+    private func reveal(_ id: UUID) {
+        draft = nil
+        showChat = false
+        showInspector = true
+        showHistory = true
+        sidebarTab = .history
+        if let batch = store.project.features.first(where: { $0.id == id })?.batch { expanded.insert(batch.id) }
+        store.selected = id
+        goal = id
+    }
+
+    /// Shows the piece without the step, to approve or cancel it.
+    private func remove(_ feature: Feature) {
+        let steps = store.project.removal(of: feature)
+        draft = nil
+        Task {
+            do {
+                let operations = try JSONDecoder().decode([AgentOperation].self, from: JSONEncoder().encode(
+                    steps.map { ["type": "remove_feature", "featureId": $0.id.uuidString] }))
+                let plan = try await store.proposeChat(operations, from: store.chatSnapshot).plan
+                removal = (plan.id, "Eliminar " + steps.map { "«\($0.title)»" }.formatted(.list(type: .and).locale(Locale(identifier: "es"))))
+            } catch { store.issue = error.localizedDescription }
+        }
+    }
+
+    /// Asks before a file leaves without the steps that stopped on this body.
+    private func confirmStops() -> Bool {
+        guard let id = store.selected else { return true }
+        let stopped = store.project.features.filter { store.stops[$0.id] != nil && store.project.ancestors(of: $0.id).contains(id) }
+        guard !stopped.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Esta pieza tiene \(StepStop.count(stopped.count))"
+        // shortcut: written here until Workspace gives the text that MCP exports will share
+        alert.informativeText = "El archivo saldrá sin " + stopped.map { "«\($0.title)»" }.formatted(.list(type: .and).locale(Locale(identifier: "es"))) + "."
+        alert.addButton(withTitle: "Cancelar")
+        alert.addButton(withTitle: "Continuar")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     private var highlighted: Set<UUID> {
+        if store.featurePreview == nil, let repairing { return [repairing.id] }
         if let preview = store.featurePreview, let draft {
             let previous = Set(store.bodies.map(\.id))
             return Set(preview.map(\.id)).subtracting(previous).union([draft.id])
@@ -828,7 +1008,9 @@ struct WorkspaceView: View {
     }
 
     private var shown: [DisplayedBody] { store.preview ?? store.featurePreview ?? store.bodies }
-    private var visible: [DisplayedBody] { shown.filter { !store.hidden.contains($0.id) } }
+    /// The body to repair on is in view even if it was hidden.
+    private var hidden: Set<UUID> { store.hidden.subtracting(repairing.map { [$0.id] } ?? []) }
+    private var visible: [DisplayedBody] { shown.filter { !hidden.contains($0.id) } }
 
     private var selection: Feature? { store.project.features.first { $0.id == store.selected } }
     private var bodySelection: Body? { store.bodies.first { $0.id == store.selected } }
@@ -844,28 +1026,33 @@ struct WorkspaceView: View {
         HSplitView {
             if showHistory {
                 Sidebar(store: store, tab: $sidebarTab, onSelect: { draft = nil }) {
-                    List(selection: Binding(get: { Set(store.selectionIDs) }, set: { ids in draft = nil; store.select(ids) })) {
-                        Section("Historial") {
-                            ForEach(HistoryRow.rows(store.project.features, bodies: Set(store.bodies.map(\.id)), expanded: expanded)) { row in
-                                switch row {
-                                case .batch(let batch, let count):
-                                    BatchHeader(title: batch.title, count: count, open: expanded.contains(batch.id)) {
-                                        expanded.formSymmetricDifference([batch.id])
-                                    }
-                                    .selectionDisabled()
-                                case .step(let feature, let grouped):
-                                    Group {
-                                        if let index = store.bodies.firstIndex(where: { $0.id == feature.id }) {
-                                            Label(feature.name ?? "\(feature.title) · \(index + 1)", systemImage: "cube")
-                                        } else {
-                                            Label(feature.title, systemImage: "square.stack")
+                    ScrollViewReader { list in
+                        List(selection: Binding(get: { Set(store.selectionIDs) }, set: { ids in draft = nil; store.select(ids) })) {
+                            Section("Historial") {
+                                ForEach(HistoryRow.rows(store.project.features, bodies: Set(store.bodies.map(\.id)), expanded: expanded)) { row in
+                                    switch row {
+                                    case .batch(let batch, let count):
+                                        BatchHeader(title: batch.title, count: count,
+                                                    stopped: store.project.features.filter { $0.batch?.id == batch.id && store.stops[$0.id] != nil }.count,
+                                                    open: expanded.contains(batch.id)) {
+                                            expanded.formSymmetricDifference([batch.id])
                                         }
+                                        .selectionDisabled()
+                                    case .step(let feature, let grouped):
+                                        let stop = store.stops[feature.id]
+                                        StepLabel(title: title(of: feature.id),
+                                                  icon: store.bodies.contains { $0.id == feature.id } ? "cube" : "square.stack",
+                                                  stop: stop, origin: stop?.origin.map(title))
+                                        .help(stop?.message ?? feature.kind)
+                                        .padding(.leading, grouped ? 14 : 0)
+                                        .tag(feature.id)
                                     }
-                                    .help(feature.kind)
-                                    .padding(.leading, grouped ? 14 : 0)
-                                    .tag(feature.id)
                                 }
                             }
+                        }
+                        .task(id: goal) {
+                            if let goal { list.scrollTo(goal) }
+                            goal = nil
                         }
                     }
                 }
@@ -881,7 +1068,7 @@ struct WorkspaceView: View {
                     draft = feature
                     store.previewFeature(feature)
                 }, onPress: { id, face, distance in
-                    guard !store.busy, store.preview == nil, store.featurePreview == nil else { return }
+                    guard !store.busy, repairing == nil, store.preview == nil, store.featurePreview == nil else { return }
                     store.selected = id
                     store.face = face
                     let feature = Feature(operation: .press(id,face+1,distance))
@@ -896,6 +1083,7 @@ struct WorkspaceView: View {
                     case .showAll: store.setHidden(store.hidden, false); return
                     default: break
                     }
+                    guard repairing == nil else { return }
                     store.selected = id
                     store.face = face
                     switch action {
@@ -908,10 +1096,14 @@ struct WorkspaceView: View {
                     case .hide, .isolate, .showAll: break
                     }
                 }, selected: highlighted, showEdges: showEdges, showDimensions: showDimensions, changeView: orient,
-                         face: store.featurePreview == nil ? store.face : nil,
-                         edge: store.featurePreview == nil ? store.edge : nil, camera: camera, cameraAction: cameraAction, showGrid: showGrid,
-                         hidden: store.hidden, section: section?.placed(visible)) { id, face, edge, extend in
+                         face: store.featurePreview != nil ? nil : repairing == nil ? store.face : chosen.flatMap { $0.face == 0 ? nil : $0.face - 1 },
+                         edge: store.featurePreview != nil ? nil : repairing == nil ? store.edge : chosen?.edge, camera: camera, cameraAction: cameraAction, showGrid: showGrid,
+                         hidden: hidden, section: section?.placed(visible)) { id, face, edge, extend in
                     guard store.preview == nil, store.featurePreview == nil else { return }
+                    if repairing != nil {
+                        if let id { choose(id, face: face.map { $0 + 1 }, edge: edge) }
+                        return
+                    }
                     draft = nil
                     if extend, let id {
                         store.select(Set(store.selectionIDs).symmetricDifference([id]))
@@ -937,6 +1129,17 @@ struct WorkspaceView: View {
                     .font(.caption).padding(12)
                 }
                 SectionBar(section: $section, bodies: visible)
+                if let first = store.project.features.first(where: { store.stops[$0.id] != nil }), repairing == nil {
+                    HStack {
+                        Label {
+                            Text(StepStop.count(store.stops.count))
+                        } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true) }
+                        Spacer()
+                        Button(store.stops.count == 1 ? "Ver" : "Ver el primero") { reveal(first.id) }
+                            .accessibilityLabel("Ver el paso detenido «\(first.title)»")
+                    }
+                    .padding(10)
+                }
                 if let id = store.pendingAgentPlan {
                     HStack {
                         if let preview = store.preview {
@@ -956,7 +1159,7 @@ struct WorkspaceView: View {
                 }
                 if let plan = store.chatPlan {
                     HStack {
-                        Text("Propuesta del asistente")
+                        Text(removal?.plan == plan.id ? removal!.title : "Propuesta del asistente")
                         Spacer()
                         Button("Cancelar") { store.resolveChat(plan.id, approve: false) }
                         Button("Aplicar") { store.resolveChat(plan.id, approve: true) }
@@ -1027,6 +1230,9 @@ struct WorkspaceView: View {
         }
         .onChange(of: store.revision) { _, _ in draft = nil }
         .onChange(of: draft?.id) { _, id in if id != nil { showInspector = true } }
+        .onChange(of: store.stops) { _, stops in
+            if !stops.isEmpty { AccessibilityNotification.Announcement(StepStop.count(stops.count)).post() }
+        }
         .alert("Otriform", isPresented: Binding(get: { polygonEditor == nil && store.issue != nil }, set: { if !$0 { store.issue = nil } })) {
             Button("Aceptar") { store.issue = nil }
         } message: { Text(store.issue ?? "") }
@@ -1052,15 +1258,33 @@ struct WorkspaceView: View {
                     if draft == nil, let body = bodySelection, case let count = store.equalPieces(body.id).count, count > 1 {
                         Label("\(count) piezas iguales", systemImage: "square.on.square").foregroundStyle(.secondary)
                     }
+                    let stop = store.stops[feature.id]
+                    if let stop {
+                        let input = store.bodies.first { $0.id == feature.operation.selection?.body }
+                        StopPanel(feature: feature, stop: stop, origin: stop.origin.map(title), input: input, inputName: input.map { title(of: $0.id) } ?? "",
+                                  choosing: repairing != nil, canRemove: !store.hasProposal,
+                                  start: {
+                                      store.selected = feature.id
+                                      draft = store.project.features.first { $0.id == feature.id }
+                                  },
+                                  choose: { number in choose(input?.id, face: number, edge: number) },
+                                  goToOrigin: { if let id = stop.origin { reveal(id) } },
+                                  remove: { remove(feature) })
+                    }
                     EditFields(feature: feature, bodies: store.bodies,
-                               canPreview: !store.hasProposal, reach: store.reach, soloStep: $store.soloStep,
+                               canPreview: !store.hasProposal && (stop == nil || chosen != nil), canApply: stop == nil || chosen != nil, reach: store.reach, soloStep: $store.soloStep,
                                preview: store.previewFeature,
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) }) { edited in
                         if case .polygon = edited.operation { openProfile(edited) }
                         else { store.apply(edited) { draft = nil } }
                     }
-                    .id(EditorIdentity(feature: feature.id, revision: store.revision))
-                    if draft != nil { Button("Cancelar") { draft = nil } }
+                    .id(EditorIdentity(feature: feature.id, revision: store.revision, repairing: repairing != nil))
+                    .disabled(stop != nil && repairing == nil)
+                    // The sketch may be right as it is, only on another face.
+                    if stop != nil, chosen != nil, case .polygon = feature.operation {
+                        Button("Aplicar") { store.apply(feature) { draft = nil } }.keyboardShortcut(.defaultAction)
+                    }
+                    if draft != nil { Button("Cancelar") { draft = nil }.keyboardShortcut(repairing == nil ? nil : .cancelAction) }
                     if let body = bodySelection, draft == nil {
                         Divider()
                         Text("Mediciones").font(.headline)
@@ -1248,11 +1472,12 @@ struct WorkspaceView: View {
                 }
             }
             Menu("Exportar", systemImage: "square.and.arrow.up") {
-                Button("STL…") { store.export(stl: true, deflection: deflection) }
-                Button("STEP…") { store.export(stl: false) }
+                Button("STL…") { if confirmStops() { store.export(stl: true, deflection: deflection) } }
+                Button("STEP…") { if confirmStops() { store.export(stl: false) } }
                 Divider()
                 if case .bend(let bend) = selection?.operation {
                     Button("Desarrollo de chapa · DXF de corte…") {
+                        guard confirmStops() else { return }
                         let panel = NSSavePanel()
                         panel.allowedContentTypes = [UTType(filenameExtension:"dxf") ?? .data]
                         panel.nameFieldStringValue = "Desarrollo.dxf"
@@ -1262,7 +1487,7 @@ struct WorkspaceView: View {
                     }
                     Button("Simular fresado exterior del desarrollo…") { milling = true }
                 }
-                Button("Plano técnico 2D · PDF y DXF…") { drawing = true }
+                Button("Plano técnico 2D · PDF y DXF…") { if confirmStops() { drawing = true } }
             }
             .disabled(bodySelection == nil || store.selectionIDs.count != 1 || store.busy)
         }
@@ -1379,6 +1604,15 @@ struct OtriformApp: App {
                     .keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!workspace.canRedo)
             }
         }
+    }
+}
+#else
+extension Workspace {
+    /// Only in the tests, to see stopped steps whatever the kernel does with them.
+    func simulate(_ stops: [UUID: StepStop], bodies: [Body]) {
+        self.bodies = bodies
+        self.stops = stops
+        meshRevision += 1
     }
 }
 #endif
