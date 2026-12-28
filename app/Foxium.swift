@@ -623,6 +623,56 @@ private struct ToolLabel: LabelStyle {
     }
 }
 
+/// The history as listed. A closed batch shows only the bodies it left, which are the parts of the design.
+enum HistoryRow: Identifiable {
+    case batch(Batch, count: Int)
+    case step(Feature, grouped: Bool)
+
+    var id: UUID {
+        switch self {
+        case .batch(let batch, _): batch.id
+        case .step(let feature, _): feature.id
+        }
+    }
+
+    static func rows(_ features: [Feature], bodies: Set<UUID>, expanded: Set<UUID>) -> [HistoryRow] {
+        let counts = Dictionary(grouping: features.compactMap(\.batch), by: \.id).mapValues(\.count)
+        var rows: [HistoryRow] = [], last: UUID?
+        for feature in features {
+            guard let batch = feature.batch, let count = counts[batch.id], count > 1 else {
+                rows.append(.step(feature, grouped: false))
+                continue
+            }
+            if batch.id != last { rows.append(.batch(batch, count: count)); last = batch.id }
+            if expanded.contains(batch.id) || bodies.contains(feature.id) { rows.append(.step(feature, grouped: true)) }
+        }
+        return rows
+    }
+}
+
+private struct BatchHeader: View {
+    let title: String
+    let count: Int
+    let open: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.caption2.bold()).rotationEffect(.degrees(open ? 90 : 0))
+                Text(title).fontWeight(.semibold).lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(count) pasos").font(.caption).foregroundStyle(.secondary).fixedSize()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(open ? "Mostrar solo las piezas de «\(title)»" : "Mostrar todos los pasos de «\(title)»")
+        .accessibilityLabel("\(title), \(count) pasos")
+        .accessibilityValue(open ? "Desplegado" : "Plegado")
+    }
+}
+
 struct WorkspaceView: View {
     @ObservedObject var store: Workspace
     @State private var draft: Feature?
@@ -645,6 +695,7 @@ struct WorkspaceView: View {
     @State private var showDimensions = false
     @State private var showEdges = true
     @State private var showHistory = true
+    @State private var expanded: Set<UUID> = []
     @State private var showInspector = true
 
     init(store: Workspace) {
@@ -700,11 +751,24 @@ struct WorkspaceView: View {
             if showHistory {
                 List(selection: Binding(get: { Set(store.selectionIDs) }, set: { ids in draft = nil; store.select(ids) })) {
                     Section("Historial") {
-                        ForEach(store.project.features) { feature in
-                            if let index = store.bodies.firstIndex(where: { $0.id == feature.id }) {
-                                Label("\(feature.title) · \(index + 1)", systemImage: "cube").tag(feature.id)
-                            } else {
-                                Label(feature.title, systemImage: "square.stack").tag(feature.id)
+                        ForEach(HistoryRow.rows(store.project.features, bodies: Set(store.bodies.map(\.id)), expanded: expanded)) { row in
+                            switch row {
+                            case .batch(let batch, let count):
+                                BatchHeader(title: batch.title, count: count, open: expanded.contains(batch.id)) {
+                                    expanded.formSymmetricDifference([batch.id])
+                                }
+                                .selectionDisabled()
+                            case .step(let feature, let grouped):
+                                Group {
+                                    if let index = store.bodies.firstIndex(where: { $0.id == feature.id }) {
+                                        Label(feature.name ?? "\(feature.title) · \(index + 1)", systemImage: "cube")
+                                    } else {
+                                        Label(feature.title, systemImage: "square.stack")
+                                    }
+                                }
+                                .help(feature.kind)
+                                .padding(.leading, grouped ? 14 : 0)
+                                .tag(feature.id)
                             }
                         }
                     }
@@ -1227,8 +1291,8 @@ extension Workspace {
         if preview != nil { preview = nil; meshRevision += 1 }
     }
 
-    private func evaluate(_ operations: [AgentOperation]) async throws -> (Project, Result<[Body], Error>) {
-        let draft = try project.applying(operations)
+    private func evaluate(_ operations: [AgentOperation], title: String? = nil) async throws -> (Project, Result<[Body], Error>) {
+        let draft = try project.applying(operations, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "Propuesta")
         busy = true
         defer { busy = false }
         return await withCheckedContinuation { continuation in
@@ -1250,30 +1314,30 @@ extension Workspace {
         let removed = project.features.filter { !kept.contains($0.id) }.map { "Eliminar · \($0.title)" }
         return removed + candidate.features.filter { feature in
             guard let old = project.features.first(where: { $0.id == feature.id }) else { return true }
-            return old.operation != feature.operation || old.material != feature.material || old.finish != feature.finish
+            return old.operation != feature.operation || old.material != feature.material || old.finish != feature.finish || old.name != feature.name
         }.map { feature in
             let values = feature.agentView.parameters.sorted { $0.key < $1.key }
                 .map { "\($0.key) = \($0.value.formatted(.number.grouping(.never).precision(.fractionLength(0...3))))" }
-            return ([feature.title] + (values.isEmpty ? [] : [values.joined(separator: ", ")])
+            return ([feature.title] + (feature.name == nil ? [] : [feature.kind]) + (values.isEmpty ? [] : [values.joined(separator: ", ")])
                     + [feature.material?.name, feature.finish?.rawValue].compactMap { $0 }).joined(separator: " · ")
         }
     }
 
     var chatSnapshot: ChatSnapshot {
-        ChatSnapshot(document: project.documentId, revision: revision, selection: selectionIDs, face: face, edge: edge)
+        ChatSnapshot(document: project.documentId, revision: revision)
     }
 
     /// Checks the operations and shows the result in the viewport. Returns the changes as readable lines.
-    func proposeChat(_ operations: [AgentOperation], from snapshot: ChatSnapshot) async throws -> (plan: ChatPlan, changes: [String]) {
+    func proposeChat(_ operations: [AgentOperation], title: String? = nil, from snapshot: ChatSnapshot) async throws -> (plan: ChatPlan, changes: [String]) {
         guard (1...OperationCatalog.maxOperations).contains(operations.count) else {
             throw CADFailure.message("Una propuesta admite entre 1 y \(OperationCatalog.maxOperations) operaciones.")
         }
-        let stale = CADFailure.message("La pieza o la selección cambiaron mientras se preparaba la respuesta. Vuelve a pedirlo.")
+        let stale = CADFailure.message("La pieza cambió mientras se preparaba la respuesta. Vuelve a pedirlo.")
         guard snapshot == chatSnapshot else { throw stale }
         guard !hasProposal, !busy else {
             throw CADFailure.message("Hay otra propuesta o un cálculo en curso. Resuélvelo y vuelve a pedirlo.")
         }
-        let (draft, result) = try await evaluate(operations)
+        let (draft, result) = try await evaluate(operations, title: title)
         try Task.checkCancellation()
         guard snapshot == chatSnapshot, !hasProposal else { throw stale }
         let output = try result.get()

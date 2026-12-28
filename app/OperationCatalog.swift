@@ -16,7 +16,7 @@ enum OperationCatalog {
             var fields = fields
             fields["type"] = ["type": "string", "enum": types]
             if target { fields["target"] = text }
-            if result { fields["resultRef"] = text }
+            if result { fields["resultRef"] = text; fields["name"] = text }
             return ["type": "object", "properties": fields, "required": fields.keys.sorted(), "additionalProperties": false]
         }
         let outline: [String: Any] = ["pointsMm": rows, "arcsDegrees": numbers, "holesMm": rows]
@@ -50,7 +50,7 @@ enum OperationCatalog {
             operation(["mirror"], ["plane": plane, "offsetMm": number], target: true),
             operation(["subtract", "union", "intersect"], ["tool": text], target: true),
             operation(["pattern_union", "pattern_subtract"], motion.merging(["tool": text, "count": integer, "pivotMm": numbers]) { $1 }, target: true),
-            operation(["pattern_copies"], motion.merging(["count": integer, "pivotMm": numbers]) { $1 }, target: true, result: false),
+            operation(["pattern_copies"], motion.merging(["name": text, "count": integer, "pivotMm": numbers]) { $1 }, target: true, result: false),
             operation(["align"], ["tool": text, "axis": axis, "gapMm": number], target: true),
             operation(["create_gear"], ["teeth": integer, "moduleMm": number, "thicknessMm": number, "boreMm": number]),
             operation(["mesh_gears"], ["tool": text, "degrees": number], target: true),
@@ -62,6 +62,7 @@ enum OperationCatalog {
                 "parameter": choice("width", "length", "height", "radius", "diameter", "distance", "thickness")], result: false),
             operation(["set_material"], ["materialName": text, "densityGcm3": number, "youngGPa": number], target: true, result: false),
             operation(["set_finish"], ["finish": choice("Acero", "Cobre", "Grafito", "Jade", "Azul")], target: true, result: false),
+            operation(["rename"], ["featureId": text, "name": text], result: false),
             operation(["remove_feature"], ["featureId": text], result: false),
             operation(["delete_body"], [:], target: true, result: false)
         ]
@@ -77,11 +78,13 @@ enum OperationCatalog {
     Referencias
     - target y tool admiten el id de un cuerpo de bodies o el resultRef de una operación anterior de la misma propuesta. extrude, revolve, loft y sweep usan bocetos: su id está en features.
     - Cada operación recibe un resultRef único y corto. Una operación sobre un cuerpo consume su target y deja uno nuevo: la siguiente debe usar el resultRef de la anterior. union, subtract, intersect y pattern_union/pattern_subtract consumen target y tool. transform y rotate_about con copy true, mirror y pattern_copies conservan el original.
+    - name dice qué representa el paso en el diseño, de una a tres palabras en el idioma del usuario: «Fuselaje», «Ala», «Hélice 2». Nombra también perfiles y herramientas de corte («Perfil del ala», «Hueco interior»). El último paso de cada cuerpo lleva el nombre de la pieza, porque es el que la identifica en la lista. No repitas ahí el tipo de operación.
     - Máximo \(maxOperations) operaciones por propuesta y 512 en el documento. Si hacen falta más, propón una primera parte y avisa.
 
     Editar lo que ya existe
     - Para rehacer una operación con otros valores, envíala completa con resultRef igual a su id en features. Conserva su lugar en el historial y todo lo posterior se recalcula. Sirve para cualquier operación, incluidos los puntos de un perfil. No sirve para create_sphere, create_cone, create_torus, emboss, engrave ni pattern_copies, que crean varias: rehaz su perfil o su operación por separado.
     - set_parameter cambia una sola medida: width, length y height de una caja; radius y height de un cilindro; height de una extrusión; diameter de una perforación; radius de un redondeo; distance de un chaflán; thickness de un vaciado.
+    - rename cambia solo el nombre de una operación de features. En features, title es su tipo y name su nombre.
     - remove_feature quita una operación del historial y lo posterior pasa a apoyarse en su cuerpo de entrada. delete_body borra un cuerpo y las operaciones que solo servían para él.
 
     Coordenadas

@@ -25,6 +25,8 @@ struct ChatRequest {
 struct ChatResponse: Codable, Equatable {
     let message: String
     let operations: [AgentOperation]
+    /// Names the group of steps in the history.
+    var title: String?
 }
 
 enum ChatConnection: Equatable {
@@ -71,12 +73,10 @@ protocol ChatProvider: AnyObject {
 }
 
 /// What an answer was computed against. A mismatch makes its operations obsolete.
+/// The selection is left out: it already went in the request, and looking around the part must not waste an answer.
 struct ChatSnapshot: Equatable {
     let document: UUID
     let revision: Int
-    let selection: [UUID]
-    let face: UInt32?
-    let edge: UInt32?
 }
 
 struct ChatPlan: Equatable {

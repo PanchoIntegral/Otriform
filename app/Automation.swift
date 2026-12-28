@@ -60,6 +60,7 @@ struct AgentOperation: Codable, Equatable {
     let densityGcm3: Double?
     let youngGPa: Double?
     let finish: String?
+    let name: String?
 }
 
 struct AgentRequest: Codable {
@@ -97,6 +98,7 @@ struct AgentReply: Codable {
 struct AgentFeature: Codable {
     let id: UUID
     let title: String
+    let name: String?
     let parameters: [String: Double]
 }
 
@@ -176,7 +178,7 @@ extension Feature {
                           "degrees" + r.step.axis.rawValue: r.step.degrees]
         case .cut, .fuse, .common, .imported: parameters = [:]
         }
-        return AgentFeature(id: id, title: title, parameters: parameters)
+        return AgentFeature(id: id, title: kind, name: name, parameters: parameters)
     }
 }
 

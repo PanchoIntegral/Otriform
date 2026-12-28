@@ -19,6 +19,11 @@ private struct Reader {
         return id
     }
 
+    var name: String? {
+        let text = (item.name ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60)
+        return text.isEmpty ? nil : String(text)
+    }
+
     func target() throws -> UUID { try reference(item.target, "target") }
     func tool() throws -> UUID { try reference(item.tool, "tool") }
 
@@ -276,13 +281,18 @@ private extension Project {
 }
 
 extension Project {
-    func applying(_ operations: [AgentOperation]) throws -> Project {
+    /// `title` groups the new steps in the history.
+    func applying(_ operations: [AgentOperation], title: String? = nil) throws -> Project {
         var result = self
         var aliases: [String: UUID] = [:]
         for (number, item) in operations.enumerated() {
             do { try result.apply(item, &aliases) } catch {
                 throw CADFailure.message("Operación \(number + 1) (\(item.type)): \(error.localizedDescription)")
             }
+        }
+        if let title {
+            let old = Set(features.map(\.id)), batch = Batch(title: String(title.prefix(60)))
+            for i in result.features.indices where !old.contains(result.features[i].id) { result.features[i].batch = batch }
         }
         return result
     }
@@ -302,15 +312,20 @@ extension Project {
             features[i].material = material
         case "set_finish":
             features[try index(of: reader.target(), "target")].finish = try reader.need(Finish(rawValue: item.finish ?? ""), "finish")
+        case "rename": features[try index(of: item.featureId, "featureId")].name = try reader.need(reader.name, "name")
         case "remove_feature": try remove(features[try index(of: item.featureId, "featureId")])
         case "delete_body": try removeTree(reader.target())
         default:
-            let added = try reader.features()
+            var added = try reader.features()
+            if item.type == "pattern_copies" {
+                for i in added.indices { added[i].name = reader.name.map { "\($0) \(i + 2)" } }
+            } else { added[added.count - 1].name = reader.name }
             if let alias = item.resultRef {
                 if let id = UUID(uuidString: alias) {
                     let i = try index(of: id, "resultRef")
                     guard added.count == 1 else { throw CADFailure.message("no puede sustituir a una operación existente.") }
                     features[i].operation = added[0].operation
+                    features[i].name = reader.name ?? features[i].name
                     return
                 }
                 guard !alias.isEmpty, alias.count <= 64, aliases[alias] == nil else {

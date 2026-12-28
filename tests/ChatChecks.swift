@@ -138,20 +138,57 @@ private func checkChatSchema() throws {
             }
             let operation = try JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: value))
             let result = try project.applying([operation])
-            let added = type.hasPrefix("set_") ? 0 : ["remove_feature", "delete_body"].contains(type) ? -1
+            let added = type.hasPrefix("set_") || type == "rename" ? 0 : ["remove_feature", "delete_body"].contains(type) ? -1
                 : ["create_sphere", "create_cone", "create_torus", "emboss", "engrave"].contains(type) ? 2 : 1
             precondition(result.features.count == 3 + added, type)
             precondition(OperationCatalog.guide.contains(type) || type.hasPrefix("create_") || type == "intersect", "\(type) has no guide")
             covered.insert(type)
         }
     }
-    precondition(covered.count == 42, "\(covered.count) \(covered)")
+    precondition(covered.count == 43, "\(covered.count) \(covered)")
+}
+
+/// Names, batches and what the history lists of them.
+private func checkChatHistory() throws {
+    let steps = try operations(#"""
+        [{"type":"create_box","resultRef":"a","name":" Base\n del  ala ","widthMm":5,"lengthMm":5,"heightMm":5},
+         {"type":"create_cylinder","resultRef":"b","name":"Hueco","radiusMm":1,"heightMm":9},
+         {"type":"subtract","resultRef":"c","name":"Ala","target":"a","tool":"b"},
+         {"type":"pattern_copies","target":"c","name":"Ala","count":3,"dxMm":10,"dyMm":0,"dzMm":0,"axis":"Z","degrees":0,"pivotMm":[0,0,0]},
+         {"type":"create_sphere","resultRef":"s","name":"","radiusMm":2}]
+        """#)
+    let manual = Feature(operation: .box(1, 1, 1))
+    let project = try Project(features: [manual]).applying(steps, title: "Alas")
+    let features = project.features
+    precondition(features.map(\.title) == ["Caja", "Base del ala", "Hueco", "Ala", "Ala 2", "Ala 3", "Perfil libre", "Revolución"], "\(features.map(\.title))")
+    precondition(features[3].kind == "Resta" && features[3].agentView.title == "Resta" && features[3].agentView.name == "Ala")
+    precondition(features[0].batch == nil && Set(features.dropFirst().map(\.batch)).count == 1 && features[1].batch?.title == "Alas")
+
+    let bodies = Set([0, 3, 4, 5, 7].map { features[$0].id }), batch = features[1].batch!.id
+    let closed = HistoryRow.rows(features, bodies: bodies, expanded: [])
+    precondition(closed.map(\.id) == [features[0].id, batch] + [3, 4, 5, 7].map { features[$0].id })
+    guard case .batch(_, 7) = closed[1] else { fatalError("Wrong step count") }
+    precondition(HistoryRow.rows(features, bodies: bodies, expanded: [batch]).count == features.count + 1)
+
+    // Editing keeps the batch and the name unless a new one comes, and a lone step needs no header.
+    let edits = try operations(#"""
+        [{"type":"create_box","resultRef":"\#(features[1].id)","widthMm":6,"lengthMm":5,"heightMm":5},
+         {"type":"rename","featureId":"\#(manual.id)","name":"Fuselaje"},
+         {"type":"create_cylinder","resultRef":"z","name":"Motor","radiusMm":1,"heightMm":9}]
+        """#)
+    let edited = try project.applying(edits, title: "Otra")
+    precondition(edited.features[0].name == "Fuselaje" && edited.features[1].name == "Base del ala" && edited.features[1].batch?.id == batch)
+    precondition(HistoryRow.rows(edited.features, bodies: [], expanded: []).count == 3)
+    let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(edited))
+    precondition(reopened.features.map(\.title) == edited.features.map(\.title) && reopened.features[1].batch == edited.features[1].batch)
+    do { _ = try project.applying(operations(#"[{"type":"rename","featureId":"\#(manual.id)","name":" "}]"#)); fatalError("Empty name accepted") } catch {}
 }
 
 @MainActor
 func checkChat() async throws {
     try checkChatParsing()
     try checkChatStream()
+    try checkChatHistory()
     try checkChatSchema()
 
     let suite = "foxium.chat.checks." + UUID().uuidString
@@ -298,7 +335,10 @@ func checkChat() async throws {
     precondition(chat.messages.last?.issue != nil && chat.messages.last?.proposal == nil && store.preview == nil)
     precondition(store.revision == revision + 1 && store.bodies.count == 2)
     try await late("Cambia la selección", height) { store.selected = store.bodies[0].id }
-    precondition(chat.messages.last?.issue != nil && store.preview == nil && store.revision == revision + 1)
+    // Clicking around does not touch the part, so the answer is still good.
+    precondition(chat.messages.last?.issue == nil && chat.messages.last?.proposal?.status == .pending && store.preview != nil)
+    chat.resolve(approve: false)
+    precondition(store.revision == revision + 1)
     try await late("Solo conversa", []) { store.selected = nil }
     precondition(chat.messages.last?.text == "Tarde." && chat.messages.last?.issue == nil)
     try await late("Detén", height) { chat.stop() }

@@ -42,7 +42,7 @@ def say(thread, item, pieces, **extra):
 
 def turn(params):
     thread, text = params["threadId"], params["input"][0]["text"]
-    assert params["outputSchema"]["required"] == ["message", "operations"] and params["effort"] == "medium"
+    assert params["outputSchema"]["required"] == ["message", "operations", "title"] and params["effort"] == "medium"
     errors = {
         "CASE-limit": "usageLimitExceeded",
         "CASE-auth": "unauthorized",

@@ -5,15 +5,15 @@ import simd
 enum ChatDesign {
     /// Serialize with `.sortedKeys`: models follow the key order, so `message` streams before `operations`.
     static let schema: [String: Any] = [
-        "type": "object", "required": ["message", "operations"], "additionalProperties": false,
-        "properties": ["message": ["type": "string"],
+        "type": "object", "required": ["message", "operations", "title"], "additionalProperties": false,
+        "properties": ["message": ["type": "string"], "title": ["type": "string"],
                        "operations": ["type": "array", "items": ["anyOf": OperationCatalog.variants]] as [String: Any]] as [String: Any]
     ]
 
     static let instructions = """
     Eres el asistente de diseño de Foxium, un CAD paramétrico. Ayudas a crear, interpretar y modificar geometría.
 
-    Responde con un objeto JSON: message (texto para el usuario) y operations (lista, vacía si solo conversas o preguntas).
+    Responde con un objeto JSON: message (texto para el usuario), operations (lista, vacía si solo conversas o preguntas) y title (de una a cuatro palabras que nombran la propuesta en el historial, como «Motores y hélices»; vacío si no hay operaciones).
 
     Conversación
     - Escribe en el idioma del usuario, en una a cuatro frases, con las medidas en mm.
@@ -153,6 +153,7 @@ private struct ChatContext: Encodable {
     struct Item: Encodable {
         let id: UUID
         let title: String
+        let name: String?
         let parameters: [String: Double]
         let inputs: [UUID]
         let plane: String?
@@ -207,7 +208,7 @@ extension Workspace {
                 let view = $0.agentView
                 var profile: PolygonSketch?
                 if case .polygon(let sketch) = $0.operation { profile = sketch }
-                return .init(id: view.id, title: view.title, parameters: view.parameters,
+                return .init(id: view.id, title: view.title, name: view.name, parameters: view.parameters,
                              inputs: $0.operation.inputs, plane: $0.operation.plane?.title, faceNumber: profile?.support?.face,
                              pointsMm: profile?.vertices.map { [rounded($0.position.x), rounded($0.position.y)] },
                              arcsDegrees: profile?.vertices.map { $0.arcDegrees ?? 0 },

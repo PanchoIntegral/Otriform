@@ -59,7 +59,7 @@ if args == ["auth", "logout"]:
 
 assert args[0] == "-p" and args[args.index("--tools") + 1] == "" and args[args.index("--setting-sources") + 1] == ""
 assert "--strict-mcp-config" in args and "--no-session-persistence" in args
-assert json.loads(args[args.index("--json-schema") + 1])["required"] == ["message", "operations"]
+assert json.loads(args[args.index("--json-schema") + 1])["required"] == ["message", "operations", "title"]
 text = sys.stdin.read()
 assert text and not any("CASE" in arg for arg in args)
 for case, kind, status in [("CASE-auth", "authentication_failed", 401), ("CASE-limit", "rate_limit", 429),

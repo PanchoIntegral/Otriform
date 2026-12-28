@@ -149,12 +149,22 @@ enum Operation: Codable, Equatable {
     case imported(Data)
 }
 
+/// The steps that arrived together in one proposal.
+struct Batch: Codable, Hashable {
+    var id = UUID()
+    let title: String
+}
+
 struct Feature: Codable, Identifiable {
     var id = UUID()
     var operation: Operation
     var finish: Finish?
     var material: PhysicalMaterial?
-    var title: String {
+    /// What the step stands for in the design, such as «Ala».
+    var name: String?
+    var batch: Batch?
+    var title: String { name ?? kind }
+    var kind: String {
         switch operation {
         case .box: "Caja"
         case .cylinder: "Cilindro"
@@ -189,7 +199,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 5 // 5 adds rotation pivots, which older builds would drop on save
+    static let currentVersion = 6 // 6 adds names and batches, which older builds would drop on save
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"

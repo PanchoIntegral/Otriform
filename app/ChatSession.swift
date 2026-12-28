@@ -98,10 +98,10 @@ final class ChatSession: ObservableObject {
             return
         }
         resolve(approve: false)
-        let snapshot = store.chatSnapshot
+        let snapshot = store.chatSnapshot, selected = store.selectionIDs
         var request = ChatRequest(history: history(), prompt: note(on: messages.last) + text, context: store.chatContext,
-                                  body: snapshot.selection.count == 1 && store.bodies.contains { $0.id == snapshot.selection[0] }
-                                      ? snapshot.selection[0] : nil)
+                                  body: selected.count == 1 && store.bodies.contains { $0.id == selected[0] }
+                                      ? selected[0] : nil)
         let provider = provider(kind), id = UUID()
         // The local model interprets one operation and cannot use the explanation of an error.
         let corrections = kind.isExternal ? 2 : 0
@@ -168,7 +168,7 @@ final class ChatSession: ObservableObject {
         update(id) { $0.text = response.message }
         if !response.operations.isEmpty {
             do {
-                let (plan, changes) = try await store.proposeChat(response.operations, from: snapshot)
+                let (plan, changes) = try await store.proposeChat(response.operations, title: response.title, from: snapshot)
                 guard current == id else { store.resolveChat(plan.id, approve: false); return nil }
                 update(id) {
                     $0.proposal = Proposal(id: plan.id, changes: changes, expires: plan.expires,
