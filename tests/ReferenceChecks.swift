@@ -754,6 +754,104 @@ func checkReferences() async throws {
             try await settle(chain)
         }
     }
+    // What a document with stopped steps refuses, and the ways out of it.
+    func step(_ name: String) -> Feature { steps.features.first { $0.title == name }! }
+    let halted = Solid(chain.bodies), kept = bytes(chain.project)
+    func unchanged() -> Bool { !chain.hasProposal && chain.stops.mapValues(\.cause) == stopped && bytes(chain.project) == kept && same(Solid(chain.bodies), halted) }
+    // A new step on a body kept in view for a stopped one, or on the stopped one, names it.
+    let twist = Placement(x: 0, y: 80, z: 0, copy: true)
+    for (what, operation, name) in [
+        ("otro redondeo en el cuerpo de entrada", Operation.detail(step("Bolsillo").id, Detail(kind: .fillet, face: 0, edge: chain.bodies.first { $0.id == step("Bolsillo").id }?
+            .number(near: [60, 0, 5], edge: true) ?? 0), 1), "Esquina"),
+        ("una perforación en el cuerpo de entrada", .hole(step("Bolsillo").id, .xy, 10, 32, 4), "Esquina"),
+        ("una copia del cuerpo de entrada", .transform(step("Bolsillo").id, twist), "Esquina"),
+        ("una perforación en la herramienta", .hole(step("Cuchilla colocada").id, .xy, 2, 2, 1), "Rebaje"),
+        ("una perforación en el paso detenido", .hole(step("Esquina").id, .xy, 10, 32, 4), "Esquina"),
+    ] {
+        let issue = try await apply(Feature(operation: operation, name: "Nuevo"), to: chain)
+        if issue?.contains("«\(name)»") != true || !unchanged() { failures.append("cadena detenida, \(what): \(issue ?? "se acepta")") }
+    }
+    // Neither the stopped step nor one that depends on it takes another measure.
+    for (name, edit) in [("Esquina", change("Esquina") { if case .detail(let id, let detail, _) = $0 { $0 = .detail(id, detail, 1) } }),
+                         ("Taladro", change("Taladro") { if case .hole(let id, let plane, let u, let v, _) = $0 { $0 = .hole(id, plane, u, v, 6) } }),
+                         ("Copia", place(150, 0, 0, "Copia"))] {
+        let issue = try await apply(edit(chain.project), to: chain)
+        if issue?.contains(name) != true || !unchanged() { failures.append("cadena detenida, otra medida en \(name): \(issue ?? "se acepta")") }
+    }
+
+    // MCP does not export part of a design, nor propose one that stops a step.
+    func ask(_ store: Workspace, _ tool: String, _ operations: [AgentOperation]? = nil) async -> AgentReply {
+        await store.agentCall(AgentRequest(token: store.session!.token, tool: tool, documentId: store.project.documentId,
+            bodyId: operations == nil ? step("Canto aparte").id : nil, baseRevision: store.revision, requestId: UUID().uuidString, planId: nil,
+            operations: operations, format: operations == nil ? "step" : nil, buildVolumeMm: nil))
+    }
+    let sound = try await opened(file("cadena")), entire = Solid(sound.bodies)
+    for store in [chain, sound] { store.startAgent() }
+    defer { for store in [chain, sound] { store.stopAgent() } }
+    if chain.session == nil || sound.session == nil { failures.append("no se abre la sesión MCP") } else {
+        let refused = await ask(chain, "propose_export")
+        if refused.error?.hasPrefix("STOPPED_STEPS") != true || refused.planId != nil || !unchanged() { failures.append("MCP exporta con pasos detenidos: \(refused.error ?? "sin error")") }
+        let moving = propose(["type": "transform", "target": "@Herramienta", "resultRef": "@Posición", "dxMm": 50, "dyMm": 35, "dzMm": -5,
+                              "axis": "Z", "degrees": 0, "copy": false])
+        if case .operations(let operations) = moving(sound.project) {
+            let reply = await ask(sound, "propose_design", operations)
+            if reply.error?.contains("Esquina") != true || sound.hasProposal || !sound.stops.isEmpty || bytes(sound.project) != bytes(steps) {
+                failures.append("MCP propone detener un paso: \(reply.error ?? "se acepta")")
+            }
+        }
+        let accepted = await ask(sound, "propose_export")
+        if accepted.status != "pending_approval" { failures.append("MCP no exporta un diseño completo: \(accepted.error ?? "sin error")") }
+        if let plan = accepted.planId { sound.commitLocallyApprovedPlan(plan, destination: nil) }
+    }
+
+    // A proposal that puts the pocket back, and removing steps. What was built on a removed step goes on from its input.
+    let rest = Solid(40 * .pi, at: [10, 32, 5]) + .block(.zero, [5, 5, 10])
+    let plate = Solid.block(.zero, [60, 40, 10]), corner = Solid.fillet([60, 40, 5], [-1, -1, 0], 2, length: 10)
+    let part = Solid.block([200, 0, 0], [10, 10, 10]), canto = Solid.fillet([210, 10, 5], [-1, -1, 0], 1, length: 10)
+    func twice(_ solid: Solid) -> Solid { solid + solid.moved([100, 0, 0]) }
+    let back = propose(["type": "transform", "target": "@Herramienta", "resultRef": "@Posición", "dxMm": 20, "dyMm": 15, "dzMm": 5,
+                        "axis": "Z", "degrees": 0, "copy": false])
+    for (how, name, correct, stay) in [
+        ("propuesta que devuelve el bolsillo", nil, entire, false),
+        ("sin Esquina", "Esquina", twice(plate - .block([50, 35, 0], [10, 5, 10]) - rest) + part - canto, false),
+        ("sin Bolsillo", "Bolsillo", twice(plate - corner - rest) + part - canto + .block([50, 35, -5], [20, 10, 20]), false),
+        ("sin Canto aparte", "Canto aparte", halted + canto, true),
+    ] as [(String, String?, Solid, Bool)] {
+        chain.issue = nil
+        if let name { chain.remove(step(name).id); try await settle(chain) } else { _ = try await apply(back(chain.project), to: chain) }
+        for (moment, now) in [("", chain), (" y reabrir", try await reopened(chain))] {
+            if now.issue != nil || now.stops.mapValues(\.cause) != (stay ? stopped : [:]) || !same(Solid(now.bodies), correct) {
+                failures.append("cadena detenida, \(how)\(moment): \(now.issue ?? "\(now.stops.count) detenidos, \(text(Solid(now.bodies)))"); correcto: \(text(correct))")
+            }
+        }
+        chain.moveHistory(back: true)
+        try await settle(chain)
+        if !unchanged() { failures.append("cadena detenida, \(how): deshacer no vuelve al documento detenido") }
+    }
+    // By hand, removing the step that made an edge stops the one that used it. A body others start from stays.
+    let rim = try await opened(file("taladro-borde")), before = rim.project
+    rim.remove(before.features.first { $0.title == "Taladro" }!.id)
+    try await settle(rim)
+    let lost = Dictionary(uniqueKeysWithValues: before.features.filter { $0.title == "Borde" }.map { ($0.id, StepStop.Cause.lost) })
+    if rim.issue != nil || rim.stops.mapValues(\.cause) != lost || !same(Solid(rim.bodies), plate) {
+        failures.append("quitar el taladro del borde: \(rim.issue ?? "\(rim.stops.count) detenidos, \(text(Solid(rim.bodies)))")")
+    }
+    sound.remove(step("Placa").id)
+    try await settle(sound)
+    if sound.issue == nil || bytes(sound.project) != bytes(steps) || !same(Solid(sound.bodies), entire) { failures.append("quitar la placa de la que parte todo: \(sound.issue ?? "se acepta")") }
+
+    // A number that never got a reference: the edit fails and names the step instead of stopping it.
+    let bare = try JSONDecoder().decode(Project.self, from: Data(contentsOf: file("cadena")))
+    for (y, z) in [(35.0, -5.0), (0, 5)] {
+        guard case .feature(let move) = place(50, y, z)(bare) else { continue }
+        var edited = bare
+        edited.features[edited.features.firstIndex { $0.id == move.id }!] = move
+        do {
+            let result = try Kernel.regenerate(edited, from: bare)
+            failures.append("número sin referencia: se acepta con \(result.stops.count) pasos detenidos")
+        } catch { if !error.localizedDescription.contains("Esquina") { failures.append("número sin referencia: \(error.localizedDescription)") } }
+    }
+
     // An optimized build drops the message of a precondition.
     if !failures.isEmpty { FileHandle.standardError.write(Data(("\nReferencias, \(failures.count) fallos:\n" + failures.joined(separator: "\n") + "\n").utf8)) }
     precondition(failures.isEmpty, "\(failures.count) references failed.")
