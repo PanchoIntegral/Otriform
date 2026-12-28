@@ -38,7 +38,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 | 27.02 Seguimiento de caras y aristas | E1 | A | 🟢 | `fase27/27.02-historial` | `271a4e4`: motor 2/2 y suite completa. Ninguna cara sin origen conocido |
 | 27.03 Referencias persistentes y migración | E1 | B | 🟢 | `fase27/27.03-referencias` | `8121f73`: suite completa aprobada con datos simulados. Sin conectar hasta 27.04 |
 | 27.04 Integración en las operaciones | E1 | A, B | 🟢 | `fase27/27.04-motor`, `fase27/27.04-documento` | `72a490e`: 75 de 75 ediciones y suite completa con Codex |
-| 27.05 Diagnóstico y reparación | E1 | K, B | 🟣 | `fase27/27.05-calculo`, `fase27/27.05-interfaz` | `27b937a`: unidas. QA valida E1 |
+| 27.05 Diagnóstico y reparación | E1 | K, B | 🟢 | `fase27/27.05-calculo`, `fase27/27.05-interfaz` | `27b937a`. QA aprobó E1 con 647 ediciones al azar sin cambios silenciosos |
 | 27.06 Grafo de dependencias | E2 | B | ⬜ | | |
 | 27.07 Regeneración incremental | E2 | M | ⬜ | | |
 | 27.08 Suprimir, reactivar y reordenar | E3 | B, K | ⬜ | | |
@@ -69,6 +69,7 @@ Añade una fila al terminar cada sesión, también si se interrumpe.
 | 27/12/2026 | `db3bc86` | Contrato de referencias | Base aprobada: motor 2/2, app, MCP y Codex, firma | Turno 1: 27.01, 27.02 y 27.03 |
 | 27/12/2026 | `fb8cf1b` | 27.02 y 27.03 | Suite completa con Codex, código 0. `checkMetalSheet` necesita la pantalla desbloqueada | Turno 2: 27.04. 27.01 se une con ella |
 | 28/12/2026 | `0e066bd` | 27.01 y 27.04 | Suite completa con Codex, código 0, 75 ediciones | Turno 3: 27.05 y validación de E1 |
+| 28/12/2026 | `7280bd9` | 27.05 y **entrega E1**, aprobada por QA | 83 ediciones, 47 documentos anteriores, chat y MCP. Faltan el recorrido con ratón y VoiceOver, y abrir los archivos en otra aplicación | Turno 4: 27.06 y línea base de 27.07 |
 
 ## 2. Agentes y turnos
 
@@ -538,6 +539,10 @@ Usa una configuración temporal y no envía peticiones a ningún modelo.
 
 - **Si `codesign` falla con «resource fork, Finder information»**, la carpeta está sincronizada y macOS añadió atributos. Descomprime `build/Otriform-arm64.zip` en una carpeta sin sincronizar y verifica esa copia.
 - **`build-app.sh` sustituye `build/Otriform.app`.** No lo ejecutes en la raíz mientras el usuario tenga abierta esa app.
+
+### Defecto de Swift 6.4 con `SIMD3` y `await`
+
+Una función asíncrona que conserva un `SIMD3<Double>` durante un `await` puede recibir un marco unos bytes corto y escribir en la memoria de quien la llama. Address Sanitizer no lo detecta. En la validación de E1 cerraba la suite con código 134 y ninguna función de la app estaba afectada. Guarda números sueltos en esas funciones. QA mide los marcos del ejecutable en cada entrega.
 
 ### Independencia de QA
 
