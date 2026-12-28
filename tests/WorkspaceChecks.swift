@@ -711,6 +711,7 @@ struct WorkspaceChecks {
             NSGraphicsContext.restoreGraphicsState()
             checkHandles(viewport,body: sample[0])
             print("Metal pipeline, dimensions and navigation cube passed.")
+            try await checkViewport()
         }
 
         let store = Workspace()

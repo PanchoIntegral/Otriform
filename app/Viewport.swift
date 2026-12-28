@@ -7,6 +7,74 @@ import simd
 enum FaceAction: String, CaseIterable {
     case press = "Extruir cara…", sketch = "Boceto en esta cara…", round = "Redondear contorno…", shell = "Vaciar por esta cara…"
     case move = "Mover y girar…", copy = "Duplicar…"
+    case hide = "Ocultar", isolate = "Aislar", showAll = "Mostrar todo"
+    var needsFace: Bool { [.press, .sketch, .round, .shell].contains(self) }
+}
+
+/// Presentation-only cut of the displayed bodies, never written to the document.
+struct SectionCut: Equatable {
+    var axis = 0
+    var position = Float.infinity
+    var flipped = false
+
+    func range(_ bodies: [Body]) -> ClosedRange<Float>? {
+        guard let low = bodies.map({ $0.minimum[axis] }).min(),
+              let high = bodies.map({ $0.maximum[axis] }).max(), low < high else { return nil }
+        return low...high
+    }
+
+    /// A plane that misses every visible body goes to the middle, so the cut never shows nothing by surprise.
+    func placed(_ bodies: [Body]) -> SectionCut? {
+        guard let range = range(bodies) else { return nil }
+        var cut = self
+        if !range.contains(position) { cut.position = (range.lowerBound + range.upperBound) / 2 }
+        return cut
+    }
+}
+
+/// Inside a View, `Body` means its own associated type.
+typealias DisplayedBody = Body
+
+struct SectionBar: View {
+    @Binding var section: SectionCut?
+    let bodies: [DisplayedBody]
+
+    var body: some View {
+        if let cut = section {
+            let placed = cut.placed(bodies)
+            let text = placed.map { Double($0.position).formatted(.number.precision(.fractionLength(2))) + " mm" } ?? "—"
+            HStack {
+                Picker("Eje del corte", selection: Binding(get: { cut.axis }, set: { section = SectionCut(axis: $0, flipped: cut.flipped) })) {
+                    ForEach(0..<3, id: \.self) { Text(["X", "Y", "Z"][$0]).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .help("Eje perpendicular al plano de corte")
+                Slider(value: Binding(get: { placed?.position ?? 0 }, set: { section?.position = $0 }), in: cut.range(bodies) ?? 0...1)
+                    .accessibilityLabel("Posición del corte")
+                    .accessibilityValue(text)
+                    .disabled(placed == nil)
+                Text(text).monospacedDigit().frame(width: 80, alignment: .trailing).accessibilityHidden(true)
+                Button("Invertir") { section?.flipped.toggle() }.help("Conserva el otro lado del corte")
+                Button("Quitar corte", systemImage: "xmark") { section = nil }.labelStyle(.iconOnly).help("Quitar corte")
+            }
+            .padding(10)
+        }
+    }
+}
+struct VisibilityCommands: View {
+    @ObservedObject var store: Workspace
+    /// Only the menu bar declares them: two owners of one shortcut are ambiguous.
+    var shortcuts = false
+
+    var body: some View {
+        let none = !store.bodies.contains { store.selectionIDs.contains($0.id) }
+        Button("Ocultar selección") { store.setHidden(Set(store.selectionIDs), true) }
+            .keyboardShortcut(shortcuts ? KeyboardShortcut("h", modifiers: [.command, .shift]) : nil).disabled(none)
+        Button("Aislar selección") { store.isolate(Set(store.selectionIDs)) }
+            .keyboardShortcut(shortcuts ? KeyboardShortcut("i", modifiers: [.command, .shift]) : nil).disabled(none)
+        Button("Mostrar todo") { store.setHidden(store.hidden, false) }
+            .keyboardShortcut(shortcuts ? KeyboardShortcut("h", modifiers: [.command, .shift, .option]) : nil).disabled(store.hidden.isEmpty)
+    }
 }
 
 struct Viewport: NSViewRepresentable {
@@ -15,7 +83,7 @@ struct Viewport: NSViewRepresentable {
     let showAxes: Bool
     let onTranslate: (UUID, SIMD3<Double>) -> Void
     let onPress: (UUID, UInt32, Double) -> Void
-    let onContext: (UUID, UInt32, FaceAction) -> Void
+    let onContext: (UUID, UInt32?, FaceAction) -> Void
     let selected: Set<UUID>
     let showEdges: Bool
     let showDimensions: Bool
@@ -25,6 +93,8 @@ struct Viewport: NSViewRepresentable {
     let camera: String
     let cameraAction: Int
     let showGrid: Bool
+    let hidden: Set<UUID>
+    let section: SectionCut?
     let pick: (UUID?, UInt32?, UInt32?, Bool) -> Void
 
     func makeNSView(context: Context) -> MetalViewport {
@@ -41,6 +111,8 @@ struct Viewport: NSViewRepresentable {
         view.changeView = changeView
         view.showEdges = showEdges
         view.overlay.showDimensions = showDimensions
+        view.hiddenBodies = hidden
+        view.section = section
         if view.revision != revision {
             view.revision = revision
             view.load(bodies)
@@ -54,7 +126,8 @@ struct Viewport: NSViewRepresentable {
         view.face = face
         view.edge = edge
         let count = bodies.count == 1 ? "1 cuerpo" : "\(bodies.count) cuerpos"
-        view.setAccessibilityValue("\(camera) · \(count)")
+        let unseen = bodies.filter { hidden.contains($0.id) }.count
+        view.setAccessibilityValue("\(camera) · \(count)" + (unseen == 0 ? "" : " · \(unseen) sin mostrar") + (section == nil ? "" : " · En corte"))
         view.redraw()
     }
 }
@@ -121,10 +194,19 @@ final class MetalViewport: MTKView, MTKViewDelegate {
     var offsets: [UUID: SIMD3<Float>] = [:] {
         didSet { if offsets != oldValue { frameBodies() } }
     }
+    var hiddenBodies = Set<UUID>() {
+        didSet { if hiddenBodies != oldValue { hover = nil } }
+    }
+    var section: SectionCut? {
+        didSet { if section != oldValue { hover = nil } }
+    }
     private var batches: [Batch] = []
+    private var visible: [Batch] { batches.filter { !hiddenBodies.contains($0.body.id) } }
     private var queue: MTLCommandQueue?
     private var pipeline: MTLRenderPipelineState?
     private var depth: MTLDepthStencilState?
+    private var parity: MTLDepthStencilState?
+    private var capped: MTLDepthStencilState?
     private var center = SIMD3<Float>.zero
     private var radius: Float = 10
     private var zoom: Float = 1
@@ -139,7 +221,7 @@ final class MetalViewport: MTKView, MTKViewDelegate {
     var selected = Set<UUID>()
     var showEdges = true
     var changeView: ((String) -> Void)?
-    private var hover: (UUID, UInt32, UInt32?)?
+    private var hover: (UUID, UInt32?, UInt32?)?
     private var tracking: NSTrackingArea?
     let overlay = ViewportOverlay()
     var face: UInt32?
@@ -154,14 +236,33 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         setAccessibilityHelp("Usa Historial para seleccionar una operación y Vista para cambiar la orientación.")
         isPaused = true
         enableSetNeedsDisplay = true
-        depthStencilPixelFormat = .depth32Float
+        depthStencilPixelFormat = .depth32Float_stencil8
         clearColor = MTLClearColor(red: 0.075, green: 0.091, blue: 0.12, alpha: 1)
         if let device {
             queue = device.makeCommandQueue()
             let depthDescriptor = MTLDepthStencilDescriptor()
             depthDescriptor.depthCompareFunction = .less
             depthDescriptor.isDepthWriteEnabled = true
+            func stencil(_ compare: MTLCompareFunction, _ operation: MTLStencilOperation) -> MTLStencilDescriptor {
+                let stencil = MTLStencilDescriptor()
+                stencil.stencilCompareFunction = compare
+                stencil.depthFailureOperation = operation
+                stencil.depthStencilPassOperation = operation
+                return stencil
+            }
+            // Drawing a body also clears the parity it left, ready for the next one.
+            depthDescriptor.frontFaceStencil = stencil(.always, .zero)
+            depthDescriptor.backFaceStencil = depthDescriptor.frontFaceStencil
             depth = device.makeDepthStencilState(descriptor: depthDescriptor)
+            depthDescriptor.frontFaceStencil = stencil(.notEqual, .keep)
+            depthDescriptor.backFaceStencil = depthDescriptor.frontFaceStencil
+            capped = device.makeDepthStencilState(descriptor: depthDescriptor)
+            // Never passes, so it only flips the stencil. An odd count of kept surfaces means the plane is inside the solid.
+            depthDescriptor.depthCompareFunction = .never
+            depthDescriptor.isDepthWriteEnabled = false
+            depthDescriptor.frontFaceStencil = stencil(.always, .invert)
+            depthDescriptor.backFaceStencil = depthDescriptor.frontFaceStencil
+            parity = device.makeDepthStencilState(descriptor: depthDescriptor)
             do {
                 let library = try device.makeLibrary(source: Self.shader, options: nil)
                 let descriptor = MTLRenderPipelineDescriptor()
@@ -169,6 +270,7 @@ final class MetalViewport: MTKView, MTKViewDelegate {
                 descriptor.fragmentFunction = library.makeFunction(name: "shadeFragment")
                 descriptor.colorAttachments[0].pixelFormat = colorPixelFormat
                 descriptor.depthAttachmentPixelFormat = depthStencilPixelFormat
+                descriptor.stencilAttachmentPixelFormat = depthStencilPixelFormat
                 pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
             } catch {
                 NSLog("Foxium Metal: %@", error.localizedDescription)
@@ -195,21 +297,56 @@ final class MetalViewport: MTKView, MTKViewDelegate {
             return buffer.map { Batch(body: body, buffer: $0, lines: lines) }
         }
         hover = nil
-        if wasEmpty || batches.contains(where: { length(($0.body.minimum + $0.body.maximum) / 2 - center) > radius }) { fit() }
+        if wasEmpty || visible.contains(where: { length(($0.body.minimum + $0.body.maximum) / 2 - center) > radius }) { fit() }
     }
 
-    private func offset(_ body: Body) -> SIMD3<Float> { offsets[body.id] ?? .zero }
+    private func offset(_ body: Body) -> SIMD3<Float> {
+        (offsets[body.id] ?? .zero) + (axisDrag?.id == body.id ? overlay.translation : .zero)
+    }
+
+    private var visibleBounds: (low: SIMD3<Float>, high: SIMD3<Float>)? {
+        let bodies = visible.map(\.body)
+        guard let first = bodies.first else { return nil }
+        return (bodies.reduce(first.minimum + offset(first)) { simd_min($0, $1.minimum + offset($1)) },
+                bodies.reduce(first.maximum + offset(first)) { simd_max($0, $1.maximum + offset($1)) })
+    }
+
+    /// Half the depth of the view. Bodies shown again after framing a smaller one must not be clipped.
+    private var reach: Float {
+        guard let (low, high) = visibleBounds else { return radius * 3 }
+        return max(radius * 3, length(simd_max(abs(low - center), abs(high - center))))
+    }
+
+    /// Plane whose positive side is kept. The margin drops faces that lie exactly on the cut.
+    private func cutPlane(_ reach: Float) -> SIMD4<Float> {
+        guard let section else { return [0, 0, 0, 1] }
+        let side: Float = section.flipped ? 1 : -1
+        var plane = SIMD4<Float>.zero
+        plane[section.axis] = side
+        plane.w = -side * section.position - reach * 1e-5
+        return plane
+    }
+
+    private func capVertices(_ section: SectionCut, _ reach: Float, face: UInt32) -> [FXVertex] {
+        guard let (low, high) = visibleBounds else { return [] }
+        var corner = SIMD3<Float>.zero
+        corner[section.axis] = section.position + (section.flipped ? 2e-5 : -2e-5) * reach
+        let u = (section.axis + 1) % 3, v = (section.axis + 2) % 3
+        return [(low, low), (high, low), (high, high), (low, low), (high, high), (low, high)].map { a, b in
+            corner[u] = a[u]
+            corner[v] = b[v]
+            return FXVertex(x: corner.x, y: corner.y, z: corner.z, face: face)
+        }
+    }
 
     private func frameBodies() {
-        guard let first = batches.first?.body else { return }
-        let low = batches.reduce(first.minimum + offset(first)) { simd_min($0, $1.body.minimum + offset($1.body)) }
-        let high = batches.reduce(first.maximum + offset(first)) { simd_max($0, $1.body.maximum + offset($1.body)) }
+        guard let (low, high) = visibleBounds else { return }
         center = (low + high) / 2
         radius = max(length(high - low) / 2, 0.01)
     }
 
     private func fit() {
-        guard !batches.isEmpty else { return }
+        guard !visible.isEmpty else { return }
         frameBodies()
         zoom = 1
         pan = .zero
@@ -237,7 +374,7 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         overlay.center = center
         overlay.pan = pan
         overlay.scale = scale
-        overlay.body = selected.count == 1 ? batches.first { selected.contains($0.body.id) }?.body : nil
+        overlay.body = selected.count == 1 ? visible.first { selected.contains($0.body.id) }?.body : nil
         overlay.needsDisplay = true
     }
 
@@ -283,7 +420,8 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         encoder.setRenderPipelineState(pipeline)
         let (r, u, e) = basis
         let s = scale
-        let z = -e / (radius * 6)
+        let reach = reach
+        let z = -e / (reach * 2)
         let rowX = SIMD4(r * s.x, pan.x - dot(r, center) * s.x)
         let rowY = SIMD4(u * s.y, pan.y - dot(u, center) * s.y)
         let rowZ = SIMD4(z, 0.5 - dot(z, center))
@@ -296,6 +434,8 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         var none = UInt32.max
         encoder.setFragmentBytes(&neutral, length: MemoryLayout<SIMD3<Float>>.stride, index: 0)
         encoder.setFragmentBytes(&none, length: 4, index: 1)
+        var plane = SIMD4<Float>(0, 0, 0, 1)
+        encoder.setFragmentBytes(&plane, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
         if showGrid {
             let vertices = gridVertices()
             var grid = UInt32.max - 2
@@ -327,15 +467,13 @@ final class MetalViewport: MTKView, MTKViewDelegate {
             var pose = matrix_identity_float4x4
             pose.columns.3 = SIMD4(offset(body),1)
             encoder.setVertexBytes(&pose,length: MemoryLayout<simd_float4x4>.stride,index: 3)
-            if let drag = axisDrag {
-                var model = matrix
-                if drag.id == body.id { model.columns.3 = matrix * SIMD4(overlay.translation,1) }
-                encoder.setVertexBytes(&model,length: MemoryLayout<simd_float4x4>.stride,index: 1)
-            }
             encoder.drawPrimitives(type:type,vertexStart:0,vertexCount:count)
         }
+        plane = cutPlane(reach)
+        encoder.setFragmentBytes(&plane, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.setDepthStencilState(depth)
-        for batch in batches {
+        let visible = visible
+        for (index, batch) in visible.enumerated() {
             let chosen = selected.contains(batch.body.id)
             var highlight = chosen ? (face ?? (UInt32.max - 1)) : UInt32.max
             var hovered = hover.flatMap { $0.0 == batch.body.id ? $0.1 : nil } ?? UInt32.max
@@ -344,13 +482,26 @@ final class MetalViewport: MTKView, MTKViewDelegate {
             encoder.setFragmentBytes(&hovered, length: 4, index: 1)
             encoder.setVertexBuffer(batch.buffer, offset: 0, index: 0)
             encoder.setVertexBytes(&highlight, length: MemoryLayout<UInt32>.size, index: 2)
+            // Only solids have a volume; an open sheet has no inside to fill.
+            if let section, batch.body.volume > 0 {
+                encoder.setDepthStencilState(parity)
+                drawBatch(batch.body,.triangle,batch.body.vertices.count)
+                encoder.setDepthStencilState(capped)
+                let cap = capVertices(section,reach,face: 0xfffffff8 + UInt32(index % 4))
+                var pose = matrix_identity_float4x4
+                encoder.setVertexBytes(&pose, length: MemoryLayout<simd_float4x4>.stride, index: 3)
+                encoder.setVertexBytes(cap, length: cap.count * MemoryLayout<FXVertex>.stride, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: cap.count)
+                encoder.setVertexBuffer(batch.buffer, offset: 0, index: 0)
+                encoder.setDepthStencilState(depth)
+            }
             drawBatch(batch.body,.triangle,batch.body.vertices.count)
         }
         if showEdges || edge != nil {
             var outline = UInt32.max - 3
             encoder.setDepthBias(-1, slopeScale: -1, clamp: -0.0001)
             encoder.setVertexBytes(&outline, length: 4, index: 2)
-            for batch in batches {
+            for batch in visible {
                 guard let lines = batch.lines else { continue }
                 var marked = selected.contains(batch.body.id) ? edge ?? 0 : 0
                 if hover?.0 == batch.body.id, let hoveredEdge = hover?.2 { marked = hoveredEdge }
@@ -409,7 +560,7 @@ final class MetalViewport: MTKView, MTKViewDelegate {
             hover = nil
             return
         }
-        if event.modifierFlags.contains([.shift,.option]), let (id,face,_) = hit(event) {
+        if event.modifierFlags.contains([.shift,.option]), let (id,picked,_) = hit(event), let face = picked {
             pressStart = (id,face,event.locationInWindow.y)
         }
     }
@@ -427,8 +578,8 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         }
         redraw()
     }
-    var onContext: ((UUID, UInt32, FaceAction) -> Void)?
-    private var contextHit: (UUID,UInt32)?
+    var onContext: ((UUID, UInt32?, FaceAction) -> Void)?
+    private var contextHit: (UUID,UInt32?)?
     override func rightMouseDown(with event: NSEvent) { dragged = false }
     override func rightMouseDragged(with event: NSEvent) { dragged = true; translate(event) }
     override func rightMouseUp(with event: NSEvent) {
@@ -436,7 +587,8 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         contextHit = (id,face)
         defer { contextHit = nil }
         let menu = NSMenu()
-        for action in FaceAction.allCases {
+        for action in FaceAction.allCases where (face != nil || !action.needsFace) && (action != .showAll || !hiddenBodies.isEmpty) {
+            if action == .hide { menu.addItem(.separator()) }
             let item = menu.addItem(withTitle: action.rawValue, action: #selector(chooseFaceAction(_:)), keyEquivalent: "")
             item.target = self
         }
@@ -505,7 +657,8 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         pick?(result?.0, result?.2 == nil ? result?.1 : nil, result?.2, event.modifierFlags.contains(.command))
     }
 
-    private func hit(_ event: NSEvent) -> (UUID, UInt32, UInt32?)? {
+    /// No face number means the cap of a section.
+    private func hit(_ event: NSEvent) -> (UUID, UInt32?, UInt32?)? {
         guard playback == nil else { return nil }
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let click = convert(event.locationInWindow, from: nil)
@@ -513,12 +666,17 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         let ndc = SIMD2(Float(click.x / bounds.width), Float(y / bounds.height)) * 2 - 1
         let (right, up, eye) = basis
         let local = (ndc - pan) / scale
-        let origin = center + right * local.x + up * local.y + eye * radius * 3
+        let reach = reach, plane = cutPlane(reach)
+        let origin = center + right * local.x + up * local.y + eye * reach
+        func height(_ p: SIMD3<Float>) -> Float { dot(plane, SIMD4(p, 1)) }
+        let slant = dot(plane, SIMD4(eye, 0))
+        let entry = abs(slant) > 1e-6 ? height(origin) / slant : -1
         var best = Float.infinity
-        var result: (Body, UInt32)?
-        for batch in batches {
+        var result: (Body, UInt32?)?
+        for batch in visible {
+            let shift = offset(batch.body)
             let vertices = batch.body.vertices
-            let origin = origin - offset(batch.body)
+            let origin = origin - shift
             for index in stride(from: 0, to: vertices.count, by: 3) {
                 let a = vertices[index], b = vertices[index + 1], c = vertices[index + 2]
                 let p = SIMD3(a.x, a.y, a.z)
@@ -532,16 +690,20 @@ final class MetalViewport: MTKView, MTKViewDelegate {
                 let q = cross(offset, edge1)
                 let v = dot(-eye, q) / determinant
                 let t = dot(edge2, q) / determinant
-                if u >= 0, v >= 0, u + v <= 1, t >= 0, t < best {
+                if u >= 0, v >= 0, u + v <= 1, t >= 0, t < best, height(origin - eye * t + shift) > 0 {
                     best = t
                     result = (batch.body, a.face)
                 }
             }
+            if section != nil, batch.body.volume > 0, entry >= 0, entry < best, batch.body.encloses(origin - eye * entry) {
+                best = entry
+                result = (batch.body, nil)
+            }
         }
         guard let (body, face) = result else { return nil }
         let tolerance = 16 / (Float(bounds.width) * scale.x)
-        let edge = event.modifierFlags.contains(.option)
-            ? body.nearestEdge(to: origin - offset(body) - eye * best, within: tolerance) : nil
+        let edge = event.modifierFlags.contains(.option) && face != nil
+            ? body.nearestEdge(to: origin - offset(body) - eye * best, within: tolerance) { height($0 + offset(body)) > 0 } : nil
         return (body.id, face, edge)
     }
 
@@ -558,7 +720,9 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         return {matrix * float4(p, 1), p, vertices[i].face, highlight};
     }
     fragment float4 shadeFragment(Raster in [[stage_in]], constant float3 &tint [[buffer(0)]],
-                                  constant uint &hovered [[buffer(1)]]) {
+                                  constant uint &hovered [[buffer(1)]],
+                                  constant float4 &plane [[buffer(2)]]) {
+        if (dot(plane, float4(in.world, 1)) <= 0) discard_fragment();
         if (in.highlight == 0xfffffffc)
             return in.face == hovered ? float4(1.0, 0.6, 0.05, 1) : float4(0.07, 0.12, 0.17, 1);
         if (in.highlight == 0xfffffffd) {
@@ -573,8 +737,30 @@ final class MetalViewport: MTKView, MTKViewDelegate {
         float lighting = 0.38 + 0.58 * abs(dot(n, normalize(float3(0.4, -0.5, 0.85))));
         float3 color = in.face == in.highlight ? float3(0.96, 0.58, 0.21) :
             (in.highlight == 0xfffffffe ? mix(tint, float3(0.18, 0.80, 1.0), 0.55) : tint);
+        if (in.face >= 0xfffffff8 && in.face <= 0xfffffffb) {
+            // Neighbouring bodies hatch in different directions, so a contact between them stays visible.
+            float2 hatch[] = { float2(1, 1), float2(1, -1), float2(1.4, 0), float2(0, 1.4) };
+            float stripe = dot(in.screen.xy, hatch[in.face & 3]);
+            color = mix(color, float3(1.0), 0.3);
+            return float4(color * (fract(stripe / 14) < 0.15 ? 0.7 : 1.0), 1);
+        }
         if (in.face == hovered && in.face != in.highlight) color = mix(color, float3(1.0), 0.32);
         return float4(color * lighting, 1);
     }
     """
+}
+
+private extension Body {
+    /// Winding number: unlike counting crossings, it does not fail on the edges between triangles.
+    func encloses(_ point: SIMD3<Float>) -> Bool {
+        guard all(point .>= minimum), all(point .<= maximum) else { return false }
+        var angle: Float = 0
+        for i in stride(from: 0, to: vertices.count, by: 3) {
+            func ray(_ v: FXVertex) -> SIMD3<Float> { SIMD3(v.x, v.y, v.z) - point }
+            let a = ray(vertices[i]), b = ray(vertices[i+1]), c = ray(vertices[i+2])
+            let la = length(a), lb = length(b), lc = length(c)
+            angle += 2 * atan2(dot(a, cross(b, c)), la*lb*lc + dot(a, b)*lc + dot(b, c)*la + dot(c, a)*lb)
+        }
+        return abs(angle) > 2 * .pi
+    }
 }

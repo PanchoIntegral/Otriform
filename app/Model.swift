@@ -271,7 +271,8 @@ private struct MeshEdge: Hashable {
 }
 
 extension Body {
-    func nearestEdge(to point: SIMD3<Float>, within tolerance: Float) -> UInt32? {
+    func nearestEdge(to point: SIMD3<Float>, within tolerance: Float,
+                     where shown: (SIMD3<Float>) -> Bool = { _ in true }) -> UInt32? {
         var nearest: UInt32?
         var distance = tolerance * tolerance
         for i in stride(from: 0, to: outlines.count, by: 2) {
@@ -281,8 +282,9 @@ extension Body {
             let squared = length_squared(delta)
             guard squared > 0 else { continue }
             let t = min(1, max(0, dot(point - start, delta) / squared))
-            let d = length_squared(point - (start + t * delta))
-            if d < distance { distance = d; nearest = a.face }
+            let closest = start + t * delta
+            let d = length_squared(point - closest)
+            if d < distance, shown(closest) { distance = d; nearest = a.face }
         }
         return nearest
     }

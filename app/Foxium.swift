@@ -708,6 +708,7 @@ struct WorkspaceView: View {
     @State private var cameraAction = 0
     @State private var deflection = 0.05
     @State private var showGrid = true
+    @State private var section: SectionCut?
     @State private var showAxes = true
     @State private var showDimensions = false
     @State private var showEdges = true
@@ -753,6 +754,9 @@ struct WorkspaceView: View {
         return Set(store.selectionIDs)
     }
 
+    private var shown: [DisplayedBody] { store.preview ?? store.featurePreview ?? store.bodies }
+    private var visible: [DisplayedBody] { shown.filter { !store.hidden.contains($0.id) } }
+
     private var selection: Feature? { store.project.features.first { $0.id == store.selected } }
     private var bodySelection: Body? { store.bodies.first { $0.id == store.selected } }
     private var isSketch: Bool {
@@ -793,7 +797,7 @@ struct WorkspaceView: View {
                 .frame(minWidth: 155, idealWidth: 195, maxWidth: 260)
             }
             VStack(spacing: 0) {
-                Viewport(bodies: store.preview ?? store.featurePreview ?? store.bodies, revision: store.meshRevision,
+                Viewport(bodies: shown, revision: store.meshRevision,
                          showAxes: showAxes && draft == nil && !store.busy && store.preview == nil && store.featurePreview == nil,
                          onTranslate: { id, shift in
                     guard !store.busy, store.selected == id, store.selectionIDs.count == 1 else { return }
@@ -810,19 +814,28 @@ struct WorkspaceView: View {
                     store.previewFeature(feature)
                 }, onContext: { id, face, action in
                     guard !store.busy, store.preview == nil, store.featurePreview == nil else { return }
+                    let targets = store.selectionIDs.contains(id) ? Set(store.selectionIDs) : [id]
+                    switch action {
+                    case .hide: store.setHidden(targets, true); return
+                    case .isolate: store.isolate(targets); return
+                    case .showAll: store.setHidden(store.hidden, false); return
+                    default: break
+                    }
                     store.selected = id
                     store.face = face
                     switch action {
-                    case .press: draft = Feature(operation: .press(id,face+1,2))
-                    case .sketch: openProfile(Feature(operation: .polygon(PolygonSketch(support: SketchSupport(body: id,face: face+1)))))
+                    case .press: if let face { draft = Feature(operation: .press(id,face+1,2)) }
+                    case .sketch: if let face { openProfile(Feature(operation: .polygon(PolygonSketch(support: SketchSupport(body: id,face: face+1))))) }
                     case .shell: startDetail(.shell)
                     case .round: startDetail(.fillet)
                     case .move: transform(copy: false)
                     case .copy: transform(copy: true)
+                    case .hide, .isolate, .showAll: break
                     }
                 }, selected: highlighted, showEdges: showEdges, showDimensions: showDimensions, changeView: orient,
                          face: store.featurePreview == nil ? store.face : nil,
-                         edge: store.featurePreview == nil ? store.edge : nil, camera: camera, cameraAction: cameraAction, showGrid: showGrid) { id, face, edge, extend in
+                         edge: store.featurePreview == nil ? store.edge : nil, camera: camera, cameraAction: cameraAction, showGrid: showGrid,
+                         hidden: store.hidden, section: section?.placed(visible)) { id, face, edge, extend in
                     guard store.preview == nil, store.featurePreview == nil else { return }
                     draft = nil
                     if extend, let id {
@@ -834,9 +847,21 @@ struct WorkspaceView: View {
                     }
                 }
                 .overlay(alignment: .topLeading) {
-                    Text(camera == "Ajustar" ? "Vista 3D" : camera)
-                        .font(.caption).foregroundStyle(.white.opacity(0.8)).padding(12)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(camera == "Ajustar" ? "Vista 3D" : camera).foregroundStyle(.white.opacity(0.8))
+                        if !store.hidden.isEmpty {
+                            Button { store.setHidden(store.hidden, false) } label: {
+                                Label((store.hidden.count == 1 ? "1 cuerpo oculto" : "\(store.hidden.count) cuerpos ocultos") + " · Mostrar todo",
+                                      systemImage: "eye.slash")
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(.white.opacity(0.18), in: Capsule())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.white)
+                        }
+                    }
+                    .font(.caption).padding(12)
                 }
+                SectionBar(section: $section, bodies: visible)
                 if let id = store.pendingAgentPlan {
                     HStack {
                         if let preview = store.preview {
@@ -1129,6 +1154,9 @@ struct WorkspaceView: View {
                 Button("Vista explosionada…") { exploding = true }
                     .disabled(store.bodies.isEmpty || draft != nil || store.busy || store.featurePreview != nil || store.hasProposal)
                 Divider()
+                VisibilityCommands(store: store)
+                Toggle("Vista en corte", isOn: Binding(get: { section != nil }, set: { section = $0 ? SectionCut() : nil }))
+                Divider()
                 Toggle("Historial", isOn: $showHistory)
                 Toggle("Inspector", isOn: $showInspector)
                 Divider()
@@ -1254,6 +1282,10 @@ struct FoxiumApp: App {
             CommandGroup(replacing: .saveItem) {
                 Button("Guardar") { workspace.save() }.keyboardShortcut("s")
                 Button("Guardar como…") { workspace.save(asNew: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .toolbar) {
+                VisibilityCommands(store: workspace, shortcuts: true)
+                Divider()
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Deshacer") { workspace.moveHistory(back: true) }.keyboardShortcut("z").disabled(!workspace.canUndo)
