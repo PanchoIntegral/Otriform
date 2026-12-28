@@ -171,6 +171,21 @@ final class Workspace: ObservableObject {
         }
     }
 
+    /// Names and components only: the bodies, the selection and what is hidden stay as they are.
+    func organize(_ change: (inout Project) -> Void) {
+        guard !busy, !hasProposal else { return }
+        var next = project
+        change(&next)
+        guard zip(next.features, project.features).contains(where: { $0.name != $1.name || $0.component != $1.component }) else { return }
+        clearFeaturePreview()
+        undo.append(project)
+        if undo.count > 20 { undo.removeFirst() }
+        redo.removeAll()
+        project = next
+        revision += 1
+        dirty = true
+    }
+
     func moveHistory(back: Bool) {
         guard let candidate = (back ? undo : redo).last else { return }
         work({ try Kernel.bodies(candidate) }) { output in
@@ -713,6 +728,7 @@ struct WorkspaceView: View {
     @State private var showDimensions = false
     @State private var showEdges = true
     @State private var showHistory = true
+    @State private var sidebarTab: SidebarTab?
     @State private var expanded: Set<UUID> = []
     @State private var showInspector = true
 
@@ -770,26 +786,28 @@ struct WorkspaceView: View {
     private var workspace: some View {
         HSplitView {
             if showHistory {
-                List(selection: Binding(get: { Set(store.selectionIDs) }, set: { ids in draft = nil; store.select(ids) })) {
-                    Section("Historial") {
-                        ForEach(HistoryRow.rows(store.project.features, bodies: Set(store.bodies.map(\.id)), expanded: expanded)) { row in
-                            switch row {
-                            case .batch(let batch, let count):
-                                BatchHeader(title: batch.title, count: count, open: expanded.contains(batch.id)) {
-                                    expanded.formSymmetricDifference([batch.id])
-                                }
-                                .selectionDisabled()
-                            case .step(let feature, let grouped):
-                                Group {
-                                    if let index = store.bodies.firstIndex(where: { $0.id == feature.id }) {
-                                        Label(feature.name ?? "\(feature.title) · \(index + 1)", systemImage: "cube")
-                                    } else {
-                                        Label(feature.title, systemImage: "square.stack")
+                Sidebar(store: store, tab: $sidebarTab, onSelect: { draft = nil }) {
+                    List(selection: Binding(get: { Set(store.selectionIDs) }, set: { ids in draft = nil; store.select(ids) })) {
+                        Section("Historial") {
+                            ForEach(HistoryRow.rows(store.project.features, bodies: Set(store.bodies.map(\.id)), expanded: expanded)) { row in
+                                switch row {
+                                case .batch(let batch, let count):
+                                    BatchHeader(title: batch.title, count: count, open: expanded.contains(batch.id)) {
+                                        expanded.formSymmetricDifference([batch.id])
                                     }
+                                    .selectionDisabled()
+                                case .step(let feature, let grouped):
+                                    Group {
+                                        if let index = store.bodies.firstIndex(where: { $0.id == feature.id }) {
+                                            Label(feature.name ?? "\(feature.title) · \(index + 1)", systemImage: "cube")
+                                        } else {
+                                            Label(feature.title, systemImage: "square.stack")
+                                        }
+                                    }
+                                    .help(feature.kind)
+                                    .padding(.leading, grouped ? 14 : 0)
+                                    .tag(feature.id)
                                 }
-                                .help(feature.kind)
-                                .padding(.leading, grouped ? 14 : 0)
-                                .tag(feature.id)
                             }
                         }
                     }
