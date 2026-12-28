@@ -29,6 +29,7 @@ fi
 python3 scripts/bundle-libraries.py "$bundle" "$occt/lib" "$(brew --prefix)/lib"
 codesign --verify --deep --strict "$staging/Foxium.app"
 ditto --noextattr "$staging/Foxium.app" build/Foxium.app
+touch build/Foxium.app # otherwise macOS keeps showing the cached icon of the previous build
 ditto -c -k --keepParent --norsrc "$staging/Foxium.app" build/Foxium-arm64.zip
 if [[ "${1:-}" == "--test" ]]; then
     if [[ "${FOXIUM_TEST_CODEX:-}" == 1 && ! -x "$bundle/Helpers/foxium-mcp-server" ]]; then

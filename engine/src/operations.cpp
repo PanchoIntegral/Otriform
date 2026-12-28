@@ -2,6 +2,7 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <numbers>
 #include <BRepAdaptor_Surface.hxx>
@@ -9,10 +10,13 @@
 #include <BRepGProp.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <TopExp.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
@@ -43,16 +47,66 @@ TopoDS_Face selectedFace(const TopoDS_Shape &shape, uint32_t number) {
     throw std::runtime_error("La cara seleccionada no existe");
 }
 
-gp_Ax3 faceAxes(const FXShape *base, uint32_t number) {
-    auto face = selectedFace(shapeOf(base),number);
+gp_Ax3 faceAxes(const TopoDS_Shape &shape, uint32_t number) {
+    auto face = selectedFace(shape,number);
     BRepAdaptor_Surface surface(face);
     if (surface.GetType()!=GeomAbs_Plane) throw std::runtime_error("Selecciona una cara plana");
     GProp_GProps props;
     BRepGProp::SurfaceProperties(face,props);
     auto n = surface.Plane().Axis().Direction();
-    if (face.Orientation()==TopAbs_REVERSED) n.Reverse();
+    // Reflections and some chamfers leave left-handed planes, whose surface normal opposes the axis.
+    if ((face.Orientation()==TopAbs_REVERSED) == surface.Plane().Direct()) n.Reverse();
     auto u = std::abs(n.X()) < 0.95 ? gp::DX() : gp::DY();
     return gp_Ax3(props.CentreOfMass(),n,u);
+}
+
+TopoDS_Shape hollowed(const TopoDS_Shape &shape, const TopoDS_Face &opening, double thickness) {
+    NCollection_List<TopoDS_Shape> openings;
+    openings.Append(opening);
+    BRepOffsetAPI_MakeThickSolid shell;
+    shell.MakeThickSolidByJoin(shape, openings, -thickness, 1e-5);
+    return shell.IsDone() ? shell.Shape() : TopoDS_Shape();
+}
+
+/// Exact cavity of a convex body with flat faces: what lies deeper than `thickness` under every other face.
+TopoDS_Shape hollowedFlat(const TopoDS_Shape &shape, uint32_t opening, double thickness) {
+    TopoDS_Shape cavity = shape;
+    uint32_t number = 0;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto axes = faceAxes(shape, ++number);
+        const gp_Vec outwards(axes.Direction());
+        for (TopExp_Explorer v(shape, TopAbs_VERTEX); v.More(); v.Next())
+            if (gp_Vec(axes.Location(), BRep_Tool::Pnt(TopoDS::Vertex(v.Current()))).Dot(outwards) > 1e-6) return {};
+        if (number == opening) continue;
+        const gp_Pln limit(axes.Location().Translated(outwards * -thickness), axes.Direction());
+        BRepAlgoAPI_Cut operation(cavity, BRepPrimAPI_MakeHalfSpace(BRepBuilderAPI_MakeFace(limit).Face(), axes.Location()).Solid());
+        if (!operation.IsDone() || operation.HasErrors()) return {};
+        cavity = operation.Shape();
+    }
+    BRepAlgoAPI_Cut walls(shape, cavity);
+    return walls.IsDone() && !walls.HasErrors() ? walls.Shape() : TopoDS_Shape();
+}
+
+/// Offsets the whole body and then opens the cavity. Works where the opening is tangent to a rounded edge.
+TopoDS_Shape hollowedRound(const TopoDS_Shape &shape, uint32_t opening, double thickness) {
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        BRepAdaptor_Surface surface(TopoDS::Face(it.Current()));
+        const auto type = surface.GetType();
+        const double radius = type == GeomAbs_Cylinder ? surface.Cylinder().Radius() : type == GeomAbs_Sphere ? surface.Sphere().Radius()
+            : type == GeomAbs_Torus ? surface.Torus().MinorRadius() : thickness * 2;
+        // Open CASCADE can crash, not just fail, when an offset uses up a rounding.
+        if (radius < thickness * 1.001) throw std::runtime_error("No se pudo vaciar. Usa un espesor menor que el radio de los redondeos");
+    }
+    const auto direction = faceAxes(shape, opening).Direction();
+    BRepOffsetAPI_MakeOffsetShape inner;
+    inner.PerformByJoin(shape, -thickness, 1e-5, BRepOffset_Skin, false, false, GeomAbs_Intersection);
+    if (!inner.IsDone() || inner.Shape().ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(inner.Shape()).IsValid()) return {};
+    const auto &floors = inner.Generated(selectedFace(shape, opening));
+    if (floors.IsEmpty()) return {};
+    BRepAlgoAPI_Fuse open(inner.Shape(), BRepPrimAPI_MakePrism(floors.First(), gp_Vec(direction) * thickness, true).Shape());
+    if (!open.IsDone() || open.HasErrors()) return {};
+    BRepAlgoAPI_Cut walls(shape, open.Shape());
+    return walls.IsDone() && !walls.HasErrors() ? walls.Shape() : TopoDS_Shape();
 }
 
 template<class Builder>
@@ -107,25 +161,27 @@ FXShape *fx_shell(const FXShape *base, uint32_t face, double thickness, FXError 
         for (int i = 0; i < 3; ++i)
             if (thickness >= before.max[i] - before.min[i])
                 throw std::runtime_error("Espesor excesivo para este cuerpo");
-        NCollection_List<TopoDS_Shape> opening;
-        opening.Append(selectedFace(shape, face));
-        BRepOffsetAPI_MakeThickSolid shell;
-        shell.MakeThickSolidByJoin(shape, opening, -thickness, 1e-5);
-        if (!shell.IsDone()) throw std::runtime_error("No se pudo vaciar. Prueba un espesor menor");
-        std::unique_ptr<FXShape> result(checked(shell.Shape()));
-        const auto after = measure(result->shape);
-        if (after.volume >= before.volume) throw std::runtime_error("El vaciado no retiró material");
-        for (int i = 0; i < 3; ++i)
-            if (after.min[i] < before.min[i] - 1e-4 || after.max[i] > before.max[i] + 1e-4)
-                throw std::runtime_error("El vaciado excede los límites del cuerpo");
-        return result.release();
+        const auto accepted = [&](const TopoDS_Shape &candidate) {
+            if (candidate.IsNull()) throw std::runtime_error("No se pudo vaciar. Prueba un espesor menor");
+            std::unique_ptr<FXShape> result(checked(candidate));
+            const auto after = measure(result->shape);
+            if (after.volume >= before.volume * (1 - 1e-4)) throw std::runtime_error("El vaciado no retiró material");
+            for (int i = 0; i < 3; ++i)
+                if (after.min[i] < before.min[i] - 1e-4 || after.max[i] > before.max[i] + 1e-4)
+                    throw std::runtime_error("El vaciado excede los límites del cuerpo");
+            return result.release();
+        };
+        const auto opening = selectedFace(shape, face);
+        if (auto *result = guarded(nullptr, [&] { return accepted(hollowed(shape, opening, thickness)); })) return result;
+        if (auto *result = guarded(nullptr, [&] { return accepted(hollowedFlat(shape, face, thickness)); })) return result;
+        return accepted(hollowedRound(shape, face, thickness));
     });
 }
 
 int fx_frame(const FXShape *base, uint32_t face, FXFrame *frame, FXError *error) {
     return guarded(error,[&] {
         if (!frame) throw std::runtime_error("Falta el plano");
-        auto axes = faceAxes(base,face);
+        auto axes = faceAxes(shapeOf(base),face);
         auto xyz = [](const auto &p) { return FXVector{p.X(),p.Y(),p.Z()}; };
         *frame = {xyz(axes.Location()),xyz(axes.XDirection()),xyz(axes.YDirection())};
         return 1;
@@ -136,7 +192,7 @@ FXShape *fx_relief(const FXShape *base, uint32_t face, const FXPoint *points, si
                    double depth, int subtract, FXError *error) {
     return guarded(error,[&] {
         dimension(depth);
-        auto axes = faceAxes(base,face);
+        auto axes = faceAxes(shapeOf(base),face);
         gp_Trsf placement;
         placement.SetDisplacement(gp_Ax3(),axes);
         auto profile = BRepBuilderAPI_Transform(polygonFace(0, points, count, bores, holes),placement,true).Shape();
@@ -150,7 +206,7 @@ FXShape *fx_relief(const FXShape *base, uint32_t face, const FXPoint *points, si
 FXShape *fx_press(const FXShape *base, uint32_t face, double distance, FXError *error) {
     return guarded(error,[&] {
         dimension(std::abs(distance));
-        auto direction = faceAxes(base,face).Direction();
+        auto direction = faceAxes(shapeOf(base),face).Direction();
         auto surface = selectedFace(shapeOf(base),face);
         auto tool = BRepPrimAPI_MakePrism(surface,gp_Vec(direction)*distance,true).Shape();
         if (distance < 0) return cut(shapeOf(base),tool);

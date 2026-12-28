@@ -128,6 +128,29 @@ int main(int argc, char **argv) {
     Shape shell(fx_shell(box.get(),top,2,&error), fx_free_shape);
     check(std::abs(volume(shell.get()) - (24000 - 56*36*8)) < 0.01, "open shell");
     check(!fx_shell(box.get(),top,10,&error) && !fx_shell(box.get(),0,1,&error), "invalid shell");
+    // Rounded and chamfered bodies open through any flat face, reflected ones included.
+    for (int chamfer : {0, 1}) {
+        Shape soft(fx_edges(box.get(),0,0,chamfer,2,&error), fx_free_shape);
+        Shape mirrored(fx_mirror(soft.get(),2,-5,&error), fx_free_shape);
+        for (auto *body : {soft.get(), mirrored.get()}) {
+            const double full = volume(body);
+            int opened = 0, pressed = 0;
+            for (uint32_t face = 1; face <= 26; ++face) {
+                FXFrame frame{};
+                if (!fx_frame(body,face,&frame,&error)) continue;
+                Shape raised(fx_press(body,face,1,&error), fx_free_shape), lowered(fx_press(body,face,-0.5,&error), fx_free_shape);
+                check(raised && lowered && volume(raised.get()) > full + 0.1 && volume(lowered.get()) < full - 0.1, "face extrusion direction");
+                ++pressed;
+                Shape hollow(fx_shell(body,face,1,&error), fx_free_shape);
+                check(bool(hollow), "shell of a softened body");
+                const double walls = volume(hollow.get());
+                check(walls > 0.15*full && walls < 0.35*full, "shell of a softened body keeps thin walls");
+                ++opened;
+            }
+            check(opened == (chamfer ? 26 : 6) && pressed == opened, "flat faces");
+        }
+        if (!chamfer) check(!fx_shell(soft.get(),top,2,&error) && !fx_shell(soft.get(),top,3,&error), "shell as thick as the rounding");
+    }
     check(!fx_edges(box.get(),0,100,0,1,&error) && !fx_edges(box.get(),top,0,1,-1,&error), "bad edge");
     check(fx_mesh(plate.get(),0.05,&mesh,&error) && mesh.count > 36 && mesh.count % 3 == 0, "mesh");
     fx_free_mesh(mesh);
