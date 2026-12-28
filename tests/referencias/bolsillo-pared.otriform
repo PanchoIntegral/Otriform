@@ -1,0 +1,67 @@
+{
+  "documentId" : "0856508C-7CEC-424A-8AD6-DDC05A18EB78",
+  "features" : [
+    {
+      "id" : "AD3ED43B-8BE4-4B26-86CF-5807B840EB8A",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "DCE35875-C0DF-4735-807C-556D88C2FEEE",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "54025CB9-CC2E-425B-A498-838572178B69",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "DCE35875-C0DF-4735-807C-556D88C2FEEE",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "8BA76789-5382-4E4C-AEA7-A249CB17C4FA",
+      "name" : "Bolsillo",
+      "operation" : {
+        "cut" : {
+          "_0" : "AD3ED43B-8BE4-4B26-86CF-5807B840EB8A",
+          "_1" : "54025CB9-CC2E-425B-A498-838572178B69"
+        }
+      }
+    },
+    {
+      "id" : "8A4DF387-5BCF-412E-A10F-6D62CF343770",
+      "name" : "Pared movida",
+      "operation" : {
+        "press" : {
+          "_0" : "8BA76789-5382-4E4C-AEA7-A249CB17C4FA",
+          "_1" : 9,
+          "_2" : -3
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

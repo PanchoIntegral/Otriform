@@ -289,11 +289,19 @@ private extension Project {
 
 extension Project {
     /// `title` groups the new steps in the history.
+    ///
+    /// Faces and edges of a body that was already here have the numbers of this project, whatever earlier operations change.
     func applying(_ operations: [AgentOperation], title: String? = nil) throws -> Project {
-        var result = self
+        var result = self, pinning: ((Operation) throws -> Operation)?
+        let shown = Set(features.map(\.id))
+        func pin(_ operation: Operation) throws -> Operation {
+            guard operations.count > 1, let body = operation.selection?.body, shown.contains(body) else { return operation }
+            if pinning == nil { pinning = try Kernel.pinning(self) }
+            return try pinning!(operation)
+        }
         var aliases: [String: UUID] = [:]
         for (number, item) in operations.enumerated() {
-            do { try result.apply(item, &aliases) } catch {
+            do { try result.apply(item, &aliases, pin) } catch {
                 throw CADFailure.message("Operación \(number + 1) (\(item.type)): \(error.localizedDescription)")
             }
         }
@@ -304,7 +312,7 @@ extension Project {
         return result
     }
 
-    private mutating func apply(_ item: AgentOperation, _ aliases: inout [String: UUID]) throws {
+    private mutating func apply(_ item: AgentOperation, _ aliases: inout [String: UUID], _ pin: (Operation) throws -> Operation) throws {
         let reader = Reader(item: item, aliases: aliases)
         switch item.type {
         case "set_parameter":
@@ -332,6 +340,7 @@ extension Project {
         case "delete_body": try removeTree(reader.target())
         default:
             var added = try reader.features()
+            for i in added.indices { added[i].operation = try pin(added[i].operation) }
             if item.type == "pattern_copies" {
                 for i in added.indices { added[i].name = reader.name.map { "\($0) \(i + 2)" } }
             } else { added[added.count - 1].name = reader.name }
@@ -339,6 +348,15 @@ extension Project {
                 if let id = UUID(uuidString: alias) {
                     let i = try index(of: id, "resultRef")
                     guard added.count == 1 else { throw CADFailure.message("no puede sustituir a una operación existente.") }
+                    switch (features[i].operation, added[0].operation) {
+                    case (.polygon(let old), .polygon(var profile)):
+                        profile.keepIDs(of: old)
+                        added[0].operation = .polygon(profile)
+                    case (.drill(_, let old), .drill(let body, var pattern)):
+                        pattern.quarters = old.quarters
+                        added[0].operation = .drill(body, pattern)
+                    default: break
+                    }
                     features[i].operation = added[0].operation
                     features[i].name = reader.name ?? features[i].name
                     return

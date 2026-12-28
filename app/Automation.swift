@@ -146,7 +146,7 @@ extension Feature {
         case .mirror(_, _, let offset): parameters = ["offset": offset]
         case .relief(_, let depth, _): parameters = ["depth": depth]
         case .revolve(_, let angle): parameters = ["degrees": angle]
-        case .press(_,let face,let distance): parameters = ["faceNumber": Double(face),"distance": distance]
+        case .press(_,let face,let distance,_): parameters = ["faceNumber": Double(face),"distance": distance]
         case .bend(let b):
             var values = ["legA":b.a, "legB":b.b, "width":b.width, "thickness":b.thickness, "radius":b.radius, "k":b.k, "degrees":b.degrees]
             if b.down == true { values["down"] = 1 }

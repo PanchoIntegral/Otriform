@@ -1,0 +1,71 @@
+{
+  "documentId" : "949A3D25-0AC0-4B6D-9781-31CA44DA3551",
+  "features" : [
+    {
+      "id" : "C6916DBF-D9CC-4A4A-A27D-2D514321CE64",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "CE6BB90F-DF19-4100-91B9-E22CAC6361B7",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 30,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "A3ED79F0-11EC-436C-886E-1CC06A3CB965",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "CE6BB90F-DF19-4100-91B9-E22CAC6361B7",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 60,
+            "y" : 0,
+            "z" : 0
+          }
+        }
+      }
+    },
+    {
+      "id" : "7B247908-5CEA-4A88-8AC5-24578BC0E357",
+      "name" : "Prolongación",
+      "operation" : {
+        "fuse" : {
+          "_0" : "C6916DBF-D9CC-4A4A-A27D-2D514321CE64",
+          "_1" : "A3ED79F0-11EC-436C-886E-1CC06A3CB965"
+        }
+      }
+    },
+    {
+      "id" : "1D7A0D4D-3913-448B-91AD-D5CFD6DD8F2E",
+      "name" : "Vaciado lateral",
+      "operation" : {
+        "detail" : {
+          "_0" : "7B247908-5CEA-4A88-8AC5-24578BC0E357",
+          "_1" : {
+            "edge" : 0,
+            "face" : 3,
+            "kind" : "shell"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

@@ -1,0 +1,42 @@
+{
+  "documentId" : "87334CF4-B9A1-4DC6-BA36-DFAF9F3DCC09",
+  "features" : [
+    {
+      "id" : "8280C76B-DA44-4D7F-B5B4-4619FE8F9DAC",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "384DCCF0-0A45-42B4-B72C-04F0FEF5AEA8",
+      "name" : "Taladro",
+      "operation" : {
+        "hole" : {
+          "_0" : "8280C76B-DA44-4D7F-B5B4-4619FE8F9DAC",
+          "_1" : 0,
+          "_2" : 30,
+          "_3" : 20,
+          "_4" : 8
+        }
+      }
+    },
+    {
+      "id" : "FC4B19EA-7855-4417-8D0F-25B1432D56D5",
+      "name" : "Estirado",
+      "operation" : {
+        "press" : {
+          "_0" : "384DCCF0-0A45-42B4-B72C-04F0FEF5AEA8",
+          "_1" : 4,
+          "_2" : 5
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

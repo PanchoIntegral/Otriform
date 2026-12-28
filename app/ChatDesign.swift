@@ -132,7 +132,7 @@ extension Operation {
     /// Features this one was built from, base first.
     var inputs: [UUID] {
         switch self {
-        case .extrude(let a, _), .twoSided(let a, _, _), .relief(let a, _, _), .press(let a, _, _), .sweep(let a, _),
+        case .extrude(let a, _), .twoSided(let a, _, _), .relief(let a, _, _), .press(let a, _, _, _), .sweep(let a, _),
              .revolve(let a, _), .mirror(let a, _, _), .drill(let a, _), .hole(let a, _, _, _, _),
              .transform(let a, _), .detail(let a, _, _): [a]
         case .loft(let a, let b, _), .transmission(let a, let b, _), .joint(let a, let b, _), .mate(let a, let b, _, _),

@@ -1,0 +1,115 @@
+{
+  "documentId" : "073B74FA-325C-4472-984B-4B28A16B35C8",
+  "features" : [
+    {
+      "id" : "EE997ABD-759D-43FC-8DD0-689D6B013D18",
+      "name" : "Perfil",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "vertices" : [
+              {
+                "position" : [
+                  0,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  40,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  40,
+                  40
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  0,
+                  40
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "C782D0A9-0EEB-4858-B0ED-513C2C1DE342",
+      "name" : "Perfil superior",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "vertices" : [
+              {
+                "position" : [
+                  0,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  40,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  40,
+                  40
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  0,
+                  40
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "ABCE4571-47FD-4C09-98A7-E5B7FAA2E674",
+      "name" : "Transición",
+      "operation" : {
+        "loft" : {
+          "_0" : "EE997ABD-759D-43FC-8DD0-689D6B013D18",
+          "_1" : "C782D0A9-0EEB-4858-B0ED-513C2C1DE342",
+          "_2" : 30
+        }
+      }
+    },
+    {
+      "id" : "F546210C-5288-42E1-9199-23EB203FB20F",
+      "name" : "Arista",
+      "operation" : {
+        "detail" : {
+          "_0" : "ABCE4571-47FD-4C09-98A7-E5B7FAA2E674",
+          "_1" : {
+            "edge" : 6,
+            "face" : 0,
+            "kind" : "fillet"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

@@ -1,0 +1,112 @@
+{
+  "documentId" : "8059C873-DE5B-45D4-9E09-650F3411A53D",
+  "features" : [
+    {
+      "id" : "01BC0027-F9BC-48A6-9427-8FEF9FD4B132",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "17141869-2A80-4D32-8AF4-AA4290CC3923",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "02DE6B49-6A0A-4394-931B-03854B602485",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "17141869-2A80-4D32-8AF4-AA4290CC3923",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 10
+          }
+        }
+      }
+    },
+    {
+      "id" : "27132A9B-6440-43AB-A7F3-7C642B5EB1C2",
+      "name" : "Saliente",
+      "operation" : {
+        "fuse" : {
+          "_0" : "01BC0027-F9BC-48A6-9427-8FEF9FD4B132",
+          "_1" : "02DE6B49-6A0A-4394-931B-03854B602485"
+        }
+      }
+    },
+    {
+      "id" : "0A5FFA54-1E32-4969-82A6-65D9AEB4AA2C",
+      "name" : "Boceto de Cajera",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "support" : {
+              "body" : "27132A9B-6440-43AB-A7F3-7C642B5EB1C2",
+              "face" : 5
+            },
+            "vertices" : [
+              {
+                "position" : [
+                  -5,
+                  -5
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  5,
+                  -5
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  5,
+                  5
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  -5,
+                  5
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "2AA9A78D-DAC0-4F47-9913-50A1A65A1F80",
+      "name" : "Cajera",
+      "operation" : {
+        "relief" : {
+          "_0" : "0A5FFA54-1E32-4969-82A6-65D9AEB4AA2C",
+          "_1" : 3,
+          "_2" : true
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

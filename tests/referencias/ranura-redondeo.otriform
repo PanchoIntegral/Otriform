@@ -1,0 +1,71 @@
+{
+  "documentId" : "9B2C438A-07AC-401D-985B-1B3EA457D40A",
+  "features" : [
+    {
+      "id" : "F3068033-BFA8-4AFA-98F9-3D82E1A47251",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "F13B33A4-76C1-44C2-B376-78F6B0ED39D6",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 50,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "AC48CD7D-363C-413A-A0D6-AD08C600230B",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "F13B33A4-76C1-44C2-B376-78F6B0ED39D6",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : -5,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "97B9CE08-AC91-4B8D-8FB0-D7FD26FAE6F2",
+      "name" : "Ranura",
+      "operation" : {
+        "cut" : {
+          "_0" : "F3068033-BFA8-4AFA-98F9-3D82E1A47251",
+          "_1" : "AC48CD7D-363C-413A-A0D6-AD08C600230B"
+        }
+      }
+    },
+    {
+      "id" : "6972B170-B829-4B52-9D79-B4AC290FBFFD",
+      "name" : "Canto",
+      "operation" : {
+        "detail" : {
+          "_0" : "97B9CE08-AC91-4B8D-8FB0-D7FD26FAE6F2",
+          "_1" : {
+            "edge" : 10,
+            "face" : 0,
+            "kind" : "fillet"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

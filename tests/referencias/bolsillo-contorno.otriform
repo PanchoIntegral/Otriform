@@ -1,0 +1,71 @@
+{
+  "documentId" : "440DD88C-7863-4893-8EA4-118CB8860795",
+  "features" : [
+    {
+      "id" : "293434B0-3B0D-4E3F-917F-DBFDB973D05E",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "83DA4D99-B1CC-4653-BED1-AAC8FB9A77A1",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "DCACB45A-2BFB-4A17-AEAF-26FA4072FCBD",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "83DA4D99-B1CC-4653-BED1-AAC8FB9A77A1",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "C5425D61-EEBD-4A74-8B1D-DB7F1FC2B0D9",
+      "name" : "Bolsillo",
+      "operation" : {
+        "cut" : {
+          "_0" : "293434B0-3B0D-4E3F-917F-DBFDB973D05E",
+          "_1" : "DCACB45A-2BFB-4A17-AEAF-26FA4072FCBD"
+        }
+      }
+    },
+    {
+      "id" : "533B2345-7B5A-40D1-B39E-2BFA4DA8FB9C",
+      "name" : "Contorno",
+      "operation" : {
+        "detail" : {
+          "_0" : "C5425D61-EEBD-4A74-8B1D-DB7F1FC2B0D9",
+          "_1" : {
+            "edge" : 0,
+            "face" : 6,
+            "kind" : "chamfer"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

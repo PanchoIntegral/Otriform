@@ -17,7 +17,7 @@ extension Operation {
     fileprivate var isTransform: Bool { if case .transform = self { true } else { false } }
 
     /// The second body a combination uses up.
-    fileprivate var tool: UUID? {
+    var tool: UUID? {
         switch self {
         case .pattern(_, let id, _), .fuse(_, let id), .common(_, let id), .cut(_, let id): id
         default: nil
@@ -28,7 +28,11 @@ extension Operation {
         guard inputs.contains(old) else { return self }
         let json = String(decoding: try JSONEncoder().encode(self), as: UTF8.self)
             .replacingOccurrences(of: old.uuidString, with: new.uuidString)
-        return try JSONDecoder().decode(Operation.self, from: Data(json.utf8))
+        var result = try JSONDecoder().decode(Operation.self, from: Data(json.utf8))
+        // The names in a reference say which step made each face, and that does not change with the body.
+        result.selection?.faceReference = selection?.faceReference
+        result.selection?.edgeReference = selection?.edgeReference
+        return result
     }
 
     /// The same operation on the body that `motion` took to where this one works. `tool` is what the tool body becomes.
@@ -55,6 +59,8 @@ extension Operation {
             } else {
                 let quarters = (turn / 90).rounded()
                 guard abs(turn - quarters * 90) < 1e-9 else { return nil }
+                let total = (((pattern.quarters ?? 0) + Int(quarters.truncatingRemainder(dividingBy: 4))) % 4 + 4) % 4
+                pattern.quarters = total == 0 ? nil : total
                 if quarters.truncatingRemainder(dividingBy: 2) != 0 {
                     swap(&pattern.columns, &pattern.rows)
                     swap(&pattern.pitchU, &pattern.pitchV)
@@ -244,7 +250,7 @@ extension Project {
         return [operation.moved ?? reshaped(by: feature), operation.tool].compactMap { $0 }
     }
 
-    private func ancestors(of id: UUID) -> Set<UUID> {
+    func ancestors(of id: UUID) -> Set<UUID> {
         let inputs = Dictionary(features.map { ($0.id, $0.operation.inputs) }, uniquingKeysWith: { $1 })
         var found: Set<UUID> = [], pending = inputs[id] ?? []
         while let next = pending.popLast() { if found.insert(next).inserted { pending += inputs[next] ?? [] } }

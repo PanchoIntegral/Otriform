@@ -1,0 +1,111 @@
+{
+  "documentId" : "69C03E10-C284-4807-A7BA-DCCCA9573DEB",
+  "features" : [
+    {
+      "id" : "EE997ABD-759D-43FC-8DD0-689D6B013D18",
+      "name" : "Perfil",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "vertices" : [
+              {
+                "position" : [
+                  0,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  40,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  40,
+                  40
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  0,
+                  40
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "97FC4552-7B59-4BBB-B225-DDC44CE541F0",
+      "name" : "Perfil superior",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "vertices" : [
+              {
+                "position" : [
+                  10,
+                  10
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  30,
+                  10
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  30,
+                  30
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  10,
+                  30
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "D73C2D3B-4C3A-428D-ACBC-3B068182D16D",
+      "name" : "Transición",
+      "operation" : {
+        "loft" : {
+          "_0" : "EE997ABD-759D-43FC-8DD0-689D6B013D18",
+          "_1" : "97FC4552-7B59-4BBB-B225-DDC44CE541F0",
+          "_2" : 30
+        }
+      }
+    },
+    {
+      "id" : "7258A528-994D-4D6C-B303-F4D0C519AEB7",
+      "name" : "Estirado",
+      "operation" : {
+        "press" : {
+          "_0" : "D73C2D3B-4C3A-428D-ACBC-3B068182D16D",
+          "_1" : 6,
+          "_2" : 5
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

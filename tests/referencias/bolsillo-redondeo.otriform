@@ -1,0 +1,71 @@
+{
+  "documentId" : "AFC198C3-EC79-4D21-B389-92D45EE2EBFD",
+  "features" : [
+    {
+      "id" : "040945E5-647F-40C7-80D7-7BD0E5F7A3DD",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "F7242C14-9B71-4DD4-8E4A-B33CFD8B047A",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "EFD73882-AD80-466A-81F5-4845D471FC6F",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "F7242C14-9B71-4DD4-8E4A-B33CFD8B047A",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "59051806-BFFA-4D77-9F01-2A0E7E7A9974",
+      "name" : "Bolsillo",
+      "operation" : {
+        "cut" : {
+          "_0" : "040945E5-647F-40C7-80D7-7BD0E5F7A3DD",
+          "_1" : "EFD73882-AD80-466A-81F5-4845D471FC6F"
+        }
+      }
+    },
+    {
+      "id" : "48E4193B-E94B-43C5-8340-CC0F8BFA7110",
+      "name" : "Esquina",
+      "operation" : {
+        "detail" : {
+          "_0" : "59051806-BFFA-4D77-9F01-2A0E7E7A9974",
+          "_1" : {
+            "edge" : 15,
+            "face" : 0,
+            "kind" : "fillet"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

@@ -1,0 +1,46 @@
+{
+  "documentId" : "C9809A64-02DE-4EC0-96B6-9F8542DD2C59",
+  "features" : [
+    {
+      "id" : "3DEB7F83-1017-42E1-A417-BBDA71F8AABB",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "077E4C02-C0A7-45B4-A076-4611D11B4ABA",
+      "name" : "Taladro",
+      "operation" : {
+        "hole" : {
+          "_0" : "3DEB7F83-1017-42E1-A417-BBDA71F8AABB",
+          "_1" : 0,
+          "_2" : 30,
+          "_3" : 20,
+          "_4" : 10
+        }
+      }
+    },
+    {
+      "id" : "983FF808-1F6E-4C42-AE22-101D95FB3AF4",
+      "name" : "Borde",
+      "operation" : {
+        "detail" : {
+          "_0" : "077E4C02-C0A7-45B4-A076-4611D11B4ABA",
+          "_1" : {
+            "edge" : 10,
+            "face" : 0,
+            "kind" : "chamfer"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

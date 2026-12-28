@@ -19,6 +19,7 @@ struct FaceReference: Codable, Hashable {
     var parts: Int
     /// Names of the faces around it. They decide when `parts` or the candidates now are more than one.
     var neighbors: Set<FaceName>
+    var twin: Twin?
 }
 
 /// An edge, as the faces that meet in it.
@@ -28,6 +29,14 @@ struct EdgeReference: Codable, Hashable {
     var parts: Int
     /// Names of the other faces that touch its ends.
     var ends: Set<FaceName>
+    var twin: Twin?
+}
+
+/// Only for what names could not tell apart when it was picked, such as both rims of a hole across a cylinder.
+/// The number holds while `body`, a digest of the names, edges, vertices and orientation of the whole body, stays the same.
+struct Twin: Codable, Hashable {
+    let number: UInt32
+    let body: String
 }
 
 /// Only `.found` lets the operation continue. The number is one-based and only valid for the shape it was resolved on.
@@ -44,6 +53,7 @@ extension FaceReference {
         try values.encode(sorted(names), forKey: .names)
         try values.encode(parts, forKey: .parts)
         try values.encode(sorted(neighbors), forKey: .neighbors)
+        try values.encodeIfPresent(twin, forKey: .twin)
     }
 }
 
@@ -53,6 +63,7 @@ extension EdgeReference {
         try values.encode(sides.map(sorted), forKey: .sides)
         try values.encode(parts, forKey: .parts)
         try values.encode(sorted(ends), forKey: .ends)
+        try values.encodeIfPresent(twin, forKey: .twin)
     }
 }
 
@@ -65,8 +76,14 @@ private extension FaceName {
 }
 
 /// Always 16 characters, and the same in every run, unlike `Hasher`.
-private func digest(_ parts: [String]) -> String {
+func digest(_ parts: [String]) -> String {
     Data(SHA256.hash(data: Data(parts.joined(separator: "|").utf8)).prefix(12)).base64EncodedString()
+}
+
+extension UUID {
+    init(derivedFrom text: String) {
+        self = SHA256.hash(data: Data(text.utf8)).withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
 }
 
 /// The names of each face of a body. Face n is at n - 1.
@@ -74,9 +91,10 @@ typealias FaceNames = [Set<FaceName>]
 
 /// Names the faces that one engine call returned. `rows` come from `fx_origins` and `index` tells apart the calls a step repeats.
 ///
-/// What the tool brings is renamed, so a body joined to its own copy does not repeat names.
+/// What the tool brings is renamed, so a body joined to its own copy does not repeat names. `role` says what a role means where
+/// its number depends on how many points a profile has.
 func faceNames(_ rows: some Sequence<FXOrigin>, base: FaceNames = [], tool: FaceNames = [],
-               step: UUID, index: Int? = nil) throws -> FaceNames {
+               step: UUID, index: Int? = nil, role: (UInt32) -> String = { "\($0)" }) throws -> FaceNames {
     let suffix = index.map { ".\($0)" } ?? ""
     var result: FaceNames = [], sources: Set<String> = []
     func finishFace() throws {
@@ -109,7 +127,7 @@ func faceNames(_ rows: some Sequence<FXOrigin>, base: FaceNames = [], tool: Face
         switch Int(row.kind) {
         case FX_KEPT: result[result.count - 1].formUnion(try source(row))
         case FX_GENERATED: sources.insert(digest(try source(row).map(\.text).sorted()))
-        case FX_NEW where row.input == 0: result[result.count - 1].insert(FaceName(step: step, key: "n\(row.source)" + suffix))
+        case FX_NEW where row.input == 0: result[result.count - 1].insert(FaceName(step: step, key: "n" + role(row.source) + suffix))
         default: throw CADFailure.message("El motor indicó un origen desconocido para la cara \(row.face).")
         }
     }
@@ -122,9 +140,12 @@ func faceNames(_ rows: some Sequence<FXOrigin>, base: FaceNames = [], tool: Face
 struct NamedTopology {
     let names: FaceNames
     private let edges: [FXEdgeTopology]
+    private let orientation: String
 
-    init(names: FaceNames, edges: some Sequence<FXEdgeTopology>) throws {
+    /// `orientation` stands for the turns and planes the faces were made with. Twins can swap when those change and nothing else does.
+    init(names: FaceNames, edges: some Sequence<FXEdgeTopology>, orientation: String = "") throws {
         self.names = names
+        self.orientation = orientation
         self.edges = Array(edges)
         for (i, edge) in self.edges.enumerated() {
             guard [edge.faces.0, edge.faces.1].allSatisfy({ $0 > 0 && $0 <= names.count }) else {
@@ -133,34 +154,34 @@ struct NamedTopology {
         }
     }
 
-    /// Fails when names cannot tell this face from another one, since the reference would already be ambiguous.
     func reference(face number: UInt32) throws -> FaceReference {
         guard number > 0, number <= names.count else { throw CADFailure.message("La cara \(number) no existe.") }
         let i = Int(number) - 1
-        let result = FaceReference(names: names[i], parts: faces(sharing: names[i]).count, neighbors: neighbors(i))
-        guard resolve(result) == .found(number) else {
-            throw CADFailure.message("La cara \(number) no se distingue de otra igual.")
-        }
+        var result = FaceReference(names: names[i], parts: faces(sharing: names[i]).count, neighbors: neighbors(i))
+        if resolve(result) != .found(number) { result.twin = Twin(number: number, body: summary) }
         return result
     }
 
     func reference(edge number: UInt32) throws -> EdgeReference {
         guard number > 0, number <= edges.count else { throw CADFailure.message("La arista \(number) no existe.") }
         let i = Int(number) - 1, sides = sides(i)
-        let result = EdgeReference(sides: sides, parts: edges(between: sides).count, ends: ends(i))
-        guard resolve(result) == .found(number) else {
-            throw CADFailure.message("La arista \(number) no se distingue de otra igual.")
-        }
+        var result = EdgeReference(sides: sides, parts: edges(between: sides).count, ends: ends(i))
+        if resolve(result) != .found(number) { result.twin = Twin(number: number, body: summary) }
         return result
     }
 
     func resolve(_ reference: FaceReference) -> Resolution {
-        choose(faces(sharing: reference.names), parts: reference.parts, expected: reference.neighbors, around: neighbors)
+        choose(faces(sharing: reference.names), parts: reference.parts, twin: reference.twin, expected: reference.neighbors, around: neighbors)
     }
 
     func resolve(_ reference: EdgeReference) -> Resolution {
         guard reference.sides.count == 2 else { return .lost }
-        return choose(edges(between: reference.sides), parts: reference.parts, expected: reference.ends, around: ends)
+        return choose(edges(between: reference.sides), parts: reference.parts, twin: reference.twin, expected: reference.ends, around: ends)
+    }
+
+    /// The order of the rows and of the ends of each edge counts: turning a cylinder half a turn changes nothing else.
+    private var summary: String {
+        digest([orientation] + names.map { digest(sorted($0).map(\.text)) } + edges.map { "\($0.faces) \($0.vertices)" })
     }
 
     /// A lone candidate that was always alone is the one, whatever is around it now.
@@ -168,8 +189,13 @@ struct NamedTopology {
     /// Otherwise its surroundings must be exactly the saved ones, and no other candidate may have all of them, not even
     /// among others: what only sets two parts apart by being absent can move from one to the other. The closest match is
     /// never enough, because the parts of a face share most of their surroundings and the right one may be gone.
-    private func choose(_ candidates: [Int], parts: Int, expected: Set<FaceName>, around: (Int) -> Set<FaceName>) -> Resolution {
+    private func choose(_ candidates: [Int], parts: Int, twin: Twin?, expected: Set<FaceName>,
+                        around: (Int) -> Set<FaceName>) -> Resolution {
         guard let first = candidates.first else { return .lost }
+        if let twin {
+            guard candidates.contains(Int(twin.number) - 1), twin.body == summary else { return .ambiguous(candidates.count) }
+            return .found(twin.number)
+        }
         if candidates.count == 1, parts == 1 { return .found(UInt32(first + 1)) }
         let matches = candidates.map { ($0, around($0)) }.filter { expected.isSubset(of: $0.1) }
         guard matches.count == 1, matches[0].1 == expected else { return .ambiguous(candidates.count) }
@@ -218,4 +244,75 @@ struct NamedTopology {
     }
 
     private func joined(_ faces: Set<Int>) -> Set<FaceName> { faces.reduce(into: []) { $0.formUnion(names[$1]) } }
+}
+
+/// The face or edge an operation works on.
+struct Selection: Equatable {
+    let body: UUID
+    /// One-based, and zero when there is none. They hold for the current revision only, and a reference decides over them.
+    var face: UInt32, edge: UInt32
+    var faceReference: FaceReference?
+    var edgeReference: EdgeReference?
+    var isPinned: Bool { faceReference != nil || edgeReference != nil }
+
+    /// Finds what the reference stands for in `shape`, or makes one for the number. If that is not possible the number stays alone.
+    mutating func pin(to shape: () throws -> NamedTopology) throws {
+        guard isPinned else {
+            if edge != 0 { edgeReference = try? shape().reference(edge: edge) }
+            else { faceReference = try? shape().reference(face: face) }
+            return
+        }
+        let what = edgeReference == nil ? "cara" : "arista"
+        switch try edgeReference.map(shape().resolve) ?? faceReference.map(shape().resolve) ?? .lost {
+        case .found(let number): if edgeReference == nil { face = number } else { edge = number }
+        case .lost: throw CADFailure.message("Con este cambio desaparece la \(what) elegida. Usa otra medida o elimina antes este paso.")
+        case .ambiguous: throw CADFailure.message("Con este cambio no se puede saber cuál es la \(what) elegida. Usa otra medida o elimina antes este paso.")
+        }
+    }
+}
+
+extension Operation {
+    var selection: Selection? {
+        get {
+            switch self {
+            case .detail(let body, let detail, _):
+                guard detail.face != 0 || detail.edge != 0 else { return nil }
+                return Selection(body: body, face: detail.face, edge: detail.edge, faceReference: detail.faceReference, edgeReference: detail.edgeReference)
+            case .press(let body, let face, _, let reference): return Selection(body: body, face: face, edge: 0, faceReference: reference)
+            case .polygon(let profile): return profile.support.map { Selection(body: $0.body, face: $0.face, edge: 0, faceReference: $0.reference) }
+            default: return nil
+            }
+        }
+        set {
+            guard let newValue else { return }
+            switch self {
+            case .detail(let body, var detail, let size):
+                (detail.face, detail.edge) = (newValue.face, newValue.edge)
+                (detail.faceReference, detail.edgeReference) = (newValue.faceReference, newValue.edgeReference)
+                self = .detail(body, detail, size)
+            case .press(let body, _, let distance, _): self = .press(body, newValue.face, distance, newValue.faceReference)
+            case .polygon(var profile):
+                profile.support?.face = newValue.face
+                profile.support?.reference = newValue.faceReference
+                self = .polygon(profile)
+            default: break
+            }
+        }
+    }
+}
+
+extension Project {
+    /// A number without a reference only holds while the body it was picked on is made in the same way.
+    func checkNumbers(since shown: Project) throws {
+        let old = Dictionary(shown.features.map { ($0.id, $0.operation) }, uniquingKeysWith: { $1 })
+        let now = Dictionary(features.map { ($0.id, $0.operation) }, uniquingKeysWith: { $1 })
+        for feature in features {
+            guard let selection = feature.operation.selection, !selection.isPinned, let before = old[feature.id]?.selection,
+                  !before.isPinned, (before.face, before.edge) == (selection.face, selection.edge) else { continue }
+            let sources = ancestors(of: feature.id)
+            guard sources == shown.ancestors(of: feature.id), sources.allSatisfy({ now[$0] == old[$0] }) else {
+                throw CADFailure.message("\(feature.title) · No se puede seguir la cara o arista elegida tras este cambio. Elimina el paso y créalo de nuevo.")
+            }
+        }
+    }
 }

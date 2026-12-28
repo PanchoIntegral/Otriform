@@ -1,0 +1,98 @@
+{
+  "documentId" : "195B18BE-00D2-4057-BF1A-66479D8E61A0",
+  "features" : [
+    {
+      "id" : "4890E325-EBB8-4E24-A3CB-41F00E79B021",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "16C39D3B-2BCA-4CC8-87AB-A24CB6787401",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "28A225CC-07E2-4C2C-B6A9-6743FA412BEC",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "16C39D3B-2BCA-4CC8-87AB-A24CB6787401",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "A64CD532-01F7-4F62-A6EC-F4186B1129BC",
+      "name" : "Bolsillo",
+      "operation" : {
+        "cut" : {
+          "_0" : "4890E325-EBB8-4E24-A3CB-41F00E79B021",
+          "_1" : "28A225CC-07E2-4C2C-B6A9-6743FA412BEC"
+        }
+      }
+    },
+    {
+      "id" : "FCEF0779-6076-4B27-96AA-A6ECD8E5B783",
+      "name" : "Copia",
+      "operation" : {
+        "transform" : {
+          "_0" : "A64CD532-01F7-4F62-A6EC-F4186B1129BC",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : true,
+            "degrees" : 0,
+            "x" : 60,
+            "y" : 0,
+            "z" : 0
+          }
+        }
+      }
+    },
+    {
+      "id" : "A8AFFB09-DD86-40B1-98E3-E5DF1730A089",
+      "name" : "Unión",
+      "operation" : {
+        "fuse" : {
+          "_0" : "A64CD532-01F7-4F62-A6EC-F4186B1129BC",
+          "_1" : "FCEF0779-6076-4B27-96AA-A6ECD8E5B783"
+        }
+      }
+    },
+    {
+      "id" : "3EC6E188-51AB-48A1-AE7B-7731EA844792",
+      "name" : "Esquina",
+      "operation" : {
+        "detail" : {
+          "_0" : "A8AFFB09-DD86-40B1-98E3-E5DF1730A089",
+          "_1" : {
+            "edge" : 10,
+            "face" : 0,
+            "kind" : "fillet"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

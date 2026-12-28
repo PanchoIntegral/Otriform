@@ -1,0 +1,69 @@
+{
+  "documentId" : "07095DB8-9007-4A71-85AA-A244EB822465",
+  "features" : [
+    {
+      "id" : "0C8DD9FC-CD56-4327-957D-72F5BE78BAB3",
+      "name" : "Perfil",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 1,
+            "vertices" : [
+              {
+                "position" : [
+                  10,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  20,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  20,
+                  30
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  10,
+                  30
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "0FACEEF8-2041-4915-89EF-E53C2A8011C8",
+      "name" : "Aro",
+      "operation" : {
+        "revolve" : {
+          "_0" : "0C8DD9FC-CD56-4327-957D-72F5BE78BAB3",
+          "_1" : 360
+        }
+      }
+    },
+    {
+      "id" : "CF47BB77-BD29-41EC-86DF-4955D97248BC",
+      "name" : "Estirado",
+      "operation" : {
+        "press" : {
+          "_0" : "0FACEEF8-2041-4915-89EF-E53C2A8011C8",
+          "_1" : 3,
+          "_2" : 5
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}
