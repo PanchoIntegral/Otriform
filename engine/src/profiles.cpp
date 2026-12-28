@@ -85,11 +85,12 @@ TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FX
     return ring.Face();
 }
 
-FXShape *prism(const TopoDS_Face &face, int plane, double height) {
+FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides) {
     dimension(height);
     gp_Vec displacement(normal(plane));
     displacement *= height;
-    return checked(BRepPrimAPI_MakePrism(face, displacement).Shape());
+    BRepPrimAPI_MakePrism maker(face, displacement);
+    return checked(maker.Shape(), swept(maker.Prism(), face, sides));
 }
 } // namespace otriform
 
@@ -152,7 +153,8 @@ FXShape *fx_revolve(int plane, const FXPoint *points, size_t count, const FXBore
         bounds.Get(x,y,z,X,Y,Z);
         if ((plane==2 ? y : x)<-1e-6) throw std::runtime_error("Dibuja el perfil a la derecha del eje V");
         gp_Ax1 axis(gp::Origin(),plane==0 ? gp::DY() : gp::DZ());
-        return checked(BRepPrimAPI_MakeRevol(face,axis,degrees*std::numbers::pi/180).Shape());
+        BRepPrimAPI_MakeRevol maker(face,axis,degrees*std::numbers::pi/180);
+        return checked(maker.Shape(),swept(maker.Revol(),face));
     });
 }
 
@@ -165,10 +167,15 @@ FXShape *fx_loft(int plane, const FXPoint *a, size_t na, const FXPoint *b, size_
         shift.SetTranslation(gp_Vec(normal(plane))*height);
         BRepOffsetAPI_ThruSections loft(true,true);
         loft.AddWire(first);
-        loft.AddWire(TopoDS::Wire(BRepBuilderAPI_Transform(last,shift,true).Shape()));
+        last = TopoDS::Wire(BRepBuilderAPI_Transform(last,shift,true).Shape());
+        loft.AddWire(last);
         loft.Build();
         if (!loft.IsDone()) throw std::runtime_error("Los perfiles no admiten esta transición");
-        return checked(loft.Shape());
+        Faces faces;
+        nameRole(faces,loft.FirstShape(),Start);
+        nameRole(faces,loft.LastShape(),End);
+        nameGrid(faces,loft,first,last,128);
+        return checked(loft.Shape(),faces);
     });
 }
 
@@ -188,6 +195,10 @@ FXShape *fx_sweep(int plane, const FXPoint *path, size_t count, double radius, F
         sweep.Add(section);
         sweep.Build();
         if (!sweep.IsDone() || !sweep.MakeSolid()) throw std::runtime_error("Reduce el radio del barrido o suaviza la trayectoria");
-        return checked(sweep.Shape());
+        Faces faces;
+        nameRole(faces,sweep.FirstShape(),Start);
+        nameRole(faces,sweep.LastShape(),End);
+        nameGrid(faces,sweep,spine,section,1);
+        return checked(sweep.Shape(),faces);
     });
 }

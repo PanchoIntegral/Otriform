@@ -17,6 +17,7 @@
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeTorus.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopoDS_Compound.hxx>
 #include <BRep_Builder.hxx>
 #include <gp_Circ.hxx>
@@ -39,20 +40,29 @@ FXShape *fx_bearing(double bore, double outer, double width, double ball, int co
         BRep_Builder builder;
         TopoDS_Compound assembly;
         builder.MakeCompound(assembly);
-        auto race = [&](double inner, double outside) {
-            std::unique_ptr<FXShape> ring(cut(BRepPrimAPI_MakeCylinder(outside,width).Shape(),
-                                               BRepPrimAPI_MakeCylinder(inner,width).Shape()));
-            std::unique_ptr<FXShape> grooved(cut(ring->shape,groove));
+        Faces faces;
+        auto race = [&](double inner, double outside, uint32_t shift) {
+            BRepPrimAPI_MakeCylinder stock(outside,width), hole(inner,width);
+            Faces rough;
+            nameRound(rough,stock.Cylinder(),shift);
+            nameRound(rough,hole.Cylinder(),shift+Second);
+            std::unique_ptr<FXShape> ring(cut(stock.Shape(),hole.Shape(),rough));
+            auto turned = recorded(*ring);
+            nameRole(turned,TopExp_Explorer(groove,TopAbs_FACE).Current(),shift+7);
+            std::unique_ptr<FXShape> grooved(cut(ring->shape,groove,turned));
+            join(faces,recorded(*grooved));
             builder.Add(assembly,grooved->shape);
         };
-        race(bore/2,track-gap);
-        race(track+gap,outer/2);
+        race(bore/2,track-gap,0);
+        race(track+gap,outer/2,10);
         for (int i=0; i<count; ++i) {
             double a = 2*std::numbers::pi*i/count;
             gp_Pnt center(track*std::cos(a),track*std::sin(a),width/2);
-            builder.Add(assembly,BRepPrimAPI_MakeSphere(center,r).Shape());
+            auto sphere = BRepPrimAPI_MakeSphere(center,r).Shape();
+            nameRole(faces,TopExp_Explorer(sphere,TopAbs_FACE).Current(),Side+i);
+            builder.Add(assembly,sphere);
         }
-        return checked(assembly,true);
+        return checked(assembly,faces,true);
     });
 }
 
@@ -72,9 +82,14 @@ FXShape *fx_gear(int teeth, double module, double thickness, double bore, FXErro
         auto angle = [&](double t) { return half - (t-std::atan(t)); };
         auto polar = [](double r, double a) { return gp_Pnt(r*std::cos(a),r*std::sin(a),0); };
         BRepBuilderAPI_MakeWire wire;
-        auto arc = [&](double r, double a, double b) {
+        std::vector<uint32_t> sides; // Same slot in every tooth, also without root lines.
+        auto add = [&](const TopoDS_Edge &edge, int tooth, int slot) {
+            wire.Add(edge);
+            sides.push_back(6*tooth+slot);
+        };
+        auto arc = [&](double r, double a, double b, int tooth, int slot) {
             GC_MakeArcOfCircle curve(polar(r,a),polar(r,(a+b)/2),polar(r,b));
-            wire.Add(BRepBuilderAPI_MakeEdge(curve.Value()).Edge());
+            add(BRepBuilderAPI_MakeEdge(curve.Value()).Edge(),tooth,slot);
         };
         for (int tooth=0; tooth<teeth; ++tooth) {
             const double center = tooth*step;
@@ -91,20 +106,20 @@ FXShape *fx_gear(int teeth, double module, double thickness, double bore, FXErro
                 if (!curve.IsDone()) throw std::runtime_error("No se pudo interpolar el diente");
                 const double a = center+side*angle(t0);
                 if (side < 0 && root < base)
-                    wire.Add(BRepBuilderAPI_MakeEdge(polar(root,a),polar(base,a)).Edge());
-                wire.Add(BRepBuilderAPI_MakeEdge(curve.Curve()).Edge());
+                    add(BRepBuilderAPI_MakeEdge(polar(root,a),polar(base,a)).Edge(),tooth,0);
+                add(BRepBuilderAPI_MakeEdge(curve.Curve()).Edge(),tooth,side < 0 ? 1 : 3);
                 if (side > 0 && root < base)
-                    wire.Add(BRepBuilderAPI_MakeEdge(polar(base,a),polar(root,a)).Edge());
-                if (side < 0) arc(tip,center-angle(t1),center+angle(t1));
+                    add(BRepBuilderAPI_MakeEdge(polar(base,a),polar(root,a)).Edge(),tooth,4);
+                if (side < 0) arc(tip,center-angle(t1),center+angle(t1),tooth,2);
             }
-            arc(root,center+angle(t0),center+step-angle(t0));
+            arc(root,center+angle(t0),center+step-angle(t0),tooth,5);
         }
         BRepBuilderAPI_MakeFace face(gp_Pln(gp::XOY()),wire.Wire());
         if (bore > 0) {
             gp_Circ hole(gp_Ax2(gp::Origin(),gp::DZ().Reversed()),bore/2);
             face.Add(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(hole).Edge()).Wire());
         }
-        return prism(face.Face(),0,thickness);
+        return prism(face.Face(),0,thickness,sides);
     });
 }
 
@@ -133,6 +148,12 @@ FXShape *fx_thread(double diameter, double pitch, double height, FXError *error)
         groove.Add(tool);
         groove.Build();
         if (!groove.IsDone() || !groove.MakeSolid()) throw std::runtime_error("No se pudo formar la rosca");
-        return cut(BRepPrimAPI_MakeCylinder(r,height).Shape(),groove.Shape());
+        BRepPrimAPI_MakeCylinder stock(r,height);
+        Faces faces;
+        nameRound(faces,stock.Cylinder());
+        nameRole(faces,groove.FirstShape(),Second+Start);
+        nameRole(faces,groove.LastShape(),Second+End);
+        nameGrid(faces,groove,helix.Wire(),tool,4);
+        return cut(stock.Shape(),groove.Shape(),faces);
     });
 }

@@ -14,12 +14,13 @@ FXShape *fx_import(const char *path, int brep, FXError *error) {
             BRep_Builder builder;
             TopoDS_Shape shape;
             if (!BRepTools::Read(shape, path, builder)) throw std::runtime_error("B-Rep ilegible");
-            return checked(shape);
+            return checked(shape, numbered(shape, 0, FX_NEW));
         }
         STEPControl_Reader reader;
         if (reader.ReadFile(path) != IFSelect_RetDone || reader.TransferRoots() == 0)
             throw std::runtime_error("STEP ilegible o sin geometría");
-        return checked(reader.OneShape());
+        const auto shape = reader.OneShape();
+        return checked(shape, numbered(shape, 0, FX_NEW));
     });
 }
 int fx_export(const FXShape *handle, const char *path, int format, double deflection, FXError *error) {

@@ -37,19 +37,19 @@ FXMeasure measure(const TopoDS_Shape &shape) {
     center.Coord(result.center[0], result.center[1], result.center[2]);
     return result;
 }
-FXShape *checked(TopoDS_Shape shape, bool assembly) {
+FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly) {
     if (shape.IsNull() || !BRepCheck_Analyzer(shape).IsValid())
         throw std::runtime_error("El resultado B-Rep no es válido");
     TopExp_Explorer solids(shape, TopAbs_SOLID);
     if (!solids.More()) throw std::runtime_error("La operación no produjo un sólido");
     auto solid = solids.Current();
     solids.Next();
-    if (assembly) return new FXShape{shape,true};
+    if (assembly) return new FXShape{shape,true,origins(shape,faces)};
     if (solids.More()) throw std::runtime_error("La operación debe producir un único sólido");
     const double volume = measure(solid).volume;
     if (!std::isfinite(volume) || volume <= 0)
         throw std::runtime_error("El volumen del sólido debe ser positivo");
-    return new FXShape{solid};
+    return new FXShape{solid,false,origins(solid,faces)};
 }
 
 gp_Dir normal(int plane) {
@@ -73,13 +73,21 @@ gp_Pnt point(int plane, double u, double v, double d) {
 FXShape *fx_box(double x, double y, double z, FXError *error) {
     return guarded(error, [&] {
         dimension(x); dimension(y); dimension(z);
-        return checked(BRepPrimAPI_MakeBox(x, y, z).Shape());
+        BRepPrimAPI_MakeBox box(x, y, z);
+        Faces faces;
+        uint32_t role = 0;
+        for (const auto &face : {box.BottomFace(), box.TopFace(), box.BackFace(), box.FrontFace(), box.LeftFace(), box.RightFace()})
+            nameRole(faces, face, ++role);
+        return checked(box.Shape(), faces);
     });
 }
 FXShape *fx_cylinder(double radius, double height, FXError *error) {
     return guarded(error, [&] {
         dimension(radius); dimension(height);
-        return checked(BRepPrimAPI_MakeCylinder(radius, height).Shape());
+        BRepPrimAPI_MakeCylinder cylinder(radius, height);
+        Faces faces;
+        nameRound(faces, cylinder.Cylinder());
+        return checked(cylinder.Shape(), faces);
     });
 }
 
