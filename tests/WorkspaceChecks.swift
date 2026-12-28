@@ -600,6 +600,7 @@ struct WorkspaceChecks {
 
     @MainActor
     static func main() async throws {
+        if try answeredAnew() { return }
         let grid = SketchGrid(size: CGSize(width: 200, height: 100), u: 0, v: 0, width: 20, height: 10)
         let cursor = grid.point(u: -2.4, v: 3.6)
         let snapped = grid.position(at: cursor, step: 1)
@@ -696,6 +697,8 @@ struct WorkspaceChecks {
         try await checkStoppedSteps()
         try await checkStepStops()
         try await checkReferences()
+        try await checkDependencies()
+        try await checkRandomEdits()
         if MTLCreateSystemDefaultDevice() != nil {
             let viewport = MetalViewport()
             precondition(viewport.isAccessibilityElement() && viewport.accessibilityLabel() == "Modelo 3D")
