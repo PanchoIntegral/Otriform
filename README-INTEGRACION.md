@@ -40,7 +40,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 | 27.04 Integración en las operaciones | E1 | A, B | 🟢 | `fase27/27.04-motor`, `fase27/27.04-documento` | `72a490e`: 75 de 75 ediciones y suite completa con Codex |
 | 27.05 Diagnóstico y reparación | E1 | K, B | 🟢 | `fase27/27.05-calculo`, `fase27/27.05-interfaz` | `27b937a`. QA aprobó E1 con 647 ediciones al azar sin cambios silenciosos |
 | 27.06 Grafo de dependencias | E2 | B | 🟢 | `fase27/27.06-grafo` | `6d387c0`: 604 ediciones sin omitir ningún paso afectado. Unos 1 ms con 512 pasos |
-| 27.07 Regeneración incremental | E2 | M | 🟡 | `fase27/27.07-incremental` | `cebf980`: línea base medida. Editar el último de 100 pasos encadenados tarda 1,68 s |
+| 27.07 Regeneración incremental | E2 | M, A | 🟣 | `fase27/27.07-incremental`, `fase27/27.07-motor` | `77bf810`: editar el último de 100 pasos encadenados baja de 1,68 s a 0,20 s y solo rehace ese paso |
 | 27.08 Suprimir, reactivar y reordenar | E3 | B, K | ⬜ | | |
 | 27.09 Variables y ecuaciones | E3 | B, K | ⬜ | | |
 | 27.10 Configuraciones de piezas | E4 | B, K | ⬜ | | |
@@ -70,6 +70,7 @@ Añade una fila al terminar cada sesión, también si se interrumpe.
 | 27/12/2026 | `fb8cf1b` | 27.02 y 27.03 | Suite completa con Codex, código 0. `checkMetalSheet` necesita la pantalla desbloqueada | Turno 2: 27.04. 27.01 se une con ella |
 | 28/12/2026 | `0e066bd` | 27.01 y 27.04 | Suite completa con Codex, código 0, 75 ediciones | Turno 3: 27.05 y validación de E1 |
 | 28/12/2026 | `7280bd9` | 27.05 y **entrega E1**, aprobada por QA | 83 ediciones, 47 documentos anteriores, chat y MCP. Faltan el recorrido con ratón y VoiceOver, y abrir los archivos en otra aplicación | Turno 4: 27.06 y línea base de 27.07 |
+| 28/12/2026 | `f0f5b41` | 27.06, 27.07 y corrección del vaciado, ya publicada en `main` (`4d75476`) | Motor 2/2 y suite de cada rama. Una cadena de 512 pasos no cabe entera en el límite: editar el último tarda 8,6 s y el pico llega a 1063 MiB | Validación de E2 |
 
 ## 2. Agentes y turnos
 
