@@ -689,6 +689,7 @@ struct WorkspaceChecks {
         try checkDesign()
         try await checkChatProviders()
         try await checkChat()
+        try await checkComponentTree()
         if MTLCreateSystemDefaultDevice() != nil {
             let viewport = MetalViewport()
             precondition(viewport.isAccessibilityElement() && viewport.accessibilityLabel() == "Modelo 3D")
