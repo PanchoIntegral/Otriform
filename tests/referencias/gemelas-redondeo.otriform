@@ -1,0 +1,67 @@
+{
+  "documentId" : "18D87E03-70CE-453B-8AD2-7FAFEFB5C089",
+  "features" : [
+    {
+      "id" : "D4966657-4A18-4765-BE52-90043C237330",
+      "name" : "Cilindro",
+      "operation" : {
+        "cylinder" : {
+          "_0" : 20,
+          "_1" : 40
+        }
+      }
+    },
+    {
+      "id" : "71BD090E-9493-4078-A9A8-7F1F599AEC13",
+      "name" : "Taladros previos",
+      "operation" : {
+        "drill" : {
+          "_0" : "D4966657-4A18-4765-BE52-90043C237330",
+          "_1" : {
+            "angle" : 0,
+            "columns" : 1,
+            "diameter" : 3,
+            "layout" : "Rectangular",
+            "pitchU" : 10,
+            "pitchV" : 12,
+            "plane" : 0,
+            "radius" : 10,
+            "rows" : 1,
+            "u" : 12,
+            "v" : 0
+          }
+        }
+      }
+    },
+    {
+      "id" : "FA621582-186D-43B7-8AA8-A996206422B5",
+      "name" : "Taladro",
+      "operation" : {
+        "hole" : {
+          "_0" : "71BD090E-9493-4078-A9A8-7F1F599AEC13",
+          "_1" : 1,
+          "_2" : 0,
+          "_3" : 20,
+          "_4" : 10
+        }
+      }
+    },
+    {
+      "id" : "856C0869-74DE-4519-BD00-7C3FD6061100",
+      "name" : "Borde",
+      "operation" : {
+        "detail" : {
+          "_0" : "FA621582-186D-43B7-8AA8-A996206422B5",
+          "_1" : {
+            "edge" : 4,
+            "face" : 0,
+            "kind" : "fillet"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

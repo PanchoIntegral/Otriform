@@ -1,0 +1,69 @@
+{
+  "documentId" : "2E382D0C-BFBE-4A30-B90F-2F2C1D2CAE88",
+  "features" : [
+    {
+      "id" : "353F6EDC-1CEC-4B0A-97D9-A67FE9F39498",
+      "name" : "Perfil",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "vertices" : [
+              {
+                "position" : [
+                  0,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  60,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  60,
+                  40
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  0,
+                  40
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "BEDA214A-5491-4F9D-B253-97DC9DCBC78F",
+      "name" : "Placa",
+      "operation" : {
+        "extrude" : {
+          "_0" : "353F6EDC-1CEC-4B0A-97D9-A67FE9F39498",
+          "_1" : 10
+        }
+      }
+    },
+    {
+      "id" : "ACBB6F9A-B028-4E21-9E6E-6ED6C37739F4",
+      "name" : "Estirado",
+      "operation" : {
+        "press" : {
+          "_0" : "BEDA214A-5491-4F9D-B253-97DC9DCBC78F",
+          "_1" : 3,
+          "_2" : 5
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

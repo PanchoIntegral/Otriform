@@ -1,0 +1,36 @@
+{
+  "documentId" : "5594E9D5-C330-4251-9050-2B839273AB59",
+  "features" : [
+    {
+      "id" : "2C48CEEE-B746-4DE4-B00C-825E8AABB1A7",
+      "name" : "Engranaje",
+      "operation" : {
+        "gear" : {
+          "_0" : {
+            "bore" : 6,
+            "module" : 1.5,
+            "teeth" : 24,
+            "thickness" : 8
+          }
+        }
+      }
+    },
+    {
+      "id" : "BEB669CB-3228-4376-818D-A7E07202C951",
+      "name" : "Borde",
+      "operation" : {
+        "detail" : {
+          "_0" : "2C48CEEE-B746-4DE4-B00C-825E8AABB1A7",
+          "_1" : {
+            "edge" : 435,
+            "face" : 0,
+            "kind" : "chamfer"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

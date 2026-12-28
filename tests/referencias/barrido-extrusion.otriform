@@ -1,0 +1,63 @@
+{
+  "documentId" : "3D198F93-5811-4B74-B09D-7CF17D486D78",
+  "features" : [
+    {
+      "id" : "C8CDF6C1-650D-4CCB-B961-44D8D67924AA",
+      "name" : "Perfil",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "openPath" : true,
+            "plane" : 1,
+            "vertices" : [
+              {
+                "position" : [
+                  0,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  40,
+                  0
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  40,
+                  30
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "18EAC2DD-ECD0-41B6-B429-D69A8E135CB5",
+      "name" : "Barrido",
+      "operation" : {
+        "sweep" : {
+          "_0" : "C8CDF6C1-650D-4CCB-B961-44D8D67924AA",
+          "_1" : 5
+        }
+      }
+    },
+    {
+      "id" : "B4BBFD33-0562-4CF8-9E88-331DC8ABECB6",
+      "name" : "Estirado",
+      "operation" : {
+        "press" : {
+          "_0" : "18EAC2DD-ECD0-41B6-B429-D69A8E135CB5",
+          "_1" : 4,
+          "_2" : 5
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

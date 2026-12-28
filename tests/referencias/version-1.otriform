@@ -1,0 +1,66 @@
+{
+  "documentId" : "F23A3039-44A4-457B-BFD2-DD422B986536",
+  "features" : [
+    {
+      "id" : "0540920C-F7DC-472C-92A5-D359B05DF9F6",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "05905EAB-1D1B-4D1A-9AAE-4FD94A9082F6",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "C7FC9747-DA4A-4672-B8A1-DF97762BC3BA",
+      "operation" : {
+        "transform" : {
+          "_0" : "05905EAB-1D1B-4D1A-9AAE-4FD94A9082F6",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "397FFFBD-722C-48CE-ABE4-EEC080F192DC",
+      "operation" : {
+        "cut" : {
+          "_0" : "0540920C-F7DC-472C-92A5-D359B05DF9F6",
+          "_1" : "C7FC9747-DA4A-4672-B8A1-DF97762BC3BA"
+        }
+      }
+    },
+    {
+      "id" : "FCBCBE6B-CBB2-4CFF-8905-DFCAC84D9F0A",
+      "operation" : {
+        "detail" : {
+          "_0" : "397FFFBD-722C-48CE-ABE4-EEC080F192DC",
+          "_1" : {
+            "edge" : 15,
+            "face" : 0,
+            "kind" : "fillet"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 1,
+  "units" : "mm"
+}

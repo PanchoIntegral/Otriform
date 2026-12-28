@@ -1,0 +1,55 @@
+{
+  "documentId" : "1909EBB3-D3C5-4C35-8C16-A4B9C3F9D2AF",
+  "features" : [
+    {
+      "id" : "4E3C572D-49FC-4F40-B437-A813F5D10229",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 100,
+          "_1" : 60,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "C210409A-B17B-485D-918D-A20754F1C2CA",
+      "name" : "Taladros",
+      "operation" : {
+        "drill" : {
+          "_0" : "4E3C572D-49FC-4F40-B437-A813F5D10229",
+          "_1" : {
+            "angle" : 0,
+            "columns" : 4,
+            "diameter" : 6,
+            "layout" : "Circular",
+            "pitchU" : 10,
+            "pitchV" : 10,
+            "plane" : 0,
+            "radius" : 20,
+            "rows" : 2,
+            "u" : 50,
+            "v" : 30
+          }
+        }
+      }
+    },
+    {
+      "id" : "969B7C07-2490-480F-B61B-83FB2236522D",
+      "name" : "Borde",
+      "operation" : {
+        "detail" : {
+          "_0" : "C210409A-B17B-485D-918D-A20754F1C2CA",
+          "_1" : {
+            "edge" : 13,
+            "face" : 0,
+            "kind" : "chamfer"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

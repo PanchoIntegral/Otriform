@@ -1,0 +1,112 @@
+{
+  "documentId" : "BCDDD2E4-C53F-4B7C-80D4-CF196140D3E2",
+  "features" : [
+    {
+      "id" : "CE3D1F8F-B9CC-4C9D-8DA7-AE6452A2CE12",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "B086BF5D-10A4-4C7F-9F95-85BA3CB1E40D",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "36626A25-1291-4AE0-9972-A13B95F806FA",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "B086BF5D-10A4-4C7F-9F95-85BA3CB1E40D",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "38E7089B-BEC4-4EF2-99CC-FCD3C8C1C827",
+      "name" : "Bolsillo",
+      "operation" : {
+        "cut" : {
+          "_0" : "CE3D1F8F-B9CC-4C9D-8DA7-AE6452A2CE12",
+          "_1" : "36626A25-1291-4AE0-9972-A13B95F806FA"
+        }
+      }
+    },
+    {
+      "id" : "76C75496-4275-48C8-B32A-F6049FF53288",
+      "name" : "Boceto de Resalte",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "support" : {
+              "body" : "38E7089B-BEC4-4EF2-99CC-FCD3C8C1C827",
+              "face" : 4
+            },
+            "vertices" : [
+              {
+                "position" : [
+                  -5,
+                  -2
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  5,
+                  -2
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  5,
+                  2
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  -5,
+                  2
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "D7E95A41-CC04-42BA-96D9-E1293C5901F7",
+      "name" : "Resalte",
+      "operation" : {
+        "relief" : {
+          "_0" : "76C75496-4275-48C8-B32A-F6049FF53288",
+          "_1" : 3,
+          "_2" : false
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

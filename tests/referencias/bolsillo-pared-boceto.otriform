@@ -1,0 +1,112 @@
+{
+  "documentId" : "2058794C-F845-4620-A804-F8B9DD60039A",
+  "features" : [
+    {
+      "id" : "47058B13-C6F3-4D38-871B-C332F9A9B046",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "BEA69A46-BD51-4649-8CCD-38C283D194DE",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "E3B9E12E-6FB6-4287-91D8-62A27CB17875",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "BEA69A46-BD51-4649-8CCD-38C283D194DE",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "A9A43563-04FD-413E-B825-E3439313E2D9",
+      "name" : "Bolsillo",
+      "operation" : {
+        "cut" : {
+          "_0" : "47058B13-C6F3-4D38-871B-C332F9A9B046",
+          "_1" : "E3B9E12E-6FB6-4287-91D8-62A27CB17875"
+        }
+      }
+    },
+    {
+      "id" : "0B86CD22-2366-441D-BA02-942D7285B00F",
+      "name" : "Boceto de Nicho",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "support" : {
+              "body" : "A9A43563-04FD-413E-B825-E3439313E2D9",
+              "face" : 9
+            },
+            "vertices" : [
+              {
+                "position" : [
+                  -2,
+                  -1
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  2,
+                  -1
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  2,
+                  1
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  -2,
+                  1
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "08ADC4B5-0963-462A-B03C-0EA112C86ABF",
+      "name" : "Nicho",
+      "operation" : {
+        "relief" : {
+          "_0" : "0B86CD22-2366-441D-BA02-942D7285B00F",
+          "_1" : 3,
+          "_2" : true
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

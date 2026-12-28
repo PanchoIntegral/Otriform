@@ -1,0 +1,71 @@
+{
+  "documentId" : "34608FA9-DF93-4B4D-9B17-C84109CB8A6B",
+  "features" : [
+    {
+      "id" : "FD94FB38-186C-4799-BCB6-D03BB7106DE2",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "BF17DA3C-E625-4EDB-BD99-91F82F2362DB",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "B956E21F-C4C4-4864-89BD-9F9FEABFA646",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "BF17DA3C-E625-4EDB-BD99-91F82F2362DB",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "5F4A64FD-B8D7-431D-964C-882C5279514C",
+      "name" : "Bolsillo",
+      "operation" : {
+        "cut" : {
+          "_0" : "FD94FB38-186C-4799-BCB6-D03BB7106DE2",
+          "_1" : "B956E21F-C4C4-4864-89BD-9F9FEABFA646"
+        }
+      }
+    },
+    {
+      "id" : "956F7791-CC6F-4A8B-954E-CCA27E5B47A5",
+      "name" : "Esquina",
+      "operation" : {
+        "detail" : {
+          "_0" : "5F4A64FD-B8D7-431D-964C-882C5279514C",
+          "_1" : {
+            "edge" : 15,
+            "face" : 0,
+            "kind" : "chamfer"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

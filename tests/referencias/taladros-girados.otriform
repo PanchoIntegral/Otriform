@@ -1,0 +1,72 @@
+{
+  "documentId" : "EA3E6F28-02FC-406D-A37E-922505B0F974",
+  "features" : [
+    {
+      "id" : "4E3C572D-49FC-4F40-B437-A813F5D10229",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 100,
+          "_1" : 60,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "C3FDBE20-08B0-47C6-81A2-A7045AEF2483",
+      "name" : "Copia",
+      "operation" : {
+        "transform" : {
+          "_0" : "4E3C572D-49FC-4F40-B437-A813F5D10229",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : true,
+            "degrees" : 90,
+            "x" : 200,
+            "y" : 0,
+            "z" : 0
+          }
+        }
+      }
+    },
+    {
+      "id" : "6017BDCE-5D46-44AF-9C1D-A9FA0BE11231",
+      "name" : "Taladros",
+      "operation" : {
+        "drill" : {
+          "_0" : "C3FDBE20-08B0-47C6-81A2-A7045AEF2483",
+          "_1" : {
+            "angle" : 0,
+            "columns" : 3,
+            "diameter" : 6,
+            "layout" : "Rectangular",
+            "pitchU" : 15,
+            "pitchV" : 20,
+            "plane" : 0,
+            "radius" : 10,
+            "rows" : 2,
+            "u" : 250,
+            "v" : 30
+          }
+        }
+      }
+    },
+    {
+      "id" : "A00D04D9-31A1-4630-ABA1-D89CF8579523",
+      "name" : "Borde",
+      "operation" : {
+        "detail" : {
+          "_0" : "6017BDCE-5D46-44AF-9C1D-A9FA0BE11231",
+          "_1" : {
+            "edge" : 12,
+            "face" : 0,
+            "kind" : "chamfer"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}
