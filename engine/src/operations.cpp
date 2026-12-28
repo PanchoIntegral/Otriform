@@ -187,7 +187,8 @@ Traced hollowedRound(const TopoDS_Shape &shape, uint32_t opening, double thickne
     const auto direction = faceAxes(shape, opening).Direction();
     BRepOffsetAPI_MakeOffsetShape inner;
     inner.PerformByJoin(shape, -thickness, 1e-5, BRepOffset_Skin, false, false, GeomAbs_Intersection);
-    if (!inner.IsDone() || inner.Shape().ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(inner.Shape()).IsValid()) return {};
+    // Open CASCADE can say it is done and give no shape.
+    if (!inner.IsDone() || inner.Shape().IsNull() || inner.Shape().ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(inner.Shape()).IsValid()) return {};
     const auto &floors = inner.Generated(selectedFace(shape, opening));
     if (floors.IsEmpty()) return {};
     const auto floor = floors.First();

@@ -422,6 +422,9 @@ void dressing(const FXShape *box) {
 }
 
 void shells(const FXShape *box) {
+    // A union that Open CASCADE cannot offset used to end the process.
+    auto post = own(fx_box(20,50,20,&error)), moved = own(fx_transform(post.get(),20,5,5,0,0,&error)), joined = own(fx_fuse(box,moved.get(),&error));
+    for (uint32_t opening=1; opening<=faces(joined.get()).size(); ++opening) if (!own(fx_shell(joined.get(),opening,1,&error))) check(error.message[0],"shell of a union");
     // Sharp, chamfered and rounded bodies go through each of the three methods.
     for (int kind : {0,1,2}) {
         auto body = own(kind ? fx_edges(box,0,0,kind == 1,2,&error) : fx_transform(box,0,0,0,0,0,&error));
