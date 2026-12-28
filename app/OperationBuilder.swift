@@ -27,6 +27,15 @@ private struct Reader {
     func target() throws -> UUID { try reference(item.target, "target") }
     func tool() throws -> UUID { try reference(item.tool, "tool") }
 
+    func component() throws -> String {
+        let levels = try need(item.component, "component").split(separator: "/", omittingEmptySubsequences: false)
+            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        guard levels.count <= 4, levels.allSatisfy({ (1...60).contains($0.count) }) else {
+            throw CADFailure.message("component admite de uno a cuatro niveles separados por «/», cada uno de 1 a 60 caracteres.")
+        }
+        return levels.joined(separator: "/")
+    }
+
     func plane() throws -> Plane {
         try need(Plane.allCases.first { $0.title == item.plane }, "plane (XY, XZ o YZ)")
     }
@@ -258,9 +267,7 @@ private extension Project {
         let base = feature.operation.inputs.first
         for i in features.indices where features[i].operation.inputs.contains(feature.id) {
             guard let base else { throw CADFailure.message("otra operación depende de \(feature.title).") }
-            let json = String(decoding: try JSONEncoder().encode(features[i]), as: UTF8.self)
-                .replacingOccurrences(of: feature.id.uuidString, with: base.uuidString)
-            features[i] = try JSONDecoder().decode(Feature.self, from: Data(json.utf8))
+            features[i].operation = try features[i].operation.replacing(feature.id, with: base)
         }
         features.removeAll { $0.id == feature.id }
     }
@@ -312,6 +319,14 @@ extension Project {
             features[i].material = material
         case "set_finish":
             features[try index(of: reader.target(), "target")].finish = try reader.need(Finish(rawValue: item.finish ?? ""), "finish")
+        case "set_component": features[try index(of: reader.target(), "target")].component = try reader.component()
+        case "update_copies":
+            let id = try reader.target()
+            _ = try index(of: id, "target")
+            let result = try updatingCopies(of: id)
+            self = result.project
+            // Later operations mean the piece the step was on, not the one it moved to.
+            for (alias, step) in aliases where step == id { aliases[alias] = result.piece }
         case "rename": features[try index(of: item.featureId, "featureId")].name = try reader.need(reader.name, "name")
         case "remove_feature": try remove(features[try index(of: item.featureId, "featureId")])
         case "delete_body": try removeTree(reader.target())

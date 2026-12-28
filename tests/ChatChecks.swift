@@ -109,6 +109,7 @@ private func checkChatSchema() throws {
     let body = Feature(operation: .box(60, 40, 10)), other = Feature(operation: .cylinder(5, 20))
     let sketch = Feature(operation: .sketch(.xy, false, 0, 0, 10, 10))
     let project = Project(features: [body, other, sketch])
+    let copy = Feature(operation: .transform(body.id, Placement(x: 100, copy: true))), hole = Feature(operation: .hole(body.id, .xy, 5, 5, 2))
     let list = (ChatDesign.schema["properties"] as! [String: [String: Any]])["operations"]!["items"] as! [String: Any]
     var covered: Set<String> = []
     for variant in list["anyOf"] as! [[String: Any]] {
@@ -118,7 +119,7 @@ private func checkChatSchema() throws {
             for (name, field) in fields {
                 switch name {
                 case "type": value[name] = type
-                case "target": value[name] = (type == "extrude" || type == "delete_body" ? sketch : body).id.uuidString
+                case "target": value[name] = (type == "update_copies" ? hole : type == "extrude" || type == "delete_body" ? sketch : body).id.uuidString
                 case "tool": value[name] = other.id.uuidString
                 case "featureId": value[name] = (type == "remove_feature" ? sketch : body).id.uuidString
                 case "parameter": value[name] = "height"
@@ -137,15 +138,15 @@ private func checkChatSchema() throws {
                 }
             }
             let operation = try JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: value))
-            let result = try project.applying([operation])
-            let added = type.hasPrefix("set_") || type == "rename" ? 0 : ["remove_feature", "delete_body"].contains(type) ? -1
+            let result = try (type == "update_copies" ? Project(features: [body, copy, hole]) : project).applying([operation])
+            let added = type.hasPrefix("set_") || type == "update_copies" || type == "rename" ? 0 : ["remove_feature", "delete_body"].contains(type) ? -1
                 : ["create_sphere", "create_cone", "create_torus", "emboss", "engrave"].contains(type) ? 2 : 1
             precondition(result.features.count == 3 + added, type)
             precondition(OperationCatalog.guide.contains(type) || type.hasPrefix("create_") || type == "intersect", "\(type) has no guide")
             covered.insert(type)
         }
     }
-    precondition(covered.count == 43, "\(covered.count) \(covered)")
+    precondition(covered.count == 45, "\(covered.count) \(covered)")
 }
 
 /// Names, batches and what the history lists of them.

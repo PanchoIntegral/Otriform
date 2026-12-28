@@ -62,6 +62,8 @@ enum OperationCatalog {
                 "parameter": choice("width", "length", "height", "radius", "diameter", "distance", "thickness")], result: false),
             operation(["set_material"], ["materialName": text, "densityGcm3": number, "youngGPa": number], target: true, result: false),
             operation(["set_finish"], ["finish": choice("Acero", "Cobre", "Grafito", "Jade", "Azul")], target: true, result: false),
+            operation(["set_component"], ["component": text], target: true, result: false),
+            operation(["update_copies"], [:], target: true, result: false),
             operation(["rename"], ["featureId": text, "name": text], result: false),
             operation(["remove_feature"], ["featureId": text], result: false),
             operation(["delete_body"], [:], target: true, result: false)
@@ -85,7 +87,14 @@ enum OperationCatalog {
     - Para rehacer una operación con otros valores, envíala completa con resultRef igual a su id en features. Conserva su lugar en el historial y todo lo posterior se recalcula. Sirve para cualquier operación, incluidos los puntos de un perfil. No sirve para create_sphere, create_cone, create_torus, emboss, engrave ni pattern_copies, que crean varias: rehaz su perfil o su operación por separado.
     - set_parameter cambia una sola medida: width, length y height de una caja; radius y height de un cilindro; height de una extrusión; diameter de una perforación; radius de un redondeo; distance de un chaflán; thickness de un vaciado.
     - rename cambia solo el nombre de una operación de features. En features, title es su tipo y name su nombre.
+    - set_component coloca un cuerpo en el árbol del diseño con una ruta de hasta cuatro niveles, como «Dron/Motores». Lo que se construye o copia después a partir de ese cuerpo hereda la ruta. Si el diseño tiene varias piezas, organízalo: asigna la ruta a cada pieza, y a una que vayas a copiar antes de copiarla.
     - remove_feature quita una operación del historial y lo posterior pasa a apoyarse en su cuerpo de entrada. delete_body borra un cuerpo y las operaciones que solo servían para él.
+
+    Piezas iguales
+    - Repite las piezas iguales con copias (pattern_copies, mirror, transform o rotate_about con copy true), nunca modelándolas otra vez. Termina la primera antes de copiarla. Los cuerpos con el mismo original en bodies son iguales.
+    - Cambiar una operación existente del original cambia también sus copias. Una operación nueva solo cambia su target: las copias siguen como estaban.
+    - update_copies lleva una operación nueva a todas las piezas iguales. Su target es el resultRef de esa operación, justo después de ella: para un agujero en los cuatro motores, through_hole sobre uno y update_copies. Con varias operaciones, un update_copies detrás de cada una. Úsalo cuando el usuario hable de todas («los motores») y no si pide cambiar solo una.
+    - Se puede partir de cualquiera de las piezas. Si está girada, reflejada o articulada respecto a las demás y la operación no se puede trasladar, el error lo explica: hazla en otra.
 
     Coordenadas
     - Z es la altura. create_box ocupa de (0,0,0) a (widthMm en X, lengthMm en Y, heightMm en Z). No está centrada.

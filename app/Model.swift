@@ -214,10 +214,10 @@ struct Project: Codable {
         }
     }
 
-    /// The body each feature repeats, or itself. Copies of a copy share the first original.
+    /// The body each feature repeats, or itself. Copies of a copy share the first original, also after being moved or assembled.
     var originals: [UUID: UUID] {
         features.reduce(into: [:]) { originals, feature in
-            originals[feature.id] = feature.operation.copied.flatMap { originals[$0] } ?? feature.id
+            originals[feature.id] = feature.operation.repeated.flatMap { originals[$0] } ?? feature.id
         }
     }
 }
@@ -613,6 +613,17 @@ enum Kernel {
             }
         }
         return (shapes, visible, motions)
+    }
+
+    /// Centers of the envelopes, also of bodies that later steps used up.
+    static func centers(_ project: Project) throws -> (UUID) throws -> SIMD3<Double> {
+        let shapes = try evaluate(project).shapes
+        return { id in
+            guard let shape = shapes[id] else { throw CADFailure.message("Cuerpo no disponible.") }
+            var m = FXMeasure(), error = FXError()
+            guard fx_measure(shape.pointer, &m, &error) != 0 else { throw failure(&error) }
+            return (SIMD3(m.min.0, m.min.1, m.min.2) + SIMD3(m.max.0, m.max.1, m.max.2)) / 2
+        }
     }
 
     static func bodies(_ project: Project) throws -> [Body] {
