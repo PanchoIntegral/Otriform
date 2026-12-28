@@ -24,6 +24,12 @@ struct SketchVertex: Codable, Equatable {
     var lockedLength: Double?
     var fixed: Bool?
     var rule: SegmentRule = .free  // Applies to the segment starting at this vertex.
+
+    /// The same vertex drawn twice is equal, although each has its own name.
+    static func == (a: Self, b: Self) -> Bool {
+        a.position == b.position && a.arcDegrees == b.arcDegrees && a.reference == b.reference
+            && a.lockedLength == b.lockedLength && a.fixed == b.fixed && a.rule == b.rule
+    }
 }
 
 struct SketchSupport: Codable, Equatable {
