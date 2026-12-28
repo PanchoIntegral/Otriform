@@ -224,6 +224,15 @@ struct Project: Codable {
     }
 }
 
+private extension Project {
+    /// Without what changes no shape: names, finishes and materials, which are always worked out again.
+    var undressed: Project {
+        var result = self
+        for i in features.indices { (result.features[i].name, result.features[i].finish, result.features[i].material) = (nil, nil, nil) }
+        return result
+    }
+}
+
 extension Operation {
     /// The body whose finish, material and component carry over to the result.
     var base: UUID? {
@@ -258,7 +267,8 @@ struct Body: Identifiable {
     let volume: Double
     let centroid: SIMD3<Double>
     var motion: KinematicMotion?
-    var raceEnds: (inner: Int,outer: Int,innerLine: Int,outerLine: Int)?
+    typealias RaceEnds = (inner: Int,outer: Int,innerLine: Int,outerLine: Int)
+    var raceEnds: RaceEnds?
 }
 
 /// Why a step gives no body in this revision. The document keeps the step as it is, to repair it.
@@ -279,6 +289,10 @@ private final class Shape {
     let pointer: OpaquePointer
     /// Without names the body is still good, but nothing on it can have a reference.
     private(set) var names: Result<FaceNames, Error> = .success([])
+
+    /// Estimate of the memory it takes with its names, without the mesh.
+    var bytes = 0
+    var faces: Int { (try? names.get().count) ?? 1 }
 
     /// The turns and planes that the numbers of the faces may depend on.
     private(set) var orientation = ""
@@ -310,6 +324,35 @@ private final class Shape {
         guard fx_edge_topology(pointer, &rows, &count, &error) != 0 else { throw CADFailure.message("El motor no indicó las aristas.") }
         return try NamedTopology(names: names.get(), edges: UnsafeBufferPointer(start: rows, count: count), orientation: orientation)
     }
+
+    typealias Solid = (bounds: FXMeasure, vertices: [FXVertex], outlines: [FXVertex], raceEnds: Body.RaceEnds?)
+    private var solid: Solid?
+
+    /// What the body looks like and measures, as the window needs it.
+    func drawn() throws -> Solid {
+        if let solid { return solid }
+        var error = FXError(), bounds = FXMeasure(), mesh = FXMesh()
+        guard fx_measure(pointer, &bounds, &error) != 0,
+              fx_mesh(pointer, 0.05, &mesh, &error) != 0 else { throw Kernel.failure(&error) }
+        defer { fx_free_mesh(mesh) }
+        let result: Solid = (bounds, Array(UnsafeBufferPointer(start: mesh.vertices, count: mesh.count)),
+                             Array(UnsafeBufferPointer(start: mesh.lines, count: mesh.lineCount)),
+                             mesh.innerEnd == 0 ? nil : (mesh.innerEnd, mesh.outerEnd, mesh.innerLineEnd, mesh.outerLineEnd))
+        solid = result
+        return result
+    }
+
+    /// For a body that is not in view any more.
+    func undraw() { solid = nil }
+
+    var size: Int { bytes + (solid.map { ($0.vertices.count + $0.outlines.count) * MemoryLayout<FXVertex>.stride } ?? 0) }
+}
+
+/// Of the whole process: what other threads do meanwhile makes it an estimate.
+private func bytesInUse() -> Int {
+    var statistics = malloc_statistics_t()
+    malloc_zone_statistics(nil, &statistics)
+    return statistics.size_in_use
 }
 
 private extension Placement {
@@ -413,10 +456,41 @@ extension Body {
 }
 
 enum Kernel {
-    static let queue = DispatchQueue(label: "com.otriform.geometry")
+    static let queue = {
+        let queue = DispatchQueue(label: "com.otriform.geometry")
+        queue.setSpecific(key: here, value: ())
+        return queue
+    }()
+    private static let here = DispatchSpecificKey<Void>()
     static let maxFileSize = 32 * 1024 * 1024
 
-    private static func failure(_ error: inout FXError) -> CADFailure {
+    /// The last regeneration that finished. The next one only makes again the shapes of the steps that `affected(since:)` gives.
+    ///
+    /// Only `queue` touches it: anywhere else everything is calculated and nothing kept.
+    private struct Kept { let project: Project, shapes: [UUID: Shape], motions: [UUID: KinematicMotion] }
+    private static var kept: Kept?
+    /// The first steps stay, up to this many bytes, and the rest are made again every time.
+    static var keptLimit = 256 * 1024 * 1024
+    static var keptBytes: Int { kept?.shapes.values.reduce(0) { $0 + $1.size } ?? 0 }
+    /// Steps whose shape the last calculation in `queue` had to make, for the checks.
+    private(set) static var made: [UUID] = []
+    /// Always empty, but for the check that wants to see a wrong piece when a dependency is missing.
+    static var overlooked: Set<UUID> = []
+
+    /// Lets go of a document that was closed.
+    static func forget() { queue.async { kept = nil } }
+
+    private static func keep(_ project: Project, _ shapes: [UUID: Shape], _ motions: [UUID: KinematicMotion]) {
+        guard DispatchQueue.getSpecific(key: here) != nil else { return }
+        var room = keptLimit
+        let first = project.features.map(\.id).filter { shapes[$0] != nil }.prefix { id in
+            room -= shapes[id]!.size
+            return room >= 0
+        }
+        kept = Kept(project: project.undressed, shapes: Dictionary(uniqueKeysWithValues: first.map { ($0, shapes[$0]!) }), motions: motions)
+    }
+
+    fileprivate static func failure(_ error: inout FXError) -> CADFailure {
         withUnsafePointer(to: &error.message) {
             $0.withMemoryRebound(to: CChar.self, capacity: 512) {
                 .message(String(cString: $0))
@@ -475,7 +549,8 @@ enum Kernel {
     /// Also gives back the project with a reference for every face and edge, and the numbers they have now.
     ///
     /// A step that stops stays as it was, reference included, so it goes on by itself once its face or edge is back.
-    private static func evaluate(_ original: Project) throws
+    /// Shapes of the last regeneration are used again when they would be the same. What the whole project has to meet is always checked.
+    private static func evaluate(_ original: Project, anew: Bool = false) throws
         -> (project: Project, shapes: [UUID: Shape], visible: [UUID], motions: [UUID: KinematicMotion], stops: [UUID: StepStop]) {
         var project = original
         guard (1...Project.currentVersion).contains(project.schemaVersion), project.units == "mm", project.features.count <= 512 else {
@@ -483,6 +558,9 @@ enum Kernel {
         }
         let graph = StepGraph(project)
         try graph.check(project.features)
+        let inQueue = DispatchQueue.getSpecific(key: here) != nil, last = inQueue && !anew ? kept : nil
+        let affected = last.map { Set(project.undressed.affected(since: $0.project)).subtracting(overlooked) } ?? []
+        let before = bytesInUse()
         var shapes: [UUID: Shape] = [:]
         var motions: [UUID: KinematicMotion] = [:]
         var sketches: [UUID: Operation] = [:]
@@ -498,6 +576,7 @@ enum Kernel {
             return shape
         }
         func input(_ id: UUID) throws -> OpaquePointer { try body(id).pointer }
+        func drives(_ wheel: UUID) -> Bool { visible.contains { held[$0] == nil && motions[$0]?.wheel?.driver == wheel } }
         for position in project.features.indices {
             if case .polygon(var profile) = project.features[position].operation {
                 profile.identify(in: project.features[position].id)
@@ -526,6 +605,16 @@ enum Kernel {
                     project.features[position] = feature
                 }
                 let operation = feature.operation
+                if let last, let shape = last.shapes[feature.id], !affected.contains(feature.id) {
+                    if case .transmission(_, let follower, _) = operation, drives(follower) {
+                        throw CADFailure.message("Elige dos engranajes distintos y una segunda rueda libre.")
+                    }
+                    shapes[feature.id] = shape
+                    motions[feature.id] = last.motions[feature.id]
+                    visible.removeAll(where: graph.consumed[feature.id]!.contains)
+                    visible.append(feature.id)
+                    continue
+                }
                 // Inputs 1 and 2 of the engine.
                 var base = operation.base.flatMap { shapes[$0] }
                 if case .relief(let sketch, _, _) = operation { base = sketches[sketch]?.base.flatMap { shapes[$0] } }
@@ -625,7 +714,7 @@ enum Kernel {
                     _ = try input(driver)
                     let second = try input(follower)
                     guard driver != follower, let first = motions[driver]?.wheel, let wheel = motions[follower]?.wheel,
-                          !visible.contains(where: { held[$0] == nil && motions[$0]?.wheel?.driver == follower }) else {
+                          !drives(follower) else {
                         throw CADFailure.message("Elige dos engranajes distintos y una segunda rueda libre.")
                     }
                     let target = try wheel.driven(by: first,id: driver,angle: angle)
@@ -777,6 +866,11 @@ enum Kernel {
                 throw CADFailure.message("\(feature.title) · \(error.localizedDescription)")
             }
         }
+        let new = project.features.map(\.id).filter { shapes[$0] != nil && shapes[$0] !== last?.shapes[$0] }
+        // Asking after every step would take longer than some of them.
+        let faces = new.reduce(1) { $0 + shapes[$1]!.faces }, bytes = max(0, bytesInUse() - before)
+        for id in new { shapes[id]!.bytes = bytes / faces * shapes[id]!.faces }
+        if inQueue { made = new }
         for id in visible where held[id] == nil {
             if let driver = motions[id]?.wheel?.driver, !visible.contains(driver) {
                 throw CADFailure.message("La rueda motriz cambió de operación. Edita su posición antes del acoplamiento.")
@@ -830,22 +924,17 @@ enum Kernel {
         }
         let bodies = try evaluated.visible.map { id in
             guard let shape = evaluated.shapes[id] else { throw CADFailure.message("Cuerpo no disponible.") }
-            var error = FXError()
-            var bounds = FXMeasure()
-            var mesh = FXMesh()
-            guard fx_measure(shape.pointer, &bounds, &error) != 0,
-                  fx_mesh(shape.pointer, 0.05, &mesh, &error) != 0 else { throw failure(&error) }
-            defer { fx_free_mesh(mesh) }
+            let (bounds, vertices, outlines, raceEnds) = try shape.drawn()
             let low = SIMD3(bounds.min.0, bounds.min.1, bounds.min.2)
             let high = SIMD3(bounds.max.0, bounds.max.1, bounds.max.2)
-            let vertices = Array(UnsafeBufferPointer(start: mesh.vertices, count: mesh.count))
-            let outlines = Array(UnsafeBufferPointer(start: mesh.lines, count: mesh.lineCount))
             return Body(id: id, vertices: vertices, outlines: outlines, finish: finishes[id] ?? .steel, material: materials[id],
                         minimum: SIMD3<Float>(low), maximum: SIMD3<Float>(high),
                         dimensions: high - low, volume: bounds.volume,
                         centroid: SIMD3(bounds.center.0,bounds.center.1,bounds.center.2), motion: evaluated.motions[id],
-                        raceEnds: mesh.innerEnd == 0 ? nil : (mesh.innerEnd,mesh.outerEnd,mesh.innerLineEnd,mesh.outerLineEnd))
+                        raceEnds: raceEnds)
         }
+        for (id, shape) in evaluated.shapes where !evaluated.visible.contains(id) { shape.undraw() }
+        keep(evaluated.project, evaluated.shapes, evaluated.motions)
         return (evaluated.project, bodies, evaluated.stops)
     }
 
@@ -879,8 +968,9 @@ enum Kernel {
         }
     }
 
+    /// Calculated from nothing, so that a file never depends on the edits before it.
     private static func visibleShape(_ project: Project, body: UUID) throws -> Shape {
-        let evaluated = try evaluate(project)
+        let evaluated = try evaluate(project, anew: true)
         guard evaluated.visible.contains(body), let shape = evaluated.shapes[body] else {
             throw CADFailure.message("Selecciona un cuerpo visible.")
         }

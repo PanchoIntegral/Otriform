@@ -9,7 +9,7 @@ import OtriformEngine
 private let environment = ProcessInfo.processInfo.environment
 
 /// One body: a plate with a hole in every step, but for a shift every 5 steps and a chamfer on the last hole every 10.
-private func chain(_ count: Int) -> [Feature] {
+func chain(_ count: Int) -> [Feature] {
     let plate = Feature(operation: .box(330, 170, 10))
     var features = [plate], holes = 0
     while features.count < count {
@@ -42,6 +42,7 @@ private extension Operation {
     func resized(by delta: Double) -> Operation? {
         switch self {
         case .box(let x, let y, let z): return .box(x + delta, y, z)
+        case .extrude(let id, let height): return .extrude(id, height + delta)
         case .hole(let id, let plane, let u, let v, let d): return .hole(id, plane, u, v, d + delta)
         case .detail(let id, let detail, let size): return .detail(id, detail, size + delta)
         case .transform(let id, var motion): motion.x += delta; return .transform(id, motion)
@@ -86,7 +87,7 @@ private func median(_ values: [Double]) -> Double {
 
 private func show(_ label: String, _ values: [Double]) {
     let middle = median(values), spread = median(values.map { abs($0 - middle) })
-    print("\(label.padding(toLength: 28, withPad: " ", startingAt: 0))" + String(format: "%10.2f ms  ± %.2f  [%.2f, %.2f]  n %d",
+    print("\(label.padding(toLength: 34, withPad: " ", startingAt: 0))" + String(format: "%10.2f ms  ± %.2f  [%.2f, %.2f]  n %d",
                                                                                  middle, spread, values.min()!, values.max()!, values.count))
 }
 
@@ -127,7 +128,7 @@ private func shares(seconds: Int, of action: () throws -> Void) throws {
         stack.append((depth, mine))
     }
     precondition(total > 100, "sample did not see the main thread")
-    print("Reparto (\(total) muestras): " + own.sorted { $0.value > $1.value }.map {
+    print("Reparto al abrir (\(total) muestras): " + own.sorted { $0.value > $1.value }.map {
         "\($0.key) " + String(format: "%.1f %%", 100 * Double($0.value) / Double(total))
     }.joined(separator: ", "))
 }
@@ -165,28 +166,40 @@ func runRegenerationBenchmark() throws -> Bool {
     var times: [String: [Double]] = [:]
     let rounds = Int(environment["OTRIFORM_BENCH_ROUNDS"] ?? "") ?? 7
     for round in 0..<rounds {
+        // Nothing is left of the document when it is opened, and every edit starts from it as it was, like the one before undone.
+        Kernel.forget()
         times["abrir", default: []].append(try milliseconds { try Kernel.regenerate(JSONDecoder().decode(Project.self, from: data)) }.time)
-        var last = project
         for (label, i) in edits {
             let (next, id) = edited(i, round)
             let result = try milliseconds { try Kernel.regenerate(next, from: project, needed: [id]) }
             precondition(result.value.stops.isEmpty)
             times[label, default: []].append(result.time)
-            last = result.value.project
+            times["deshacer · " + label, default: []].append(try milliseconds { try Kernel.regenerate(project) }.time)
+            if i == edits.last!.1 {
+                times["rehacer · " + label, default: []].append(try milliseconds { try Kernel.regenerate(result.value.project) }.time)
+                _ = try milliseconds { try Kernel.regenerate(project) }
+            }
         }
-        times["deshacer", default: []].append(try milliseconds { try Kernel.regenerate(project) }.time)
-        times["rehacer", default: []].append(try milliseconds { try Kernel.regenerate(last) }.time)
+        // From nothing as well, to know what each part costs.
+        Kernel.forget()
         // Without the bodies: no meshes, and only the measures that the steps need.
         times["solo evaluar", default: []].append(try milliseconds { try Kernel.centers(project) }.time)
+        Kernel.forget()
         let half = Project(features: Array(project.features.prefix(edits[1].1)))
         times["evaluar antes del intermedio", default: []].append(try milliseconds { try Kernel.centers(half) }.time)
+        Kernel.forget()
         let before = Project(features: Array(project.features.prefix(edits[2].1)))
         times["evaluar antes del último", default: []].append(try milliseconds { try Kernel.centers(before) }.time)
     }
-    for label in ["abrir"] + edits.map(\.0) + ["deshacer", "rehacer", "solo evaluar", "evaluar antes del intermedio", "evaluar antes del último"] {
+    let labels = edits.map(\.0)
+    for label in ["abrir"] + labels + labels.map({ "deshacer · " + $0 }) + ["rehacer · " + labels.last!, "solo evaluar", "evaluar antes del intermedio", "evaluar antes del último"] {
         show(label, times[label]!)
     }
     let peak = peakFootprint()
+    _ = try Kernel.queue.sync { try Kernel.regenerate(project) }
+    let kept = Kernel.queue.sync { Kernel.keptBytes }
+    Kernel.forget()
+    Kernel.queue.sync {}
 
     let empty = bytesInUse()
     // The closure keeps the shapes of every step, with their names and the topology of those that needed it.
@@ -208,12 +221,12 @@ func runRegenerationBenchmark() throws -> Bool {
     let triangles = bytesInUse() - bare
     fx_free_shape(shape)
     func kib(_ bytes: Int) -> String { String(format: "%.1f KiB", Double(bytes) / 1024) }
-    print("Memoria: máximo del proceso \(kib(peak)), formas y nombres de todos los pasos \(kib(all)) (\(kib(all / count)) por paso, quedan \(kib(left)) al soltarlas)")
+    print("Memoria: máximo del proceso \(kib(peak)), formas y nombres de todos los pasos \(kib(all)) (\(kib(all / count)) por paso; lo guardado se estima en \(kib(kept)), quedan \(kib(left)) al soltarlas)")
     print("Mallas de los \(opened.bodies.count) cuerpos \(kib(meshes)), triángulos de OCCT en el último cuerpo \(kib(triangles)), documento \(kib(data.count))")
 
     if environment["OTRIFORM_BENCH_SHARES"] != "0" {
         // Two regenerations or more: the samples begin and end anywhere in one.
-        try shares(seconds: max(8, Int(median(times["deshacer"]!) / 500) + 1)) { _ = try Kernel.regenerate(project) }
+        try shares(seconds: max(8, Int(median(times["abrir"]!) / 500) + 1)) { Kernel.forget(); _ = try Kernel.regenerate(project) }
     }
     print("Carga al terminar \(load())")
     return true
