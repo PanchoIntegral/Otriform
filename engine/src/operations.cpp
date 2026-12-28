@@ -18,7 +18,9 @@
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <BRepTools_Quilt.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -76,6 +78,59 @@ gp_Ax3 faceAxes(const TopoDS_Shape &shape, uint32_t number) {
     return gp_Ax3(props.CentreOfMass(),n,u);
 }
 
+/// Open CASCADE sews the shell in the order in which it stores the inner faces. Those that do not touch the opening are
+/// stored by memory address, so with two or more the numbering changed between runs. This sews in one fixed order,
+/// among those Open CASCADE could have used: a face whose number never changed keeps it.
+TopoDS_Shape settled(const TopoDS_Shape &result, BRepBuilderAPI_MakeShape &maker, const TopoDS_Shape &shape, const TopoDS_Face &opening) {
+    BRep_Builder builder;
+    TopoDS_Compound outside;
+    builder.MakeCompound(outside);
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next())
+        if (!it.Current().IsSame(opening)) builder.Add(outside, it.Current());
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> around;
+    TopExp::MapShapesAndUniqueAncestors(outside, TopAbs_VERTEX, TopAbs_EDGE, around);
+    TopExp::MapShapesAndUniqueAncestors(outside, TopAbs_EDGE, TopAbs_FACE, around);
+    ShapeMap inside;
+    const auto add = [&](const NCollection_List<TopoDS_Shape> &faces) {
+        for (const auto &face : faces) if (face.ShapeType() == TopAbs_FACE) inside.Add(face);
+    };
+    add(maker.Modified(opening));
+    // Faces along each edge of the opening, then the tubes of the edges that reach its ends.
+    for (TopExp_Explorer it(opening.Oriented(TopAbs_FORWARD), TopAbs_EDGE); it.More(); it.Next()) {
+        TopoDS_Vertex ends[2];
+        TopExp::Vertices(TopoDS::Edge(it.Current()), ends[0], ends[1]);
+        for (const TopoDS_Shape &part : {it.Current(), TopoDS_Shape(ends[0]), TopoDS_Shape(ends[1])})
+            if (const auto *sources = around.Seek(part)) for (const auto &source : *sources) add(maker.Generated(source));
+    }
+    const int touching = inside.Extent();
+    for (auto type : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+        ShapeMap sources;
+        TopExp::MapShapes(shape, type, sources);
+        for (const auto &source : sources) add(maker.Generated(source));
+    }
+    if (inside.Extent() < touching + 2) return result;
+    BRepTools_Quilt inner, all;
+    for (const auto &face : inside) inner.Add(face);
+    all.Add(outside);
+    for (TopExp_Explorer it(inner.Shells(), TopAbs_FACE); it.More(); it.Next()) all.Add(it.Current());
+    ShapeMap faces;
+    TopExp::MapShapes(result, TopAbs_FACE, faces);
+    const auto shells = all.Shells();
+    TopoDS_Solid solid;
+    builder.MakeSolid(solid);
+    int placed = 0;
+    for (TopExp_Explorer sewn(shells, TopAbs_SHELL); sewn.More(); sewn.Next()) {
+        TopoDS_Shell shell;
+        builder.MakeShell(shell);
+        for (TopExp_Explorer it(sewn.Current(), TopAbs_FACE); it.More(); it.Next())
+            if (const int index = faces.FindIndex(it.Current())) { builder.Add(shell, faces(index)); ++placed; }
+        shell.Closed(BRep_Tool::IsClosed(shell));
+        builder.Add(solid, shell);
+    }
+    solid.Closed(true);
+    return placed == faces.Extent() ? solid : result;
+}
+
 Traced hollowed(const TopoDS_Shape &shape, const TopoDS_Face &opening, double thickness) {
     NCollection_List<TopoDS_Shape> openings;
     openings.Append(opening);
@@ -85,7 +140,7 @@ Traced hollowed(const TopoDS_Shape &shape, const TopoDS_Face &opening, double th
     const auto before = numbered(shape, 1);
     auto faces = followed(before, shell);
     nameGenerated(faces, shell, shape, shape, before);
-    return {shell.Shape(), faces};
+    return {settled(shell.Shape(), shell, shape, opening), faces};
 }
 
 /// The body without its cavity. `inside` holds the origins of the faces of the cavity.
