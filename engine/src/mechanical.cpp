@@ -46,10 +46,10 @@ FXShape *fx_bearing(double bore, double outer, double width, double ball, int co
             Faces rough;
             nameRound(rough,stock.Cylinder(),shift);
             nameRound(rough,hole.Cylinder(),shift+Second);
-            std::unique_ptr<FXShape> ring(cut(stock.Shape(),hole.Shape(),rough));
+            std::unique_ptr<FXShape> ring(cut({stock.Shape()},hole.Shape(),rough));
             auto turned = recorded(*ring);
             nameRole(turned,TopExp_Explorer(groove,TopAbs_FACE).Current(),shift+7);
-            std::unique_ptr<FXShape> grooved(cut(ring->shape,groove,turned));
+            std::unique_ptr<FXShape> grooved(cut(*ring,groove,turned));
             join(faces,recorded(*grooved));
             builder.Add(assembly,grooved->shape);
         };
@@ -154,6 +154,6 @@ FXShape *fx_thread(double diameter, double pitch, double height, FXError *error)
         nameRole(faces,groove.FirstShape(),Second+Start);
         nameRole(faces,groove.LastShape(),Second+End);
         nameGrid(faces,groove,helix.Wire(),tool,4);
-        return cut(stock.Shape(),groove.Shape(),faces);
+        return cut({stock.Shape()},groove.Shape(),faces);
     });
 }

@@ -2,6 +2,7 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <numbers>
@@ -24,18 +25,23 @@
 #include <GProp_GProps.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <cmath>
 #include <memory>
 
 using namespace otriform;
 
 namespace otriform {
-FXShape *cut(const TopoDS_Shape &base, const TopoDS_Shape &tool, const Faces &faces) {
-    BRepAlgoAPI_Cut operation(base, tool);
+FXShape detached(const FXShape *handle) {
+    return {BRepBuilderAPI_Copy(shapeOf(handle), false).Shape(), handle->assembly, {}, {}, handle->size};
+}
+
+FXShape *cut(const FXShape &base, const TopoDS_Shape &tool, const Faces &faces) {
+    BRepAlgoAPI_Cut operation(base.shape, tool);
     if (!operation.IsDone() || operation.HasErrors())
         throw std::runtime_error("Falló la resta de sólidos");
     std::unique_ptr<FXShape> result(checked(operation.Shape(), followed(faces, operation)));
-    if (measure(base).volume - measure(result->shape).volume <= 1e-9)
+    if (measured(base).volume - measured(*result).volume <= 1e-9)
         throw std::runtime_error("El corte no intersecta el cuerpo");
     return result.release();
 }
@@ -44,15 +50,35 @@ FXShape *cut(const TopoDS_Shape &base, const TopoDS_Shape &tool, const Faces &fa
 namespace  {
 struct Traced { TopoDS_Shape shape; Faces faces; };
 
-/// Faces of both operands of a boolean operation.
-Faces operands(const TopoDS_Shape &base, const TopoDS_Shape &tool) {
-    auto faces = numbered(base, 1);
-    join(faces, numbered(tool, 2));
-    return faces;
-}
+/// Both operands of a boolean operation, detached together: they keep the faces and edges that they share.
+struct Pair {
+    FXShape base;
+    TopoDS_Shape tool;
+    Pair(const FXShape *a, const FXShape *b) {
+        BRep_Builder builder;
+        TopoDS_Compound both;
+        builder.MakeCompound(both);
+        for (auto shape : {shapeOf(a), shapeOf(b)}) {
+            const bool free = shape.Free();
+            builder.Add(both, shape);
+            shape.Free(free); // Add clears it in the input too.
+        }
+        const auto twin = BRepBuilderAPI_Copy(both, false).Shape();
+        TopoDS_Iterator copies(twin);
+        base.shape = copies.Value();
+        base.size = a->size;
+        copies.Next();
+        tool = copies.Value();
+    }
+    Faces faces() const {
+        auto faces = numbered(base.shape, 1);
+        join(faces, numbered(tool, 2));
+        return faces;
+    }
+};
 
-FXShape *fuse(const TopoDS_Shape &base, const TopoDS_Shape &tool, const Faces &faces) {
-    BRepAlgoAPI_Fuse op(base, tool);
+FXShape *fuse(const FXShape &base, const TopoDS_Shape &tool, const Faces &faces) {
+    BRepAlgoAPI_Fuse op(base.shape, tool);
     if (!op.IsDone() || op.HasErrors()) throw std::runtime_error("Falló la unión");
     op.SimplifyResult();
     return checked(op.Shape(), followed(faces, op));
@@ -230,7 +256,8 @@ FXShape *dressEdges(Builder &builder, const TopoDS_Shape &shape, uint32_t face, 
 int fx_overlap(const FXShape *a, const FXShape *b, double *volume, FXError *error) {
     return guarded(error,[&] {
         if (!volume) throw std::runtime_error("Falta volumen");
-        BRepAlgoAPI_Common common(shapeOf(a),shapeOf(b));
+        const Pair pair(a,b);
+        BRepAlgoAPI_Common common(pair.base.shape,pair.tool);
         if (!common.IsDone() || common.HasErrors()) throw std::runtime_error("No se pudo calcular la interferencia");
         GProp_GProps props;
         BRepGProp::VolumeProperties(common.Shape(),props);
@@ -242,7 +269,7 @@ int fx_overlap(const FXShape *a, const FXShape *b, double *volume, FXError *erro
 FXShape *fx_edges(const FXShape *base, uint32_t face, uint32_t edge, int chamfer, double size, FXError *error) {
     return guarded(error, [&] {
         dimension(size);
-        const auto &shape = shapeOf(base);
+        const auto shape = detached(base).shape;
         if (chamfer) {
             BRepFilletAPI_MakeChamfer builder(shape);
             return dressEdges(builder, shape, face, edge, size);
@@ -255,15 +282,16 @@ FXShape *fx_edges(const FXShape *base, uint32_t face, uint32_t edge, int chamfer
 FXShape *fx_shell(const FXShape *base, uint32_t face, double thickness, FXError *error) {
     return guarded(error, [&] {
         dimension(thickness);
-        const auto &shape = shapeOf(base);
-        const auto before = measure(shape);
+        const auto body = detached(base);
+        const auto &shape = body.shape;
+        const auto &before = measured(body);
         for (int i = 0; i < 3; ++i)
             if (thickness >= before.max[i] - before.min[i])
                 throw std::runtime_error("Espesor excesivo para este cuerpo");
         const auto accepted = [&](const Traced &candidate) {
             if (candidate.shape.IsNull()) throw std::runtime_error("No se pudo vaciar. Prueba un espesor menor");
             std::unique_ptr<FXShape> result(checked(candidate.shape, candidate.faces));
-            const auto after = measure(result->shape);
+            const auto &after = measured(*result);
             if (after.volume >= before.volume * (1 - 1e-4)) throw std::runtime_error("El vaciado no retiró material");
             for (int i = 0; i < 3; ++i)
                 if (after.min[i] < before.min[i] - 1e-4 || after.max[i] > before.max[i] + 1e-4)
@@ -291,29 +319,31 @@ FXShape *fx_relief(const FXShape *base, uint32_t face, const FXPoint *points, si
                    double depth, int subtract, FXError *error) {
     return guarded(error,[&] {
         dimension(depth);
-        auto axes = faceAxes(shapeOf(base),face);
+        const auto body = detached(base);
+        auto axes = faceAxes(body.shape,face);
         gp_Trsf placement;
         placement.SetDisplacement(gp_Ax3(),axes);
         auto profile = BRepBuilderAPI_Transform(polygonFace(0, points, count, bores, holes),placement,true).Shape();
         BRepPrimAPI_MakePrism tool(profile,gp_Vec(axes.Direction())*(subtract ? -depth : depth));
         auto faces = swept(tool.Prism(),profile);
-        join(faces,numbered(base->shape,1));
-        return (subtract ? cut : fuse)(base->shape,tool.Shape(),faces);
+        join(faces,numbered(body.shape,1));
+        return (subtract ? cut : fuse)(body,tool.Shape(),faces);
     });
 }
 
 FXShape *fx_press(const FXShape *base, uint32_t face, double distance, FXError *error) {
     return guarded(error,[&] {
         dimension(std::abs(distance));
-        auto direction = faceAxes(shapeOf(base),face).Direction();
-        auto surface = selectedFace(shapeOf(base),face);
+        const auto body = detached(base);
+        auto direction = faceAxes(body.shape,face).Direction();
+        auto surface = selectedFace(body.shape,face);
         BRepPrimAPI_MakePrism tool(surface,gp_Vec(direction)*distance,true);
-        const auto before = numbered(base->shape,1);
+        const auto before = numbered(body.shape,1);
         auto faces = before;
         nameRole(faces,tool.FirstShape(),Start);
         nameRole(faces,tool.LastShape(),End);
-        nameGenerated(faces,tool,surface,base->shape,before);
-        return (distance < 0 ? cut : fuse)(base->shape,tool.Shape(),faces);
+        nameGenerated(faces,tool,surface,body.shape,before);
+        return (distance < 0 ? cut : fuse)(body,tool.Shape(),faces);
     });
 }
 
@@ -334,7 +364,7 @@ FXShape *fx_transform(const FXShape *base, double x, double y, double z, int axi
         if (axis < 0 || axis > 2 || !std::isfinite(degrees))
             throw std::runtime_error("Eje o ángulo no válido");
         const auto &input = shapeOf(base);
-        const auto b = measure(input);
+        const auto &b = measured(*base);
         const gp_Pnt center((b.min[0]+b.max[0])/2, (b.min[1]+b.max[1])/2, (b.min[2]+b.max[2])/2);
         gp_Trsf motion;
         motion.SetRotation(gp_Ax1(center, normal(2-axis)), std::remainder(degrees, 360.0) * std::numbers::pi / 180);
@@ -345,33 +375,38 @@ FXShape *fx_transform(const FXShape *base, double x, double y, double z, int axi
 }
 FXShape *fx_fuse(const FXShape *base, const FXShape *tool, FXError *error) {
     return guarded(error, [&] {
-        return fuse(shapeOf(base), shapeOf(tool), operands(shapeOf(base), shapeOf(tool)));
+        const Pair pair(base, tool);
+        return fuse(pair.base, pair.tool, pair.faces());
     });
 }
 FXShape *fx_common(const FXShape *base, const FXShape *tool, FXError *error) {
     return guarded(error, [&] {
-        BRepAlgoAPI_Common op(shapeOf(base), shapeOf(tool));
+        const Pair pair(base, tool);
+        BRepAlgoAPI_Common op(pair.base.shape, pair.tool);
         if (!op.IsDone() || op.HasErrors()) throw std::runtime_error("Falló la intersección");
-        return checked(op.Shape(), followed(operands(shapeOf(base), shapeOf(tool)), op));
+        return checked(op.Shape(), followed(pair.faces(), op));
     });
 }
 FXShape *fx_cut(const FXShape *base, const FXShape *tool, FXError *error) {
-    return guarded(error, [&] { return cut(shapeOf(base), shapeOf(tool), operands(shapeOf(base), shapeOf(tool))); });
+    return guarded(error, [&] {
+        const Pair pair(base, tool);
+        return cut(pair.base, pair.tool, pair.faces());
+    });
 }
 FXShape *fx_hole(const FXShape *base, double u, double v, double diameter, int axis, FXError *error) {
     return guarded(error, [&] {
         coordinate(u); coordinate(v); dimension(diameter);
-        const auto &input = shapeOf(base);
+        const auto body = detached(base);
         const auto direction = normal(axis);
-        const auto bounds = measure(input);
+        const auto &bounds = measured(body);
         const int component = 2 - axis;
         const double start = bounds.min[component] - 1;
         const double height = bounds.max[component] - start + 1;
         const gp_Ax2 placement(point(axis, u, v, start), direction);
         BRepPrimAPI_MakeCylinder tool(placement, diameter / 2, height);
-        auto faces = numbered(input, 1);
+        auto faces = numbered(body.shape, 1);
         nameRound(faces, tool.Cylinder());
-        return cut(input, tool.Shape(), faces);
+        return cut(body, tool.Shape(), faces);
     });
 }
 FXShape *fx_countersink(const FXShape *base, double u, double v, double diameter, double outer, int axis, FXError *error) {
@@ -380,7 +415,7 @@ FXShape *fx_countersink(const FXShape *base, double u, double v, double diameter
         if (outer <= diameter) throw std::runtime_error("El avellanado debe superar el diámetro del agujero");
         std::unique_ptr<FXShape> hole(fx_hole(base,u,v,diameter,axis,error));
         if (!hole) return static_cast<FXShape *>(nullptr);
-        const auto bounds = measure(shapeOf(base));
+        const auto &bounds = measured(*base);
         const auto top = bounds.max[2-axis];
         const double depth = (outer-diameter)/2;
         if (depth >= top-bounds.min[2-axis]) throw std::runtime_error("Avellanado demasiado profundo");
@@ -388,6 +423,6 @@ FXShape *fx_countersink(const FXShape *base, double u, double v, double diameter
         BRepPrimAPI_MakeCone tool(placement,diameter/2,outer/2+1,depth+1);
         auto faces = recorded(*hole);
         nameRound(faces,tool.Cone(),Second);
-        return cut(hole->shape,tool.Shape(),faces);
+        return cut(*hole,tool.Shape(),faces);
     });
 }

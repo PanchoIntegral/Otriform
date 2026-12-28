@@ -37,6 +37,10 @@ FXMeasure measure(const TopoDS_Shape &shape) {
     center.Coord(result.center[0], result.center[1], result.center[2]);
     return result;
 }
+const FXMeasure &measured(const FXShape &shape) {
+    if (!shape.size) shape.size = measure(shape.shape);
+    return *shape.size;
+}
 FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly) {
     if (shape.IsNull() || !BRepCheck_Analyzer(shape).IsValid())
         throw std::runtime_error("El resultado B-Rep no es válido");
@@ -46,10 +50,10 @@ FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly) {
     solids.Next();
     if (assembly) return new FXShape{shape,true,origins(shape,faces)};
     if (solids.More()) throw std::runtime_error("La operación debe producir un único sólido");
-    const double volume = measure(solid).volume;
-    if (!std::isfinite(volume) || volume <= 0)
+    const auto size = measure(solid);
+    if (!std::isfinite(size.volume) || size.volume <= 0)
         throw std::runtime_error("El volumen del sólido debe ser positivo");
-    return new FXShape{solid,false,origins(solid,faces)};
+    return new FXShape{solid,false,origins(solid,faces),{},size};
 }
 
 gp_Dir normal(int plane) {
@@ -94,7 +98,8 @@ FXShape *fx_cylinder(double radius, double height, FXError *error) {
 int fx_measure(const FXShape *handle, FXMeasure *result, FXError *error) {
     return guarded(error, [&] {
         if (!result) throw std::runtime_error("Falta el resultado");
-        *result = measure(shapeOf(handle));
+        shapeOf(handle);
+        *result = measured(*handle);
         return 1;
     });
 }
