@@ -262,7 +262,7 @@ struct Body: Identifiable {
 }
 
 /// Why a step gives no body in this revision. The document keeps the step as it is, to repair it.
-struct StepStop: Equatable {
+struct StepStop: LocalizedError, Equatable {
     enum Cause: Equatable {
         /// Its face or edge is gone, or several could be it.
         case lost, ambiguous
@@ -272,6 +272,7 @@ struct StepStop: Equatable {
     let cause: Cause
     /// One sentence for the user.
     let message: String
+    var errorDescription: String? { message }
 }
 
 private final class Shape {
@@ -472,7 +473,10 @@ enum Kernel {
     }
 
     /// Also gives back the project with a reference for every face and edge, and the numbers they have now.
-    private static func evaluate(_ original: Project) throws -> (project: Project, shapes: [UUID: Shape], visible: [UUID], motions: [UUID: KinematicMotion]) {
+    ///
+    /// A step that stops stays as it was, reference included, so it goes on by itself once its face or edge is back.
+    private static func evaluate(_ original: Project) throws
+        -> (project: Project, shapes: [UUID: Shape], visible: [UUID], motions: [UUID: KinematicMotion], stops: [UUID: StepStop]) {
         var project = original
         guard (1...Project.currentVersion).contains(project.schemaVersion), project.units == "mm", project.features.count <= 512 else {
             throw CADFailure.message("Versión, unidades o cantidad de operaciones incompatibles.")
@@ -482,6 +486,9 @@ enum Kernel {
         var sketches: [UUID: Operation] = [:]
         var seen: Set<UUID> = []
         var visible: [UUID] = []
+        var stops: [UUID: StepStop] = [:]
+        /// Bodies still in view only because this step, which uses them up, stopped.
+        var held: [UUID: Feature] = [:]
         func body(_ id: UUID) throws -> Shape {
             guard visible.contains(id), let shape = shapes[id] else {
                 throw CADFailure.message("Referencia a un cuerpo anterior no disponible.")
@@ -498,6 +505,16 @@ enum Kernel {
             do {
                 guard seen.insert(feature.id).inserted else { throw CADFailure.message("Identificador duplicado.") }
                 try feature.material?.validate()
+                let roots = feature.operation.inputs.compactMap { id in
+                    stops[id].map { if case .dependency(let first) = $0.cause { first } else { id } }
+                }
+                if let first = project.features.first(where: { roots.contains($0.id) }) {
+                    throw StepStop(cause: .dependency(first.id), message: "Necesita «\(first.title)», que está detenido.")
+                }
+                // Otherwise the stopped step could not be repaired any more.
+                if let user = (feature.operation.inputs + project.consumed(by: feature)).lazy.compactMap({ held[$0] }).first {
+                    throw CADFailure.message("Ese cuerpo es el que usa «\(user.title)», que está detenido. Repara o elimina antes ese paso.")
+                }
                 var error = FXError()
                 let pointer: OpaquePointer?
                 if var selection = feature.operation.selection {
@@ -606,7 +623,7 @@ enum Kernel {
                     _ = try input(driver)
                     let second = try input(follower)
                     guard driver != follower, let first = motions[driver]?.wheel, let wheel = motions[follower]?.wheel,
-                          !visible.contains(where: { motions[$0]?.wheel?.driver == follower }) else {
+                          !visible.contains(where: { held[$0] == nil && motions[$0]?.wheel?.driver == follower }) else {
                         throw CADFailure.message("Elige dos engranajes distintos y una segunda rueda libre.")
                     }
                     let target = try wheel.driven(by: first,id: driver,angle: angle)
@@ -751,22 +768,28 @@ enum Kernel {
                 }
                 shapes[feature.id] = shape
                 visible.append(feature.id)
+            } catch let stop as StepStop {
+                stops[feature.id] = stop
+                for id in project.consumed(by: feature) { held[id] = feature }
             } catch {
                 throw CADFailure.message("\(feature.title) · \(error.localizedDescription)")
             }
         }
-        for id in visible {
+        for id in visible where held[id] == nil {
             if let driver = motions[id]?.wheel?.driver, !visible.contains(driver) {
                 throw CADFailure.message("La rueda motriz cambió de operación. Edita su posición antes del acoplamiento.")
             }
         }
-        return (project, shapes, visible, motions)
+        return (project, shapes, visible, motions, stops)
     }
 
     /// Centers of the envelopes, also of bodies that later steps used up.
     static func centers(_ project: Project) throws -> (UUID) throws -> SIMD3<Double> {
-        let shapes = try evaluate(project).shapes
+        let evaluated = try evaluate(project), shapes = evaluated.shapes
         return { id in
+            if evaluated.stops[id] != nil {
+                throw CADFailure.message("Una de las piezas iguales está detenida. Repárala antes o cambia solo esta pieza.")
+            }
             guard let shape = shapes[id] else { throw CADFailure.message("Cuerpo no disponible.") }
             var m = FXMeasure(), error = FXError()
             guard fx_measure(shape.pointer, &m, &error) != 0 else { throw failure(&error) }
@@ -776,10 +799,19 @@ enum Kernel {
 
     static func bodies(_ project: Project) throws -> [Body] { try regenerate(project).bodies }
 
-    /// The project with its references and current numbers, which is the one to keep, and its bodies. `shown` is the one being changed.
-    static func regenerate(_ project: Project, from shown: Project? = nil) throws -> (project: Project, bodies: [Body], stops: [UUID: StepStop]) {
+    /// The project with its references and current numbers, which is the one to keep, its bodies and the steps without one.
+    ///
+    /// `shown` is the project being changed. Fails if a step that it does not have stops, or one of those in `needed`.
+    static func regenerate(_ project: Project, from shown: Project? = nil, needed: Set<UUID> = []) throws
+        -> (project: Project, bodies: [Body], stops: [UUID: StepStop]) {
         if let shown { try project.checkNumbers(since: shown) }
         let evaluated = try evaluate(project)
+        if let shown {
+            let old = Set(shown.features.map(\.id))
+            for feature in project.features where needed.contains(feature.id) || !old.contains(feature.id) {
+                if let stop = evaluated.stops[feature.id] { throw CADFailure.message("\(feature.title) · \(stop.message)") }
+            }
+        }
         var finishes: [UUID: Finish] = [:]
         var materials: [UUID: PhysicalMaterial] = [:]
         for feature in project.features {
@@ -812,14 +844,15 @@ enum Kernel {
                         centroid: SIMD3(bounds.center.0,bounds.center.1,bounds.center.2), motion: evaluated.motions[id],
                         raceEnds: mesh.innerEnd == 0 ? nil : (mesh.innerEnd,mesh.outerEnd,mesh.innerLineEnd,mesh.outerLineEnd))
         }
-        return (evaluated.project, bodies, [:])
+        return (evaluated.project, bodies, evaluated.stops)
     }
 
     /// Gives a reference to the number in an operation, taken from the body as `project` shows it.
     static func pinning(_ project: Project) throws -> (Operation) throws -> Operation {
         let shapes = try evaluate(project).shapes
         return { operation in
-            guard var selection = operation.selection, let shape = shapes[selection.body] else { return operation }
+            guard var selection = operation.selection else { return operation }
+            guard let shape = shapes[selection.body] else { throw CADFailure.message("Ese paso no tiene cuerpo ahora.") }
             try selection.pin { try shape.topology.get() }
             guard selection.isPinned else {
                 throw CADFailure.message(selection.edge == 0 ? "La cara \(selection.face) no existe o no se puede seguir."
