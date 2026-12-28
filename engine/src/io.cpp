@@ -29,13 +29,14 @@ int fx_export(const FXShape *handle, const char *path, int format, double deflec
         if (!path || !*path) throw std::runtime_error("Ruta vacía");
         if (format == 0) {
             STEPControl_Writer writer;
-            if (writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone &&
+            if (writer.Transfer(detached(handle).shape, STEPControl_AsIs) == IFSelect_RetDone &&
                 writer.Write(path) == IFSelect_RetDone) return 1;
         } else if (format == 1) {
-            triangulate(shape, deflection);
+            const auto meshed = detached(handle).shape;
+            triangulate(meshed, deflection);
             StlAPI_Writer writer;
             writer.ASCIIMode() = false;
-            if (writer.Write(shape, path)) return 1;
+            if (writer.Write(meshed, path)) return 1;
         } else if (format == 2 && BRepTools::Write(shape, path)) {
             return 1;
         }

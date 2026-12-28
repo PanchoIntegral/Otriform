@@ -5,8 +5,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -574,6 +576,87 @@ void twins() {
     check(compared > 40,"twins compared");
 }
 
+// The steps of a history share their input: no operation may leave a trace in it, not even in its tolerances, also when it fails.
+void reuse() {
+    auto path = (std::filesystem::temp_directory_path() / "otriform-reuse-XXXXXX").string();
+    check(mkdtemp(path.data()),"reuse: temporary directory");
+    const auto text = [&](const FXShape *shape) {
+        const auto file = path + "/body.brep";
+        check(fx_export(shape,file.c_str(),2,0.05,&error),"reuse: export");
+        std::ifstream in(file);
+        return std::string(std::istreambuf_iterator<char>(in),{});
+    };
+    const FXPoint square[] = {{-3,-3},{3,-3},{3,3},{-3,3}};
+    const FXPoint wide[] = {{-20,-15},{20,-15},{20,15},{-20,15}}, narrow[] = {{-8,-9},{9,-7},{8,8},{-9,7}};
+    auto cylinder = own(fx_cylinder(20,30,&error)), box = own(fx_box(80,60,12,&error));
+    auto rounded = own(fx_edges(box.get(),2,0,0,2,&error));
+    const std::pair<const char *,Shape> bodies[] = {
+        {"box",own(fx_box(80,60,12,&error))},
+        {"plate",own(fx_hole(rounded.get(),20,20,6,0,&error))},
+        {"drilled cylinder",own(fx_hole(cylinder.get(),0,15,8,1,&error))},
+        {"transition",own(fx_loft(0,wide,4,narrow,4,40,&error))},
+    };
+    auto bar = own(fx_box(10,10,60,&error));
+    size_t made = 0, failed = 0;
+    for (const auto &[what,body] : bodies) {
+        const auto *base = body.get();
+        FXMeasure m{};
+        check(fx_measure(base,&m,&error),"reuse: measure");
+        const double x = (m.min[0]+m.max[0])/2, y = (m.min[1]+m.max[1])/2, z = m.min[2]-5;
+        auto through = own(fx_transform(bar.get(),x,y,z,0,0,&error)), grazing = own(fx_transform(bar.get(),m.max[0]-10+5e-8,y,z,0,0,&error));
+        auto beside = own(fx_transform(base,3,0,0,0,0,&error));
+        const auto query = [](int done) { check(done,error.message); return static_cast<FXShape *>(nullptr); };
+        const std::function<FXShape *()> operations[] = {
+            [&] { return fx_hole(base,x+9,y+3,5,0,&error); },
+            [&] { return fx_countersink(base,x+9,y+3,3,5,0,&error); },
+            [&] { return fx_edges(base,0,0,0,0.3,&error); },
+            [&] { return fx_edges(base,0,0,1,0.3,&error); },
+            [&] { return fx_shell(base,2,1,&error); },
+            [&] { return fx_press(base,2,3,&error); },
+            [&] { return fx_press(base,2,-3,&error); },
+            [&] { return fx_relief(base,2,square,4,nullptr,0,2,0,&error); },
+            [&] { return fx_relief(base,2,square,4,nullptr,0,2,1,&error); },
+            [&] { return fx_transform(base,1,2,3,2,20,&error); },
+            [&] { return fx_mirror(base,2,-50,&error); },
+            [&] { return fx_fuse(base,through.get(),&error); },
+            [&] { return fx_cut(base,through.get(),&error); },
+            [&] { return fx_common(base,through.get(),&error); },
+            [&] { return fx_cut(base,grazing.get(),&error); },
+            [&] { return fx_common(base,beside.get(),&error); },
+            [&] { double volume; return query(fx_overlap(base,grazing.get(),&volume,&error)); },
+            [&] { FXDrawing out{}; query(fx_drawing(base,3,y+0.3,&out,&error)); fx_free_drawing(&out); return static_cast<FXShape *>(nullptr); },
+            [&] { FXMesh mesh{}; query(fx_mesh(base,0.05,&mesh,&error)); fx_free_mesh(mesh); return static_cast<FXShape *>(nullptr); },
+            [&] { return query(fx_export(base,(path+"/body.stl").c_str(),1,0.05,&error)); },
+            [&] { return query(fx_export(base,(path+"/body.step").c_str(),0,0.05,&error)); },
+            // Rejected after the geometry was tried.
+            [&] { return fx_edges(base,0,0,0,25,&error); },
+            [&] { return fx_shell(base,2,11.9,&error); },
+            [&] { return fx_hole(base,m.max[0]+20,y,5,0,&error); },
+            [&] { return fx_common(base,bar.get(),&error); },
+        };
+        const std::string clean[] = {text(base),text(through.get()),text(grazing.get()),text(beside.get()),text(bar.get())};
+        std::vector<std::string> first;
+        for (int round=0; round<3; ++round) for (size_t i=0; i<std::size(operations); ++i) {
+            auto result = own(operations[i]());
+            const auto now = result ? std::to_string(numbering(result.get())) + text(result.get()) : std::string();
+            ++(result ? made : failed);
+            if (first.size() == i) first.push_back(now);
+            const bool same = now == first[i];
+            size_t input = 0;
+            for (auto *shape : {base,static_cast<const FXShape *>(through.get()),static_cast<const FXShape *>(grazing.get()),
+                                static_cast<const FXShape *>(beside.get()),static_cast<const FXShape *>(bar.get())}) {
+                if (text(shape) != clean[input]) std::cerr << what << ", operation " << i << ", input " << input << ": ";
+                check(text(shape) == clean[input],"an operation changed its input");
+                ++input;
+            }
+            if (!same) std::cerr << what << ", operation " << i << ", round " << round << ": ";
+            check(same,"a reused body gave another result");
+        }
+    }
+    check(made > 150 && failed > 60,"reuse: operations tried");
+    std::filesystem::remove_all(path);
+}
+
 void invalid(const FXShape *box) {
     const FXOrigin *rows = nullptr;
     const FXEdgeTopology *table = nullptr;
@@ -612,4 +695,5 @@ void checkOrigins() {
     copies(box.get());
     numbers(box.get());
     twins();
+    reuse();
 }

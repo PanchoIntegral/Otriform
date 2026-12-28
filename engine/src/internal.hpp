@@ -4,6 +4,7 @@
 #include <TopoDS_Shape.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <cstdio>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 #include <BRepBuilderAPI_MakeShape.hxx>
@@ -20,6 +21,7 @@ struct FXShape {
     bool assembly = false;
     std::vector<FXOrigin> origins;
     mutable std::vector<FXEdgeTopology> edges = {}; // Filled by the first fx_edge_topology.
+    mutable std::optional<FXMeasure> size = {}; // Filled by checked or by the first measured.
 };
 
 namespace otriform {
@@ -61,8 +63,12 @@ void dimension(double value);
 void coordinate(double value);
 const TopoDS_Shape &shapeOf(const FXShape *handle);
 FXMeasure measure(const TopoDS_Shape &shape);
+const FXMeasure &measured(const FXShape &shape);
 FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly = false);
-FXShape *cut(const TopoDS_Shape &base, const TopoDS_Shape &tool, const Faces &faces);
+/// A copy with the same numbers, for the algorithms of Open CASCADE that write tolerances, curves or triangles into what they receive.
+/// It shares the geometry. SetNonDestructive would avoid some copies, but it changes the numbers of some intersections.
+FXShape detached(const FXShape *handle);
+FXShape *cut(const FXShape &base, const TopoDS_Shape &tool, const Faces &faces);
 gp_Dir normal(int plane);
 gp_Pnt point(int plane, double u, double v, double d = 0);
 TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes);

@@ -47,7 +47,7 @@ void triangulate(const TopoDS_Shape &shape, double deflection) {
 int fx_mesh(const FXShape *handle, double deflection, FXMesh *result, FXError *error) {
     return guarded(error, [&] {
         if (!result) throw std::runtime_error("Falta el resultado");
-        const auto &shape = shapeOf(handle);
+        const auto shape = detached(handle).shape;
         triangulate(shape, deflection);
         std::vector<FXVertex> vertices, lines;
         ShapeMap edges;
@@ -63,15 +63,19 @@ int fx_mesh(const FXShape *handle, double deflection, FXMesh *result, FXError *e
                 raceEnds[i] = n;
             }
         }
-        for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next(), ++faceId) {
+        // Seams are asked of the body itself: the copy forgets those that a cut left with a single side.
+        TopExp_Explorer source(shapeOf(handle), TopAbs_FACE);
+        for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next(), source.Next(), ++faceId) {
             const auto &face = TopoDS::Face(faces.Current());
             TopLoc_Location location;
             const auto &mesh = BRep_Tool::Triangulation(face, location);
             if (mesh.IsNull()) throw std::runtime_error("Cara sin teselar");
-            for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            TopExp_Explorer side(source.Current(), TopAbs_EDGE);
+            for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next(), side.Next()) {
                 const auto &edge = TopoDS::Edge(it.Current());
                 const uint32_t id = edges.FindIndex(edge);
-                if (!id || drawn[id] || BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, face)) continue;
+                if (!id || drawn[id] || BRep_Tool::Degenerated(edge) ||
+                    BRep_Tool::IsClosed(TopoDS::Edge(side.Current()), TopoDS::Face(source.Current()))) continue;
                 const auto &polygon = BRep_Tool::PolygonOnTriangulation(edge, mesh, location);
                 if (polygon.IsNull()) continue;
                 drawn[id] = true;
