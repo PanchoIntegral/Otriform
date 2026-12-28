@@ -34,7 +34,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 
 | Tarea | Entrega | Responsable | Estado | Rama y commit | Notas |
 |---|---|---|---|---|---|
-| 27.01 Reproducir el fallo de referencias | E1 | QA | 🟡 | `fase27/27.01-regresion` | Caso descrito en la sección 4. Falta la prueba de regresión |
+| 27.01 Reproducir el fallo de referencias | E1 | QA | 🔵 | `fase27/27.01-regresion` | `4b90308`: 46 ediciones, 32 fallan hoy sin avisar. Se une con 27.04 |
 | 27.02 Seguimiento de caras y aristas | E1 | A | 🟡 | `fase27/27.02-historial` | |
 | 27.03 Referencias persistentes y migración | E1 | B | 🟡 | `fase27/27.03-referencias` | |
 | 27.04 Integración en las operaciones | E1 | A, B | ⬜ | | |
