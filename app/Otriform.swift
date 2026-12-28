@@ -43,6 +43,9 @@ final class Workspace: ObservableObject {
         setHidden(Set(bodies.map(\.id)).subtracting(ids), true)
     }
 
+    /// Steps without a body because of a face or edge that is gone, and those that depend on them.
+    @Published private(set) var stops: [UUID: StepStop] = [:]
+
     @Published var face: UInt32?
     @Published var edge: UInt32?
     @Published private(set) var location: URL?
@@ -54,6 +57,7 @@ final class Workspace: ObservableObject {
     private var previewRequest: UUID?
     @Published private(set) var pendingAgentPlan: UUID?
     private var candidate: Project?
+    private var candidateStops: [UUID: StepStop] = [:]
     @Published private(set) var chatPlan: ChatPlan?
     var onChatPlanEnd: ((UUID, ChatPlan.Status) -> Void)?
     var onDocumentReplaced: (() -> Void)?
@@ -85,12 +89,13 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func install(_ candidate: Project, _ output: [Body], select: UUID?) {
+    private func install(_ candidate: Project, _ output: [Body], _ stops: [UUID: StepStop], select: UUID?) {
         clearFeaturePreview()
         if let plan = pendingAgentPlan { finishPlan(plan, "stale_revision") }
         finishChatPlan(.stale)
         project = candidate
         bodies = output
+        self.stops = stops
         hidden.formIntersection(output.map(\.id))
         revision += 1
         meshRevision += 1
@@ -188,14 +193,14 @@ final class Workspace: ObservableObject {
         let edit = editing(feature), shown = project
         work({
             let (next, piece) = try edit()
-            let (candidate, output) = try Kernel.regenerate(next, from: shown)
-            return (candidate, piece, output)
-        }) { candidate, piece, output in
+            let (candidate, output, stops) = try Kernel.regenerate(next, from: shown)
+            return (candidate, piece, output, stops)
+        }) { candidate, piece, output, stops in
             self.undo.append(self.project)
             if self.undo.count > 20 { self.undo.removeFirst() }
             self.redo.removeAll()
             let added = candidate.features.dropFirst(self.project.features.count)
-            self.install(candidate, output, select: piece)
+            self.install(candidate, output, stops, select: piece)
             if case .transform = feature.operation, added.count > 1 { self.selectionIDs = added.map(\.id) }
             self.dirty = true
             onCommit()
@@ -219,7 +224,7 @@ final class Workspace: ObservableObject {
 
     func moveHistory(back: Bool) {
         guard let candidate = (back ? undo : redo).last else { return }
-        work({ try Kernel.regenerate(candidate) }) { candidate, output in
+        work({ try Kernel.regenerate(candidate) }) { candidate, output, stops in
             if back {
                 self.redo.append(self.project)
                 self.undo.removeLast()
@@ -227,7 +232,7 @@ final class Workspace: ObservableObject {
                 self.undo.append(self.project)
                 self.redo.removeLast()
             }
-            self.install(candidate, output, select: output.last?.id)
+            self.install(candidate, output, stops, select: output.last?.id)
             self.dirty = true
         }
     }
@@ -243,12 +248,12 @@ final class Workspace: ObservableObject {
 
     func new() {
         guard !busy, confirmDiscard() else { return }
-        replace(with: Project(), bodies: [], url: nil)
+        replace(with: Project(), bodies: [], stops: [:], url: nil)
     }
 
-    private func replace(with next: Project, bodies: [Body], url: URL?) {
+    private func replace(with next: Project, bodies: [Body], stops: [UUID: StepStop], url: URL?) {
         stopAgent()
-        install(next, bodies, select: bodies.last?.id)
+        install(next, bodies, stops, select: bodies.last?.id)
         location = url
         dirty = false
         undo.removeAll()
@@ -284,7 +289,7 @@ final class Workspace: ObservableObject {
         }) { result in
             var document = result.0
             if asCopy { document.documentId = UUID() }
-            self.replace(with: document, bodies: result.1, url: asCopy ? nil : url)
+            self.replace(with: document, bodies: result.1, stops: result.2, url: asCopy ? nil : url)
         }
     }
 
@@ -1418,10 +1423,11 @@ extension Workspace {
 
     private func clearProposal() {
         candidate = nil
+        candidateStops = [:]
         if preview != nil { preview = nil; meshRevision += 1 }
     }
 
-    private func evaluate(_ operations: [AgentOperation], title: String? = nil) async -> Result<(Project, [Body]), Error> {
+    private func evaluate(_ operations: [AgentOperation], title: String? = nil) async -> Result<(Project, [Body], [UUID: StepStop]), Error> {
         let start = project
         busy = true
         defer { busy = false }
@@ -1435,11 +1441,11 @@ extension Workspace {
         }
     }
 
-    private func commit(_ candidate: Project, _ output: [Body]) {
+    private func commit(_ candidate: Project, _ output: [Body], _ stops: [UUID: StepStop]) {
         undo.append(project)
         if undo.count > 20 { undo.removeFirst() }
         redo.removeAll()
-        install(candidate, output, select: output.last?.id)
+        install(candidate, output, stops, select: output.last?.id)
         dirty = true
     }
 
@@ -1482,10 +1488,11 @@ extension Workspace {
         let result = await evaluate(operations, title: title)
         try Task.checkCancellation()
         guard snapshot == chatSnapshot, !hasProposal else { throw stale }
-        let (draft, output) = try result.get()
+        let (draft, output, stops) = try result.get()
         let plan = ChatPlan(id: UUID(), revision: revision, expires: now().addingTimeInterval(120))
         clearFeaturePreview()
         candidate = draft
+        candidateStops = stops
         preview = output
         meshRevision += 1
         chatPlan = plan
@@ -1501,8 +1508,9 @@ extension Workspace {
         guard !busy else { return }
         guard now() < plan.expires else { finishChatPlan(.expired); return }
         guard plan.revision == revision, let candidate, let preview else { finishChatPlan(.stale); return }
+        let stops = candidateStops
         finishChatPlan(.applied)
-        commit(candidate, preview)
+        commit(candidate, preview, stops)
     }
 
     private func finishChatPlan(_ status: ChatPlan.Status) {
@@ -1550,8 +1558,9 @@ extension Workspace {
             return
         }
         guard let candidate, let preview else { return }
+        let stops = candidateStops
         finishPlan(id, "applied")
-        commit(candidate, preview)
+        commit(candidate, preview, stops)
     }
 
     func agentCall(_ request: AgentRequest) async -> AgentReply {
@@ -1620,9 +1629,10 @@ extension Workspace {
                     guard self.session === session, revision == base, !hasProposal, now() < session.expires, now() < expiration else {
                         return AgentReply(error: "STALE_OR_EXPIRED")
                     }
-                    let (draft, output) = try result.get()
+                    let (draft, output, stops) = try result.get()
                     preview = output
                     candidate = draft
+                    candidateStops = stops
                     meshRevision += 1
                 } catch {
                     return AgentReply(error: "INVALID_GEOMETRY · \(error.localizedDescription)")

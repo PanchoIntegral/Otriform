@@ -261,6 +261,19 @@ struct Body: Identifiable {
     var raceEnds: (inner: Int,outer: Int,innerLine: Int,outerLine: Int)?
 }
 
+/// Why a step gives no body in this revision. The document keeps the step as it is, to repair it.
+struct StepStop: Equatable {
+    enum Cause: Equatable {
+        /// Its face or edge is gone, or several could be it.
+        case lost, ambiguous
+        /// Needs the body of this other step, the first one that stopped.
+        case dependency(UUID)
+    }
+    let cause: Cause
+    /// One sentence for the user.
+    let message: String
+}
+
 private final class Shape {
     let pointer: OpaquePointer
     /// Without names the body is still good, but nothing on it can have a reference.
@@ -764,7 +777,7 @@ enum Kernel {
     static func bodies(_ project: Project) throws -> [Body] { try regenerate(project).bodies }
 
     /// The project with its references and current numbers, which is the one to keep, and its bodies. `shown` is the one being changed.
-    static func regenerate(_ project: Project, from shown: Project? = nil) throws -> (project: Project, bodies: [Body]) {
+    static func regenerate(_ project: Project, from shown: Project? = nil) throws -> (project: Project, bodies: [Body], stops: [UUID: StepStop]) {
         if let shown { try project.checkNumbers(since: shown) }
         let evaluated = try evaluate(project)
         var finishes: [UUID: Finish] = [:]
@@ -799,7 +812,7 @@ enum Kernel {
                         centroid: SIMD3(bounds.center.0,bounds.center.1,bounds.center.2), motion: evaluated.motions[id],
                         raceEnds: mesh.innerEnd == 0 ? nil : (mesh.innerEnd,mesh.outerEnd,mesh.innerLineEnd,mesh.outerLineEnd))
         }
-        return (evaluated.project, bodies)
+        return (evaluated.project, bodies, [:])
     }
 
     /// Gives a reference to the number in an operation, taken from the body as `project` shows it.
