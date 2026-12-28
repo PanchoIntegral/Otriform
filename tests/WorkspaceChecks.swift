@@ -691,6 +691,7 @@ struct WorkspaceChecks {
         try await checkChat()
         try await checkComponentTree()
         try await checkLinkedCopies()
+        try checkReferenceNaming()
         try await checkReferences()
         if MTLCreateSystemDefaultDevice() != nil {
             let viewport = MetalViewport()
