@@ -1,18 +1,18 @@
-# Foxium · Desarrollo en paralelo
+# Otriform · Desarrollo en paralelo
 
 **Objetivo de la primera entrega**. Abrir una pieza existente, asignar materiales, explorar un montaje explosionado, editar un boceto restringido y generar el desarrollo de una chapa con dos pliegues. Cada función debe poder probarse por separado.
 
-Foxium es un CAD local para macOS en Apple Silicon. SwiftUI y MetalKit presentan el modelo. Open CASCADE calcula la geometría en C++20 mediante una API C. Consulta el [estado de las fases y la instalación](README.md) antes de comenzar.
+Otriform es un CAD local para macOS en Apple Silicon. SwiftUI y MetalKit presentan el modelo. Open CASCADE calcula la geometría en C++20 mediante una API C. Consulta el [estado de las fases y la instalación](README.md) antes de comenzar.
 
 ## 1. Encargo para el coordinador
 
 Copia este bloque en una sesión que pueda coordinar agentes. Para sesiones independientes usa el bloque de la sección 2.
 
-> Actúa como integrador de Foxium. Lee README-AGENTES.md y README.md. Comprueba el estado de Git y ejecuta las pruebas de referencia. Si existe una base común, prepara una carpeta de trabajo independiente por agente. Delega A, B y C en paralelo. Reserva D para cuando A esté integrado porque comparten Engineering.swift y Model.swift. Si hay menos agentes disponibles, sigue la cola de la sección 3. Comunica a cada agente la carpeta, la rama, el identificador de la base y su ficha. Recoge y revisa los resultados, integra una entrega por vez y ejecuta las pruebas de la sección 5. Informa de lo aprobado, lo pendiente y los fallos reproducibles. No publiques ni sobrescribas cambios ajenos.
+> Actúa como integrador de Otriform. Lee README-AGENTES.md y README.md. Comprueba el estado de Git y ejecuta las pruebas de referencia. Si existe una base común, prepara una carpeta de trabajo independiente por agente. Delega A, B y C en paralelo. Reserva D para cuando A esté integrado porque comparten Engineering.swift y Model.swift. Si hay menos agentes disponibles, sigue la cola de la sección 3. Comunica a cada agente la carpeta, la rama, el identificador de la base y su ficha. Recoge y revisa los resultados, integra una entrega por vez y ejecuta las pruebas de la sección 5. Informa de lo aprobado, lo pendiente y los fallos reproducibles. No publiques ni sobrescribas cambios ajenos.
 
 ### Preparar la base una sola vez
 
-Desde la raíz de Foxium, el integrador comprueba la rama, el estado y el identificador de partida.
+Desde la raíz de Otriform, el integrador comprueba la rama, el estado y el identificador de partida.
 
 ```sh
 git branch --show-current
@@ -31,16 +31,16 @@ git diff --cached --check
 Comprueba que el índice solo contiene el proyecto previsto, sin credenciales, rutas privadas ni binarios generados. Entonces crea la base local.
 
 ```sh
-git commit -m "Base de Foxium para desarrollo paralelo"
+git commit -m "Base de Otriform para desarrollo paralelo"
 ```
 
 Si ya existe historial, usa un commit que incluya el trabajo que deben recibir los agentes. Los cambios locales sin registrar no pasan a un worktree nuevo. Ejecuta las pruebas de referencia antes de repartir tareas. Si una falla, conserva el comando y el error original para distinguir regresiones.
 
 ```sh
 base=$(git rev-parse --verify HEAD)
-git worktree add -b fase/materiales ../Foxium-A "$base"
-git worktree add -b fase/explosion ../Foxium-B "$base"
-git worktree add -b fase/restricciones ../Foxium-C "$base"
+git worktree add -b fase/materiales ../Otriform-A "$base"
+git worktree add -b fase/explosion ../Otriform-B "$base"
+git worktree add -b fase/restricciones ../Otriform-C "$base"
 git worktree list
 ```
 
@@ -50,7 +50,7 @@ Abre cada carpeta como espacio de trabajo independiente con permiso de escritura
 
 Sustituye los campos entre corchetes. Usa una sesión por ficha.
 
-> Trabaja en Foxium como agente [ID] dentro de [carpeta], rama [rama], base [commit]. Lee README-AGENTES.md, tu ficha y las instrucciones del repositorio. Usa Ponytail en modo completo. Implementa la primera entrega de tu ficha con interfaz en español, validación, pruebas positivas y negativas y compatibilidad con documentos anteriores. Respeta la propiedad de archivos de la sección 4. Ejecuta las comprobaciones aplicables y entrega el informe de la sección 6. Si necesitas un archivo compartido, indica el símbolo y el cambio preciso al integrador. No cambies de rama, publiques, borres trabajo ajeno ni marques como probado algo que no ejecutaste.
+> Trabaja en Otriform como agente [ID] dentro de [carpeta], rama [rama], base [commit]. Lee README-AGENTES.md, tu ficha y las instrucciones del repositorio. Usa Ponytail en modo completo. Implementa la primera entrega de tu ficha con interfaz en español, validación, pruebas positivas y negativas y compatibilidad con documentos anteriores. Respeta la propiedad de archivos de la sección 4. Ejecuta las comprobaciones aplicables y entrega el informe de la sección 6. Si necesitas un archivo compartido, indica el símbolo y el cambio preciso al integrador. No cambies de rama, publiques, borres trabajo ajeno ni marques como probado algo que no ejecutaste.
 
 ## 3. Reparto y dependencias
 
@@ -70,7 +70,7 @@ Sustituye los campos entre corchetes. Usa una sesión por ficha.
 
 ### A · Materiales físicos
 
-- **Archivos**. `app/Engineering.swift` y las secciones de `Feature`, `Body` y `Kernel.bodies` en `app/Model.swift`. El integrador conecta el inspector de `app/Foxium.swift`.
+- **Archivos**. `app/Engineering.swift` y las secciones de `Feature`, `Body` y `Kernel.bodies` en `app/Model.swift`. El integrador conecta el inspector de `app/Otriform.swift`.
 - **Entrega**. Material editable por pieza con nombre, densidad en g/cm³ y módulo de Young opcional en GPa. Separa material físico y acabado visual. Guarda la asignación, conserva la herencia al transformar o duplicar y permite deshacer. Los documentos sin material deben seguir abriendo con la opción de densidad uniforme identificada como estimación.
 - **Aceptación**. Dos cubos de 10 mm de lado con centros X en 5 y 25 mm y densidades 2 y 8 dan 2 g y 8 g, masa total 10 g y centro de masa X en 21 mm. El CSV debe coincidir con la interfaz. Rechaza densidad cero, negativa o no finita. Comprueba guardar, reabrir y cambiar un material sin alterar el otro.
 
@@ -114,9 +114,9 @@ Sustituye los campos entre corchetes. Usa una sesión por ficha.
 
 | Área | Regla de integración |
 |---|---|
-| `app/Foxium.swift`, `app/Automation.swift` | El integrador conecta menús, inspector, comandos e historial. Cada agente entrega la firma de su vista y un ejemplo de llamada. |
+| `app/Otriform.swift`, `app/Automation.swift` | El integrador conecta menús, inspector, comandos e historial. Cada agente entrega la firma de su vista y un ejemplo de llamada. |
 | `app/Model.swift`, `app/Engineering.swift` | A primero, D después. Los demás agentes leen estos archivos y entregan propuestas de cambios al integrador. |
-| `engine/include/foxium.h`, `engine/src/internal.hpp`, `engine/CMakeLists.txt`, `scripts/build-app.sh` | El integrador coordina firmas, propiedad de memoria, registro de fuentes y bibliotecas necesarias tanto en CMake como en Swift. |
+| `engine/include/otriform.h`, `engine/src/internal.hpp`, `engine/CMakeLists.txt`, `scripts/build-app.sh` | El integrador coordina firmas, propiedad de memoria, registro de fuentes y bibliotecas necesarias tanto en CMake como en Swift. |
 | `tests/WorkspaceChecks.swift`, `engine/tests/unit.cpp`, `engine/tests/check.cpp` | En ramas separadas, añade una función de prueba con nombre propio y una llamada acotada. El integrador conserva todas las llamadas al fusionar. En carpeta común, el integrador es el único editor. |
 | `README.md`, esta guía y versiones de documentos | El integrador actualiza el estado tras verificar cada entrega y documenta cualquier migración. |
 
@@ -148,13 +148,13 @@ scripts/build-app.sh --test
 
 ```sh
 swift build --package-path mcp --scratch-path build/mcp
-FOXIUM_TEST_CODEX=1 scripts/build-app.sh --test
-codesign --verify --deep --strict --verbose build/Foxium.app
+OTRIFORM_TEST_CODEX=1 scripts/build-app.sh --test
+codesign --verify --deep --strict --verbose build/Otriform.app
 ```
 
-El integrador revisa el diff de cada rama y los resultados antes de fusionarla. Tras integrar A, crea la carpeta de D desde la rama integrada con `git worktree add -b fase/chapa ../Foxium-D HEAD`. Para E, F y G usa el mismo patrón cuando estén disponibles sus dependencias. Si el agente entrega un parche en vez de un commit, revisa también los archivos nuevos.
+El integrador revisa el diff de cada rama y los resultados antes de fusionarla. Tras integrar A, crea la carpeta de D desde la rama integrada con `git worktree add -b fase/chapa ../Otriform-D HEAD`. Para E, F y G usa el mismo patrón cuando estén disponibles sus dependencias. Si el agente entrega un parche en vez de un commit, revisa también los archivos nuevos.
 
-**Prueba manual final**. Abre la app compilada, carga `examples/Transmision.foxium` y trabaja con una copia. Verifica la selección, navegación y simulación. Prueba cada función nueva desde su menú, cancela una edición, aplica otra, deshaz, rehace, guarda y vuelve a abrir. Revisa el PDF, DXF o CSV afectado en un lector independiente cuando esté disponible. Registra cualquier prueba omitida.
+**Prueba manual final**. Abre la app compilada, carga `examples/Transmision.otriform` y trabaja con una copia. Verifica la selección, navegación y simulación. Prueba cada función nueva desde su menú, cancela una edición, aplica otra, deshaz, rehace, guarda y vuelve a abrir. Revisa el PDF, DXF o CSV afectado en un lector independiente cuando esté disponible. Registra cualquier prueba omitida.
 
 ## 6. Informe de entrega
 

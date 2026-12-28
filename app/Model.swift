@@ -1,5 +1,5 @@
 import Foundation
-import FoxiumEngine
+import OtriformEngine
 import simd
 
 enum CADFailure: LocalizedError {
@@ -305,7 +305,7 @@ extension Body {
 }
 
 enum Kernel {
-    static let queue = DispatchQueue(label: "com.foxium.geometry")
+    static let queue = DispatchQueue(label: "com.otriform.geometry")
     static let maxFileSize = 32 * 1024 * 1024
 
     private static func failure(_ error: inout FXError) -> CADFailure {

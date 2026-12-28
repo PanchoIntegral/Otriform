@@ -25,7 +25,7 @@
 #include <cmath>
 #include <algorithm>
 
-using namespace foxium;
+using namespace otriform;
 
 namespace  {
 TopoDS_Wire profileWire(int plane, const FXPoint *points, size_t count, bool closed) {
@@ -60,7 +60,7 @@ TopoDS_Wire profileWire(int plane, const FXPoint *points, size_t count, bool clo
 }
 }
 
-namespace foxium {
+namespace otriform {
 TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes) {
     BRepBuilderAPI_MakeFace face(profileWire(plane,points,count,true), true);
     if (!face.IsDone() || !BRepCheck_Analyzer(face.Face()).IsValid())
@@ -91,7 +91,7 @@ FXShape *prism(const TopoDS_Face &face, int plane, double height) {
     displacement *= height;
     return checked(BRepPrimAPI_MakePrism(face, displacement).Shape());
 }
-} // namespace foxium
+} // namespace otriform
 
 int fx_validate_path(int plane, const FXPoint *path, size_t count, FXError *error) {
     return guarded(error,[&] {

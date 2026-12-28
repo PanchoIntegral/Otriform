@@ -203,7 +203,7 @@ func checkChat() async throws {
     checkComponents()
     try checkChatSchema()
 
-    let suite = "foxium.chat.checks." + UUID().uuidString
+    let suite = "otriform.chat.checks." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let provider = ScriptedProvider()
@@ -384,7 +384,7 @@ func checkChat() async throws {
     precondition(chat.messages.isEmpty && store.chatPlan == nil && store.preview == nil)
 
     // Replacing the document ends the conversation, and the late answer touches neither.
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".foxium")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".otriform")
     defer { try? FileManager.default.removeItem(at: file) }
     try JSONEncoder().encode(Project(features: [Feature(operation: .box(1, 2, 3))])).write(to: file)
     try await late("Cambia el documento", plate) {

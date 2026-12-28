@@ -1,5 +1,5 @@
 #pragma once
-#include "foxium.h"
+#include "otriform.h"
 #include <Standard_Failure.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
@@ -12,7 +12,7 @@
 
 struct FXShape { TopoDS_Shape shape; bool assembly = false; };
 
-namespace foxium {
+namespace otriform {
 using ShapeMap = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
 
 template<class Function>
@@ -40,4 +40,4 @@ gp_Pnt point(int plane, double u, double v, double d = 0);
 TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes);
 FXShape *prism(const TopoDS_Face &face, int plane, double height);
 void triangulate(const TopoDS_Shape &shape, double deflection);
-} // namespace foxium
+} // namespace otriform

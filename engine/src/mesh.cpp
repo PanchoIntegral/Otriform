@@ -13,9 +13,9 @@
 #include <vector>
 #include <algorithm>
 
-using namespace foxium;
+using namespace otriform;
 
-namespace foxium {
+namespace otriform {
 void triangulate(const TopoDS_Shape &shape, double deflection) {
     dimension(deflection);
     BRepTools::Clean(shape);
@@ -42,7 +42,7 @@ void triangulate(const TopoDS_Shape &shape, double deflection) {
         if (kept != triangles->NbTriangles()) triangles->ResizeTriangles(kept,true);
     }
 }
-} // namespace foxium
+} // namespace otriform
 
 int fx_mesh(const FXShape *handle, double deflection, FXMesh *result, FXError *error) {
     return guarded(error, [&] {

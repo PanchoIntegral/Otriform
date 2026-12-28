@@ -7,7 +7,7 @@ import sys
 
 contents = pathlib.Path(sys.argv[1]).resolve()
 search_paths = [pathlib.Path(path) for path in sys.argv[2:]]
-main = contents / "MacOS" / "Foxium"
+main = contents / "MacOS" / "Otriform"
 frameworks = contents / "Frameworks"
 frameworks.mkdir(exist_ok=True)
 pending = [main]

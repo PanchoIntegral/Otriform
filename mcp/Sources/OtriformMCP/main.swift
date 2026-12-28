@@ -2,14 +2,14 @@ import Foundation
 import MCP
 import Network
 
-let server = Server(name: "foxium", version: "0.1.0", instructions: """
-    Foxium es un CAD paramétrico. Diseña con propose_design a partir de get_document_summary, cuyo campo state describe \
-    operaciones, cuerpos, caras, aristas y selección. El usuario aprueba cada propuesta en Foxium.
+let server = Server(name: "otriform", version: "0.1.0", instructions: """
+    Otriform es un CAD paramétrico. Diseña con propose_design a partir de get_document_summary, cuyo campo state describe \
+    operaciones, cuerpos, caras, aristas y selección. El usuario aprueba cada propuesta en Otriform.
 
     \(OperationCatalog.guide)
     """)
 await server.addTool(
-    Tool(name: "echo", description: "Comprueba el transporte stdio de Foxium.",
+    Tool(name: "echo", description: "Comprueba el transporte stdio de Otriform.",
          inputSchema: ["type": "object", "properties": ["message": ["type": "string"]],
                        "required": ["message"]])
 ) { arguments, _ in
@@ -50,7 +50,7 @@ func register(_ name: String, _ description: String, _ fields: [String: Value], 
             }
             return .text(String(decoding: data, as: UTF8.self))
         } catch {
-            return CallTool.Result(content: [.text("FOXIUM_UNAVAILABLE: Pide al usuario que abra Foxium y use MCP → Autorizar documento actual. (\(error))")], isError: true)
+            return CallTool.Result(content: [.text("OTRIFORM_UNAVAILABLE: Pide al usuario que abra Otriform y use MCP → Autorizar documento actual. (\(error))")], isError: true)
         }
     }
 }
@@ -58,13 +58,13 @@ await register("get_document_summary", "Resume el documento autorizado y proporc
 await register("list_features", "Lista las operaciones y sus parámetros en milímetros.", document)
 await register("get_measurements", "Devuelve dimensiones y volumen calculados por OCCT.", body)
 await register("validate_geometry", "Devuelve la validación del cuerpo calculada por el motor.", body)
-await register("propose_design", "Previsualiza un lote de operaciones CAD en milímetros. Sigue la guía del servidor. Si falla, corrige la causa y envía el lote completo con otro requestId. La aprobación ocurre en Foxium.",
+await register("propose_design", "Previsualiza un lote de operaciones CAD en milímetros. Sigue la guía del servidor. Si falla, corrige la causa y envía el lote completo con otro requestId. La aprobación ocurre en Otriform.",
                proposal.merging(["operations": operations]) { _, new in new })
 await register("analyze_printability", "Comprueba el cierre de la malla visual y la envolvente X, Y y Z en la orientación actual.",
                body.merging(["buildVolumeMm": ["type": "array", "items": number, "minItems": 3, "maxItems": 3]]) { _, new in new })
 await register("get_plan_status", "Consulta el estado de la propuesta.", plan)
 await register("discard_plan", "Descarta una propuesta pendiente.", plan)
-await register("propose_export", "Solicita exportar un cuerpo. La ruta y su aprobación se eligen en Foxium.",
+await register("propose_export", "Solicita exportar un cuerpo. La ruta y su aprobación se eligen en Otriform.",
                proposal.merging(["bodyId": uuid, "format": ["enum": ["step", "stl"]]]) { _, new in new })
 
 try await server.start(transport: StdioTransport())
@@ -74,10 +74,10 @@ enum IPCFailure: Error { case unpaired, IO }
 
 func callApp(_ tool: String, _ arguments: [String: Value]) async throws -> Data {
     let env = ProcessInfo.processInfo.environment
-    let file = URL.applicationSupportDirectory.appending(path: "Foxium/mcp.json")
+    let file = URL.applicationSupportDirectory.appending(path: "Otriform/mcp.json")
     let saved = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))) ?? [:]
-    guard let path = env["FOXIUM_SOCKET"] ?? saved["socket"],
-          let token = env["FOXIUM_TOKEN"] ?? saved["token"] else { throw IPCFailure.unpaired }
+    guard let path = env["OTRIFORM_SOCKET"] ?? saved["socket"],
+          let token = env["OTRIFORM_TOKEN"] ?? saved["token"] else { throw IPCFailure.unpaired }
     var message = arguments
     message["token"] = .string(token)
     message["tool"] = .string(tool)
@@ -87,7 +87,7 @@ func callApp(_ tool: String, _ arguments: [String: Value]) async throws -> Data 
     let connection = NWConnection(to: .unix(path: path), using: NWParameters(tls: nil, tcp: NWProtocolTCP.Options()))
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
-            let queue = DispatchQueue(label: "com.foxium.mcp.call")
+            let queue = DispatchQueue(label: "com.otriform.mcp.call")
             let call = IPCExchange(connection: connection, continuation: continuation)
             connection.stateUpdateHandler = { state in
                 switch state {

@@ -24,7 +24,7 @@
 #include <memory>
 #include <algorithm>
 
-using namespace foxium;
+using namespace otriform;
 
 FXShape *fx_bearing(double bore, double outer, double width, double ball, int count, FXError *error) {
     return guarded(error,[&] {

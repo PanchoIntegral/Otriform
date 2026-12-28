@@ -9,9 +9,9 @@
 #include <TopExp_Explorer.hxx>
 #include <cmath>
 
-using namespace foxium;
+using namespace otriform;
 
-namespace foxium {
+namespace otriform {
 void dimension(double value) {
     if (!std::isfinite(value) || value < 0.001 || value > 10000)
         throw std::runtime_error("La dimensión debe estar entre 0.001 y 10000 mm");
@@ -68,7 +68,7 @@ gp_Pnt point(int plane, double u, double v, double d) {
         default: throw std::runtime_error("Plano no válido");
     }
 }
-} // namespace foxium
+} // namespace otriform
 
 FXShape *fx_box(double x, double y, double z, FXError *error) {
     return guarded(error, [&] {

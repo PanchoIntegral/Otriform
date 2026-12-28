@@ -4,21 +4,21 @@
             "type": "swift",
             "request": "launch",
             "args": [],
-            "cwd": "${workspaceFolder:Foxium}/mcp",
-            "name": "Debug FoxiumMCP (mcp)",
-            "target": "FoxiumMCP",
+            "cwd": "${workspaceFolder}/mcp",
+            "name": "Debug OtriformMCP (mcp)",
+            "target": "OtriformMCP",
             "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug FoxiumMCP (mcp)"
+            "preLaunchTask": "swift: Build Debug OtriformMCP (mcp)"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
-            "cwd": "${workspaceFolder:Foxium}/mcp",
-            "name": "Release FoxiumMCP (mcp)",
-            "target": "FoxiumMCP",
+            "cwd": "${workspaceFolder}/mcp",
+            "name": "Release OtriformMCP (mcp)",
+            "target": "OtriformMCP",
             "configuration": "release",
-            "preLaunchTask": "swift: Build Release FoxiumMCP (mcp)"
+            "preLaunchTask": "swift: Build Release OtriformMCP (mcp)"
         }
     ]
 }

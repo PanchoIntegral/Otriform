@@ -258,14 +258,15 @@ final class Workspace: ObservableObject {
     func open() {
         guard !busy, confirmDiscard() else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.init(filenameExtension: "foxium") ?? .json]
+        // Documents were .foxium before the app was renamed.
+        panel.allowedContentTypes = ["otriform", "foxium"].compactMap { UTType(filenameExtension: $0) }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         open(from: url)
     }
 
     func openTransmissionExample() {
         guard !busy, confirmDiscard() else { return }
-        guard let url = Bundle.main.url(forResource: "Transmision",withExtension: "foxium") else {
+        guard let url = Bundle.main.url(forResource: "Transmision",withExtension: "otriform") else {
             issue = "No se encontró el ejemplo de transmisión."
             return
         }
@@ -277,7 +278,7 @@ final class Workspace: ObservableObject {
             let data = try Kernel.read(url)
             let document: Project
             do { document = try JSONDecoder().decode(Project.self, from: data) }
-            catch is DecodingError { throw CADFailure.message("El documento Foxium está dañado o tiene un formato incompatible.") }
+            catch is DecodingError { throw CADFailure.message("El documento Otriform está dañado o tiene un formato incompatible.") }
             return (document, try Kernel.bodies(document))
         }) { result in
             var document = result.0
@@ -293,8 +294,8 @@ final class Workspace: ObservableObject {
             url = location
         } else {
             let panel = NSSavePanel()
-            panel.allowedContentTypes = [.init(filenameExtension: "foxium") ?? .json]
-            panel.nameFieldStringValue = "Pieza.foxium"
+            panel.allowedContentTypes = [.init(filenameExtension: "otriform") ?? .json]
+            panel.nameFieldStringValue = "Pieza.otriform"
             guard panel.runModal() == .OK, let chosen = panel.url else { return }
             url = chosen
         }
@@ -1020,7 +1021,7 @@ struct WorkspaceView: View {
         }
         .onChange(of: store.revision) { _, _ in draft = nil }
         .onChange(of: draft?.id) { _, id in if id != nil { showInspector = true } }
-        .alert("Foxium", isPresented: Binding(get: { polygonEditor == nil && store.issue != nil }, set: { if !$0 { store.issue = nil } })) {
+        .alert("Otriform", isPresented: Binding(get: { polygonEditor == nil && store.issue != nil }, set: { if !$0 { store.issue = nil } })) {
             Button("Aceptar") { store.issue = nil }
         } message: { Text(store.issue ?? "") }
     }
@@ -1097,18 +1098,18 @@ struct WorkspaceView: View {
                     Button("Copiar variables de conexión") {
                         let pasteboard = NSPasteboard.general
                         pasteboard.clearContents()
-                        pasteboard.setString("FOXIUM_SOCKET=\(session.path)\nFOXIUM_TOKEN=\(session.token)", forType: .string)
+                        pasteboard.setString("OTRIFORM_SOCKET=\(session.path)\nOTRIFORM_TOKEN=\(session.token)", forType: .string)
                     }
                     Button("Revocar sesión") { store.stopAgent() }
                 } else {
                     Button("Autorizar documento actual") { store.startAgent() }
                 }
                 Divider()
-                let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/foxium-mcp-server").path
+                let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/otriform-mcp-server").path
                 Button("Copiar comando para Claude Code") {
                     let quoted = "'" + helper.replacingOccurrences(of: "'", with: "'\\''") + "'"
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("claude mcp add --scope user foxium -- \(quoted)", forType: .string)
+                    NSPasteboard.general.setString("claude mcp add --scope user otriform -- \(quoted)", forType: .string)
                 }
                 .disabled(!FileManager.default.isExecutableFile(atPath: helper))
             }
@@ -1319,7 +1320,7 @@ struct WorkspaceView: View {
     }
 }
 
-#if !FOXIUM_TEST
+#if !OTRIFORM_TEST
 @MainActor
 final class AppLifecycle: NSObject, NSApplicationDelegate {
     weak var workspace: Workspace?
@@ -1333,12 +1334,20 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct FoxiumApp: App {
+struct OtriformApp: App {
     @StateObject private var workspace = Workspace()
     @NSApplicationDelegateAdaptor(AppLifecycle.self) private var lifecycle
 
+    init() {
+        // The app was called Foxium: its settings move over once.
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: "chat.provider") == nil,
+              let old = defaults.persistentDomain(forName: "local.foxium.cad") else { return }
+        old.forEach { defaults.set($1, forKey: $0) }
+    }
+
     var body: some Scene {
-        Window("Foxium", id: "main") {
+        Window("Otriform", id: "main") {
             WorkspaceView(store: workspace)
                 .onAppear { lifecycle.workspace = workspace }
         }
@@ -1395,7 +1404,7 @@ extension Workspace {
             plan.status = status
             session.plans[id] = plan
             audit.append("\(Date()) \(id) rev=\(plan.revision) origin=mcp \(status)")
-            Logger(subsystem: "local.foxium.cad", category: "mcp").notice(
+            Logger(subsystem: "local.otriform.cad", category: "mcp").notice(
                 "plan=\(id.uuidString, privacy: .public) revision=\(plan.revision) result=\(status, privacy: .public)"
             )
             if audit.count > 100 { audit.removeFirst() }

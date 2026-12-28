@@ -1,4 +1,8 @@
-# Foxium
+<img src="app/Otriform.png" alt="Otriform by Otrilsoft" width="420">
+
+# Otriform
+
+CAD paramétrico local para macOS, de la familia Otrilsoft. Antes se llamaba Foxium: los documentos `.foxium` se siguen abriendo, y si existe la carpeta de datos anterior, las cuentas del asistente siguen en ella para no perder la sesión.
 
 CAD mecánico local para macOS en Apple Silicon. SwiftUI y MetalKit presentan el modelo. Open CASCADE construye y valida los sólidos en C++20 mediante una API C. Las operaciones y los documentos manuales funcionan sin conexión.
 
@@ -6,21 +10,21 @@ CAD mecánico local para macOS en Apple Silicon. SwiftUI y MetalKit presentan el
 
 ## Estado del desarrollo
 
-**Foxium ya guarda y recupera la placa de prueba, y el cliente MCP de Codex puede solicitar y descartar una propuesta.** Las pruebas automáticas recorren el flujo manual en el modelo de la app. Bambu Studio laminó el STL exportado. Quedan por verificar los controles de la interfaz, la impresión física y el recorrido completo desde una petición en español hasta la aprobación local.
+**Otriform ya guarda y recupera la placa de prueba, y el cliente MCP de Codex puede solicitar y descartar una propuesta.** Las pruebas automáticas recorren el flujo manual en el modelo de la app. Bambu Studio laminó el STL exportado. Quedan por verificar los controles de la interfaz, la impresión física y el recorrido completo desde una petición en español hasta la aprobación local.
 
-La numeración sigue el plan de implementación de Foxium, que adelantó la placa imprimible a la fase 2.
+La numeración sigue el plan de implementación de Otriform, que adelantó la placa imprimible a la fase 2.
 
 | Fase | Ya está implementado | Qué falta para cerrar |
 | --- | --- | --- |
 | **0. Motor y entorno** | C++20 y OCCT en ARM64, adaptador C, pruebas del motor, intercambio STEP/STL y prueba MCP por stdio. | Criterio técnico de esta fase verificado en el Mac de desarrollo. |
 | **1. App nativa y visor 3D** | SwiftUI, visor Metal, caja y cilindro, órbita, zoom, desplazamiento, vistas ortogonales, ajuste, cuadrícula y ejes. | Probar interacción real con mouse y trackpad, Retina y rendimiento del visor. Se verificó la inicialización del pipeline Metal. |
 | **2. Perforaciones y primera pieza** | Resta de sólidos, perforaciones, selección de cuerpos y caras, medición y STL. Se verificó el cierre del STL de 60 × 40 × 10 mm y se laminó en Bambu Studio. | Repetir el flujo desde la interfaz e imprimir la placa de prueba en la Bambu Lab A1. |
-| **3. Documentos e historial** | Formato `.foxium` versionado, regeneración de operaciones, guardado atómico y deshacer/rehacer. El B-Rep de los sólidos importados queda incorporado al documento. | Validar los diálogos de guardado y apertura. Las pruebas ya cubren archivos dañados, versiones incompatibles y errores de escritura. La regeneración actual evalúa el historial completo. |
+| **3. Documentos e historial** | Formato `.otriform` versionado, regeneración de operaciones, guardado atómico y deshacer/rehacer. El B-Rep de los sólidos importados queda incorporado al documento. | Validar los diálogos de guardado y apertura. Las pruebas ya cubren archivos dañados, versiones incompatibles y errores de escritura. La regeneración actual evalúa el historial completo. |
 | **4. Bocetos y extrusión** | Rectángulos y círculos en XY, XZ y YZ, edición numérica, colocación con clic, ajuste a rejilla y previsualización de extrusión. | Verificar visualmente la colocación, la edición y la previsualización en los tres planos. Las pruebas comprueban posición, dimensiones, volumen y descarte de la vista previa para ambos perfiles en cada plano. |
 | **5. Intercambio y MVP manual** | Importación STEP de un sólido, exportación STEP/STL y ZIP ARM64 con bibliotecas incluidas y firma local. | Probar el paquete en otro Mac ARM64 sin Homebrew y revisar el visor y los bocetos con VoiceOver. Revisar licencias y notarización antes de una distribución general. |
 | **6. Transacciones para MCP** | Planes tipados, borradores aislados, aprobación local, aplicación como un lote, deshacer por lote, revisión e idempotencia. | Verificar el selector nativo. Las pruebas ya cubren cancelación, rechazo de solicitudes simultáneas, errores de escritura y reintentos. |
 | **7. Servidor MCP local** | Helper con el SDK Swift fijado, stdio y socket Unix privado. Tras desconectar el cliente simulado, Codex consultó la misma sesión, pidió una vista previa y la descartó. | Probar una desconexión durante una operación y la recuperación del cliente. |
-| **8. Codex y autorización** | Autorización por documento, sesión revocable, expiración, límites y aprobación en Foxium. | Verificar la aprobación desde la interfaz. Se probaron caducidad de propuesta y sesión con reloj simulado, revocación, rechazo de otro documento y renovación. |
+| **8. Codex y autorización** | Autorización por documento, sesión revocable, expiración, límites y aprobación en Otriform. | Verificar la aprobación desde la interfaz. Se probaron caducidad de propuesta y sesión con reloj simulado, revocación, rechazo de otro documento y renovación. |
 | **9. Diseño en español** | Herramientas para proponer operaciones, editar parámetros y solicitar exportación. El plan tipado de la placa de cuatro agujeros tiene cobertura automática. | Pedir la pieza desde Codex en español y comprobar que pide aclaraciones cuando faltan medidas. Repetir el flujo de edición y exportación con aprobación local. |
 | **10. Validación y MVP asistido** | Medición y validez B-Rep, cierre de la malla visual y comparación de la envolvente con el volumen de impresión configurado. | Evaluar prompts en español, repetir regresiones tras fallos de sesión y verificar el paquete completo. El análisis actual cubre cierre y dimensiones en la orientación elegida. |
 | **11. Visor y navegación** | Manipulador XYZ, cubo de orientación, seis vistas ortogonales, aristas, resaltado de caras, cotas, acabados y paneles ocultables. | Revisar la interacción y el rendimiento con modelos grandes en pantalla Retina. |
@@ -48,7 +52,7 @@ La numeración sigue el plan de implementación de Foxium, que adelantó la plac
 
 1. **Cerrar el flujo manual.** Desde el ZIP, crear un rectángulo de 60 × 40 mm, extruirlo 10 mm y perforar Ø8 mm. Editar el ancho, deshacer, rehacer, guardar y reabrir. Exportar ambos formatos, reimportar el STEP y comprobar las medidas.
 2. **Validar impresión y distribución local.** Confirmar el perfil de la A1, imprimir una pieza de prueba no crítica y comprobar el ZIP en otro Mac ARM64 sin herramientas de desarrollo.
-3. **Cerrar el flujo de Codex.** Pedir la placa de 80 × 50 × 10 mm con cuatro perforaciones Ø6 mm, verificar la vista previa y aprobar en Foxium. Repetir con un cambio de espesor, una exportación y una solicitud ambigua. Ejecutar también los casos de cancelación, revisión obsoleta y sesión revocada.
+3. **Cerrar el flujo de Codex.** Pedir la placa de 80 × 50 × 10 mm con cuatro perforaciones Ø6 mm, verificar la vista previa y aprobar en Otriform. Repetir con un cambio de espesor, una exportación y una solicitud ambigua. Ejecutar también los casos de cancelación, revisión obsoleta y sesión revocada.
 
 ## Plano técnico de un cuerpo
 
@@ -58,7 +62,7 @@ Selecciona un solo cuerpo del historial y abre **Exportar → Plano técnico 2D 
 
 **Guardar PDF** conserva la hoja horizontal del formato elegido en **Hoja** (A4 a A0) de la vista previa con escala automática y cotas exteriores. Imprime al 100 %. **Guardar DXF** exporta la vista elegida en coordenadas del modelo, en mm a escala 1:1. Incluye solo aristas visibles o el contorno de la sección. Los círculos completos visibles que el motor reconoce en las tres proyecciones se exportan como CIRCLE. Las demás curvas y las secciones se aproximan mediante segmentos LINE con deflexión objetivo de 0,01 mm. Una proyección puede incluir aristas interiores. Revisa los contornos y tolerancias antes de mecanizar.
 
-El plano corresponde al cuerpo al abrir el diálogo. Vuelve a generarlo después de editar la pieza. El documento .foxium no guarda la hoja ni la posición del corte, la tolerancia o el diámetro elegido.
+El plano corresponde al cuerpo al abrir el diálogo. Vuelve a generarlo después de editar la pieza. El documento .otriform no guarda la hoja ni la posición del corte, la tolerancia o el diámetro elegido.
 
 ## Bocetos, chapa y análisis
 
@@ -80,7 +84,7 @@ El plano corresponde al cuerpo al abrir el diálogo. Vuelve a generarlo después
 
 ## Abrir o compilar
 
-Descomprime `build/Foxium-arm64.zip` en una carpeta local sin sincronización y abre `Foxium.app`. El paquete de desarrollo lleva sus bibliotecas dinámicas y una firma local ad hoc. El mínimo de esta compilación es macOS 27.0, que coincide con el binario de OCCT usado.
+Descomprime `build/Otriform-arm64.zip` en una carpeta local sin sincronización y abre `Otriform.app`. El paquete de desarrollo lleva sus bibliotecas dinámicas y una firma local ad hoc. El mínimo de esta compilación es macOS 27.0, que coincide con el binario de OCCT usado.
 
 Para compilar se requiere Xcode, Homebrew y Python 3. La configuración verificada usa Xcode 27.0, Swift 6.4, CMake 4.5.2 y OCCT 8.0.2.
 
@@ -90,11 +94,11 @@ swift build --package-path mcp --scratch-path build/mcp
 scripts/build-app.sh --test
 ```
 
-El paso de Swift Package Manager habilita MCP. Puedes omitirlo en una compilación limpia del CAD manual. La aplicación queda en `build/Foxium.app` y el ZIP en `build/Foxium-arm64.zip`.
+El paso de Swift Package Manager habilita MCP. Puedes omitirlo en una compilación limpia del CAD manual. La aplicación queda en `build/Otriform.app` y el ZIP en `build/Otriform-arm64.zip`.
 
 ### IntelliSense en VS Code
 
-Abre la carpeta raíz de Foxium. CMake genera `build/engine/compile_commands.json` con los argumentos de C++20 y las rutas de Open CASCADE. La extensión C/C++ lee esa base mediante `.vscode/settings.json`. Si el panel Problemas conserva diagnósticos C/C++(1696) antiguos tras compilar, usa **C/C++: Reset IntelliSense Database** desde la paleta de comandos.
+Abre la carpeta raíz de Otriform. CMake genera `build/engine/compile_commands.json` con los argumentos de C++20 y las rutas de Open CASCADE. La extensión C/C++ lee esa base mediante `.vscode/settings.json`. Si el panel Problemas conserva diagnósticos C/C++(1696) antiguos tras compilar, usa **C/C++: Reset IntelliSense Database** desde la paleta de comandos.
 
 ## Crear la primera pieza
 
@@ -102,7 +106,7 @@ Abre la carpeta raíz de Foxium. CMake genera `build/engine/compile_commands.jso
 2. Con el cuerpo seleccionado, elige **Perforar**. Aplica Ø8 mm en XY con centro U30, V20.
 3. Comprueba el volumen de 23 497.35 mm³. Usa arrastre para orbitar, Mayúsculas + arrastre para desplazar y la rueda o el gesto de pellizco para ampliar.
 4. Puedes editar una operación desde **Historial**. Un cambio inválido conserva el modelo anterior.
-5. Guarda como `.foxium` o exporta el cuerpo seleccionado a STEP o STL. Usa milímetros al importar el STL en el laminador.
+5. Guarda como `.otriform` o exporta el cuerpo seleccionado a STEP o STL. Usa milímetros al importar el STL en el laminador.
 
 Para repetirlo con boceto, crea un **Rectángulo** o **Círculo**. Define el plano y las dimensiones. Puedes colocar la esquina del rectángulo o el centro del círculo con un clic en la cuadrícula. Desactiva **Ajustar a la cuadrícula** para colocar el punto libremente o escribe sus coordenadas exactas en el inspector. Aplica el boceto y elige **Extruir → Previsualizar** para comprobar el resultado antes de aplicarlo. Usa **Vista → Cuadrícula y ejes** para controlar la referencia 3D.
 
@@ -113,7 +117,7 @@ Abrir y guardar utiliza un documento JSON versionado, con B-Rep incorporado para
 1. Abre **Boceto → Perfil libre** y elige XY, XZ o YZ. Haz clic para añadir entre 3 y 128 vértices. El último se conecta al primero automáticamente. Deja el primer punto sin repetir.
 2. Arrastra un vértice o selecciónalo en **Punto** y ajusta sus coordenadas U y V en milímetros. **Rejilla** controla el ajuste al dibujar. **Cotas** muestra la longitud de los lados que tienen espacio para una etiqueta.
 3. Cada punto controla el segmento que sale de él. Cambia **Cuerda** para ajustar la distancia entre extremos y **Regla** para dejarlo libre, horizontal, vertical o rígido. Al arrastrar, un segmento rígido conserva su longitud y dirección. **Deshacer** en el editor revierte el último cambio local.
-4. Pulsa **Aplicar boceto** y luego **Extruir → Previsualizar**. Para modificar la pieza vuelve a **Historial → Perfil libre → Editar boceto**. Al aplicar, Foxium regenera las operaciones siguientes. Los segmentos cruzados, puntos coincidentes y perfiles sin área se rechazan.
+4. Pulsa **Aplicar boceto** y luego **Extruir → Previsualizar**. Para modificar la pieza vuelve a **Historial → Perfil libre → Editar boceto**. Al aplicar, Otriform regenera las operaciones siguientes. Los segmentos cruzados, puntos coincidentes y perfiles sin área se rechazan.
 
 Para probar, dibuja una L con los pares U y V `(0,0), (60,0), (60,10), (20,10), (20,40), (0,40)`. Con 5 mm de extrusión el volumen es de 6 000 mm³. Por MCP, `create_polygon` recibe `plane` y `pointsMm` como lista de pares y se puede enlazar con `extrude` mediante `resultRef`.
 
@@ -123,9 +127,9 @@ Para probar, dibuja una L con los pares U y V `(0,0), (60,0), (60,10), (20,10), 
 * **Plantilla** está disponible al empezar un perfil vacío. **Dirección** orienta la cuerda respecto a U y la deja rígida. **Arco** admite de −180° a 180°. El valor cero traza una recta. **Añadir hueco** permite hasta 32 aberturas circulares separadas, completamente interiores.
 * Para una revolución, dibuja un perfil libre a la derecha del eje V en un plano principal. Selecciónalo y usa **Boceto → Revolución alrededor de V**. Para extruirlo, **Extruir → Ambos sentidos** permite dos distancias independientes.
 * **Transformar → Simetría** conserva el cuerpo original. **Transformar → Patrón de agujeros y avellanado** distribuye hasta 64 centros alrededor de U y V. El patrón circular recorre una vuelta completa. Para un solo avellanado usa una columna y una fila. Revisa holguras y profundidad según la tornillería elegida. El avellanado toma la cota máxima del cuerpo, por lo que requiere una cara plana en ese extremo.
-* **Asistente** abre el chat en el panel derecho. Consulta [Diseñar con el asistente](#diseñar-con-el-asistente). La prueba opcional del modelo se activa con `FOXIUM_TEST_AI=1 scripts/build-app.sh --test`.
+* **Asistente** abre el chat en el panel derecho. Consulta [Diseñar con el asistente](#diseñar-con-el-asistente). La prueba opcional del modelo se activa con `OTRIFORM_TEST_AI=1 scripts/build-app.sh --test`.
 
-**Compatibilidad.** Foxium abre documentos v1, v2, v3 y v4. Al guardar escribe v4, que añade el material físico y el segundo pliegue. Las versiones anteriores rechazan los documentos v4. Conserva una copia del original si necesitas abrirlo con la aplicación anterior.
+**Compatibilidad.** Otriform abre documentos v1, v2, v3 y v4. Al guardar escribe v4, que añade el material físico y el segundo pliegue. Las versiones anteriores rechazan los documentos v4. Conserva una copia del original si necesitas abrirlo con la aplicación anterior.
 
 ### Operaciones avanzadas
 
@@ -133,7 +137,7 @@ Para probar, dibuja una L con los pares U y V `(0,0), (60,0), (60,10), (20,10), 
 * En **Boceto → Trayectoria abierta**, marca dos o más puntos. Aplica y elige **Boceto → Barrido circular · Sweep**. Los arcos se definen por su ángulo. En un perfil cerrado se omite el último tramo de cierre.
 * Crea dos bocetos en el mismo plano, por ejemplo círculos de radios 10 y 5. Selecciona el primero en el historial y usa **Boceto → Transición · Loft** para elegir el segundo. Define la distancia normal al plano. Admite rectángulos, círculos y perfiles libres sin huecos.
 * Haz clic derecho en una cara para abrir sus operaciones. Sobre una cara plana, arrastra verticalmente con **⇧⌥**. Al soltar se previsualiza la extrusión. Arriba añade material y abajo corta. Revisa la distancia en el inspector antes de aplicar. El arrastre derecho desplaza la vista.
-* En **Crear → Componentes mecánicos**, selecciona la pieza y la métrica. La rosca derecha se modela mediante un corte helicoidal de 60° con crestas y fondos planos. Admite entre 1 y 80 vueltas. La tuerca usa 0,1 mm de holgura radial. Son modelos de referencia, sin certificación dimensional o de carga. Prueba el ajuste antes de usarlos. Para comprobar las seis métricas al compilar usa `FOXIUM_TEST_METRICS=1 scripts/build-app.sh --test`.
+* En **Crear → Componentes mecánicos**, selecciona la pieza y la métrica. La rosca derecha se modela mediante un corte helicoidal de 60° con crestas y fondos planos. Admite entre 1 y 80 vueltas. La tuerca usa 0,1 mm de holgura radial. Son modelos de referencia, sin certificación dimensional o de carga. Prueba el ajuste antes de usarlos. Para comprobar las seis métricas al compilar usa `OTRIFORM_TEST_METRICS=1 scripts/build-app.sh --test`.
 * Selecciona la base y después otro cuerpo con **⌘ + clic**. En **Combinar → Ensamblar por eje**, el segundo se centra en el extremo positivo de la caja envolvente del primero. Ajusta la separación, previsualiza y aplica. Para medir el volumen compartido vuelve a seleccionar ambos cuerpos y elige **Combinar → Comprobar interferencia**.
 
 ### Manipulador XYZ, engranajes y articulaciones
@@ -145,17 +149,17 @@ Para probar, dibuja una L con los pares U y V `(0,0), (60,0), (60,10), (20,10), 
 
 ### Probar una transmisión
 
-Abre **Archivo → Abrir ejemplo de transmisión**. La app carga una copia sin título de `examples/Transmision.foxium`. En el inspector o en **Vista**, elige **Simular mecanismo → Reproducir**. Con 12 RPM de entrada, las ruedas de 20, 40 y 24 dientes giran a 12, −6 y 10 RPM. El signo indica el sentido. La órbita de las bolas del rodamiento de ejemplo es de 4,4 RPM.
+Abre **Archivo → Abrir ejemplo de transmisión**. La app carga una copia sin título de `examples/Transmision.otriform`. En el inspector o en **Vista**, elige **Simular mecanismo → Reproducir**. Con 12 RPM de entrada, las ruedas de 20, 40 y 24 dientes giran a 12, −6 y 10 RPM. El signo indica el sentido. La órbita de las bolas del rodamiento de ejemplo es de 4,4 RPM.
 
-* **Acoplar.** Crea dos engranajes del mismo módulo. En Historial selecciona la motriz y añade la conducida con ⌘ + clic. Abre **Combinar → Acoplar engranajes**. Define la orientación de la línea entre centros en XY (0° hacia +X, 90° hacia +Y). Al previsualizar, Foxium alinea las bases y calcula la separación y la fase de los dientes. Aplica y usa la salida como motriz de la siguiente etapa. La velocidad de salida es la velocidad de entrada multiplicada por −Z₁/Z₂. Modifica las operaciones de origen para cambiar los dientes o mover el tren. Mantén los ejes paralelos a Z.
-* **Rodamiento.** En **Crear → Componentes mecánicos → Rodamiento de bolas**, ajusta los diámetros, ancho y número de bolas. Es un componente compuesto de dos aros ranurados y esferas sin jaula. Se exporta completo en STEP o STL. El importador STEP de Foxium sigue limitado a un único sólido. La animación muestra la órbita ideal de las bolas con el aro exterior fijo, sin resolver su giro individual. Los rodamientos independientes toman las RPM de entrada.
+* **Acoplar.** Crea dos engranajes del mismo módulo. En Historial selecciona la motriz y añade la conducida con ⌘ + clic. Abre **Combinar → Acoplar engranajes**. Define la orientación de la línea entre centros en XY (0° hacia +X, 90° hacia +Y). Al previsualizar, Otriform alinea las bases y calcula la separación y la fase de los dientes. Aplica y usa la salida como motriz de la siguiente etapa. La velocidad de salida es la velocidad de entrada multiplicada por −Z₁/Z₂. Modifica las operaciones de origen para cambiar los dientes o mover el tren. Mantén los ejes paralelos a Z.
+* **Rodamiento.** En **Crear → Componentes mecánicos → Rodamiento de bolas**, ajusta los diámetros, ancho y número de bolas. Es un componente compuesto de dos aros ranurados y esferas sin jaula. Se exporta completo en STEP o STL. El importador STEP de Otriform sigue limitado a un único sólido. La animación muestra la órbita ideal de las bolas con el aro exterior fijo, sin resolver su giro individual. Los rodamientos independientes toman las RPM de entrada.
 * **Reproducción.** Ajusta la entrada entre 1 y 120 RPM, pausa, invierte o reinicia. Las articulaciones oscilan entre sus límites con un ciclo por vuelta. Cerrar el simulador conserva el documento y su historial. La exportación utiliza la geometría aplicada, no el fotograma animado. No se calculan rozamiento, cargas ni colisiones continuas.
 
 ## Trabajar con varios cuerpos
 
 1. Crea una caja de 60 × 40 × 10 mm. Elige **Transformar → Duplicar** y escribe 30 mm en X, con Y, Z y giro a cero. Usa **Previsualizar** y después **Aplicar**.
 2. Haz clic en el primer cuerpo y usa **⌘ + clic** en el segundo, en el visor o en **Historial**. Los números del historial identifican los cuerpos visibles. En una resta, el primero es la base.
-3. Elige **Combinar → Unir**. Comprueba que el resultado mide 90 × 40 × 10 mm y tiene 36 000 mm³. Deshaz con **⌘Z** y prueba **Intersección**. La zona común tiene 12 000 mm³. Si el resultado queda vacío o contiene varios sólidos, Foxium conserva el modelo previo.
+3. Elige **Combinar → Unir**. Comprueba que el resultado mide 90 × 40 × 10 mm y tiene 36 000 mm³. Deshaz con **⌘Z** y prueba **Intersección**. La zona común tiene 12 000 mm³. Si el resultado queda vacío o contiene varios sólidos, Otriform conserva el modelo previo.
 4. Para mover varios cuerpos juntos, selecciónalos y usa **Transformar → Mover y girar**. Cada cuerpo gira sobre su propio centro de envolvente alrededor del eje global elegido y después se desplaza en milímetros. Un solo **⌘Z** revierte todo el lote.
 
 Pulsa una cara del cubo para alinear la cámara. En **Vista** puedes ajustar el encuadre, alternar las aristas y las cotas del cuerpo seleccionado u ocultar los paneles. Las cotas corresponden a la envolvente en los ejes globales. Las dimensiones proyectadas demasiado cortas se consultan en **Mediciones**. **Acabado** cambia el aspecto visual en el documento, sin modificar la geometría ni asignar propiedades físicas.
@@ -177,49 +181,49 @@ Pulsa **Asistente**, elige un proveedor y conéctalo en los ajustes del chat.
 
 | Proveedor | Conexión | Coste |
 |---|---|---|
-| ChatGPT | Inicio de sesión en el navegador mediante Codex. Foxium usa el de `ChatGPT.app` o el que elijas. Si el navegador no vuelve a Foxium, pulsa **Usar código**. | Según tu plan |
+| ChatGPT | Inicio de sesión en el navegador mediante Codex. Otriform usa el de `ChatGPT.app` o el que elijas. Si el navegador no vuelve a Otriform, pulsa **Usar código**. | Según tu plan |
 | Claude | Inicio de sesión en la página de Claude mediante tu Claude Code, versión 2.1.358 o posterior | Según tu plan |
 | Claude (API) | Clave personal de la API de Anthropic, guardada en el Llavero | Facturación por consumo |
 | Apple Intelligence | Modelo local, sin cuenta | Ninguno |
 
 Prueba «Crea una placa de 80 × 50 × 10 mm con cuatro agujeros», responde a las medidas que falten y revisa el resultado en el visor. **Aplicar** añade todas las operaciones y `⌘Z` las deshace juntas. Cada propuesta caduca a los dos minutos y se descarta si cambia la pieza. Solo puede haber una propuesta pendiente, sea del chat o de MCP.
 
-La conversación se conserva al ocultar el panel y se borra al cambiar de documento o cerrar la app. Antes del primer envío a cada proveedor externo, Foxium pide confirmación. Envía los mensajes, las operaciones, las medidas y la selección. No envía el archivo ni su nombre.
+La conversación se conserva al ocultar el panel y se borra al cambiar de documento o cerrar la app. Antes del primer envío a cada proveedor externo, Otriform pide confirmación. Envía los mensajes, las operaciones, las medidas y la selección. No envía el archivo ni su nombre.
 
 Puedes pedir un objeto completo, por ejemplo «diseña un soporte para el móvil» o «hazme una polea con cinco radios». El asistente elige medidas razonables y te dice cuáles. Dispone de primitivas, perfiles con arcos y huecos, revolución, transición, barrido, relieves, patrones, booleanas, engranajes, rodamientos, tornillería, chapa, materiales y edición o borrado de lo existente. No crea roscas a medida, texto, superficies libres ni articulaciones. Si el motor rechaza una propuesta, el modelo recibe el motivo y tiene dos intentos más, que cuentan en tu consumo.
 
-**Con tu suscripción de Claude**, elige **Claude** y pulsa **Iniciar sesión…**. Foxium ejecuta sin modificar el Claude Code que ya tienes instalado, en `~/.local/bin`, Homebrew o la extensión de VS Code. Claude Code abre el navegador, guarda la cuenta y responde. Foxium no ve ninguna credencial. Anthropic [no permite](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) que otras apps ofrezcan su propio acceso con Claude.ai ni intermedien las credenciales. Antes de distribuir Foxium a otras personas con esta función, revisa esas condiciones o consulta a Anthropic.
+**Con tu suscripción de Claude**, elige **Claude** y pulsa **Iniciar sesión…**. Otriform ejecuta sin modificar el Claude Code que ya tienes instalado, en `~/.local/bin`, Homebrew o la extensión de VS Code. Claude Code abre el navegador, guarda la cuenta y responde. Otriform no ve ninguna credencial. Anthropic [no permite](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) que otras apps ofrezcan su propio acceso con Claude.ai ni intermedien las credenciales. Antes de distribuir Otriform a otras personas con esta función, revisa esas condiciones o consulta a Anthropic.
 
-El asistente nombra cada paso y cada propuesta. En **Historial**, una propuesta aparece como un grupo plegado que muestra solo sus piezas; pulsa el título para ver todos los pasos. Para poner nombres a un diseño anterior, pide «renombra los pasos del historial según lo que representan». Los documentos guardados con esta versión no se abren en versiones anteriores de Foxium.
+El asistente nombra cada paso y cada propuesta. En **Historial**, una propuesta aparece como un grupo plegado que muestra solo sus piezas; pulsa el título para ver todos los pasos. Para poner nombres a un diseño anterior, pide «renombra los pasos del historial según lo que representan». Los documentos guardados con esta versión no se abren en versiones anteriores de Otriform.
 
 El catálogo y su guía están en `app/OperationCatalog.swift`. El helper MCP compila el mismo archivo.
 
-Codex se ejecuta con una configuración propia en `~/Library/Application Support/Foxium/Codex`, sin acceso a la terminal, a tus archivos ni a tus herramientas personales. Claude Code tiene la suya en `~/Library/Application Support/Foxium/Claude`, sin herramientas, y usa el modelo predeterminado de tu plan. Claude (API) usa `claude-opus-5-6`, que exige una retención de datos de 30 días. Una organización con retención cero recibirá un error.
+Codex se ejecuta con una configuración propia en `~/Library/Application Support/Otriform/Codex`, sin acceso a la terminal, a tus archivos ni a tus herramientas personales. Claude Code tiene la suya en `~/Library/Application Support/Otriform/Claude`, sin herramientas, y usa el modelo predeterminado de tu plan. Claude (API) usa `claude-opus-5-6`, que exige una retención de datos de 30 días. Una organización con retención cero recibirá un error.
 
 ## Conectar un cliente MCP
 
-Registra el servidor una sola vez. En Foxium usa **MCP → Copiar comando para Claude Code** y pega el comando en la terminal:
+Registra el servidor una sola vez. En Otriform usa **MCP → Copiar comando para Claude Code** y pega el comando en la terminal:
 
 ```sh
-claude mcp add --scope user foxium -- '/ruta/absoluta/Foxium.app/Contents/Helpers/foxium-mcp-server'
+claude mcp add --scope user otriform -- '/ruta/absoluta/Otriform.app/Contents/Helpers/otriform-mcp-server'
 ```
 
 Para Codex, añade esto a `~/.codex/config.toml`. Otros clientes stdio usan la misma ruta como comando, sin argumentos.
 
 ```toml
-[mcp_servers.foxium]
-command = "/ruta/absoluta/Foxium.app/Contents/Helpers/foxium-mcp-server"
+[mcp_servers.otriform]
+command = "/ruta/absoluta/Otriform.app/Contents/Helpers/otriform-mcp-server"
 ```
 
-Después, cada vez que quieras diseñar, usa **MCP → Autorizar documento actual** y pide la pieza en el cliente. Si la sesión caduca, vuelve a autorizar. No hace falta reiniciar el cliente. Si mueves `Foxium.app`, registra la ruta nueva.
+Después, cada vez que quieras diseñar, usa **MCP → Autorizar documento actual** y pide la pieza en el cliente. Si la sesión caduca, vuelve a autorizar. No hace falta reiniciar el cliente. Si mueves `Otriform.app`, registra la ruta nueva.
 
-Foxium guarda las credenciales de la sesión en `~/Library/Application Support/Foxium/mcp.json`, legible solo por tu usuario, y borra el archivo al revocar. El helper lo lee en cada llamada. Las variables `FOXIUM_SOCKET` y `FOXIUM_TOKEN` siguen disponibles y tienen prioridad.
+Otriform guarda las credenciales de la sesión en `~/Library/Application Support/Otriform/mcp.json`, legible solo por tu usuario, y borra el archivo al revocar. El helper lo lee en cada llamada. Las variables `OTRIFORM_SOCKET` y `OTRIFORM_TOKEN` siguen disponibles y tienen prioridad.
 
-La sesión autoriza el documento activo durante un máximo de 30 minutos y 200 llamadas. Cambiar de documento o usar **Revocar sesión** invalida el acceso. Cada propuesta puede incluir hasta 60 operaciones y caduca a los dos minutos. Foxium muestra la previsualización y pide aprobación en la app. Para exportar, Foxium indica el número de cuerpo y el formato, abre el selector de destino y vuelve a comprobar la autorización al cerrarlo. La selección del editor se conserva.
+La sesión autoriza el documento activo durante un máximo de 30 minutos y 200 llamadas. Cambiar de documento o usar **Revocar sesión** invalida el acceso. Cada propuesta puede incluir hasta 60 operaciones y caduca a los dos minutos. Otriform muestra la previsualización y pide aprobación en la app. Para exportar, Otriform indica el número de cuerpo y el formato, abre el selector de destino y vuelve a comprobar la autorización al cerrarlo. La selección del editor se conserva.
 
 Con un cliente conectado, prueba «Crea una placa de 80 × 50 × 10 mm con cuatro agujeros pasantes Ø6 mm, con los centros a 10 mm de los bordes». El volumen esperado es 38 869.03 mm³. La prueba con Codex usa las operaciones de `tests/plate.json`. También admite `transform`, con desplazamientos `dxMm`, `dyMm`, `dzMm`, eje `axis` (X, Y o Z), giro `degrees` y opción `copy`. Las operaciones `union`, `intersect` y `subtract` reciben `target` y `tool`.
 
-Para los detalles, consulta `get_document_summary` después de seleccionar en Foxium. Usa `selectedBodyId` como `target`. En `fillet` (`radiusMm`) y `chamfer` (`distanceMm`) indica solo uno entre `edgeNumber`, `faceNumber` o `allEdges: true`. En `shell` indica `faceNumber` y `thicknessMm`. Los números empiezan en 1.
+Para los detalles, consulta `get_document_summary` después de seleccionar en Otriform. Usa `selectedBodyId` como `target`. En `fillet` (`radiusMm`) y `chamfer` (`distanceMm`) indica solo uno entre `edgeNumber`, `faceNumber` o `allEdges: true`. En `shell` indica `faceNumber` y `thicknessMm`. Los números empiezan en 1.
 
 ## Verificación
 
@@ -238,7 +242,7 @@ La prueba `engine-unit` comprueba los límites de entrada y el manejo de errores
 Las pruebas generan y verifican los archivos STL, STEP y B-Rep en una carpeta temporal que se borra al salir. Para conservar una placa de referencia, ejecuta explícitamente este comando después de compilar.
 
 ```sh
-build/engine/foxium-check build/reference
+build/engine/otriform-check build/reference
 ```
 
 Ese comando deja los tres formatos en `build/reference`.
@@ -246,7 +250,7 @@ Ese comando deja los tres formatos en `build/reference`.
 Para incluir el cliente MCP de Codex, compila primero el helper y ejecuta lo siguiente con `codex` en el PATH.
 
 ```sh
-FOXIUM_TEST_CODEX=1 scripts/build-app.sh --test
+OTRIFORM_TEST_CODEX=1 scripts/build-app.sh --test
 ```
 
 La prueba inicia `codex app-server` con una configuración temporal y un hilo efímero. Se verificó con Codex CLI 0.179.0-alpha.5.1 y 0.180.0-alpha.5. Consulta la revisión, solicita la placa de cuatro agujeros, comprueba el volumen y descarta la propuesta. No envía un prompt a un modelo. Las pruebas Swift cubren por separado la aprobación de un lote, la edición del espesor, una revisión obsoleta, la revocación y el análisis de cierre y dimensiones.

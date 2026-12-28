@@ -38,7 +38,7 @@ struct ChatView: View {
             Button("Cancelar", role: .cancel) {}
         } message: {
             Text("""
-                Foxium enviará a \(session.kind == .chatGPT ? "OpenAI" : "Anthropic") los mensajes de esta conversación \
+                Otriform enviará a \(session.kind == .chatGPT ? "OpenAI" : "Anthropic") los mensajes de esta conversación \
                 y los datos de la pieza: operaciones, dimensiones y selección. No envía el archivo del proyecto.
                 """)
         }
@@ -46,7 +46,7 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Label("Foxium AI", systemImage: "sparkles").labelStyle(.titleAndIcon).font(.headline).fixedSize()
+            Label("Otriform AI", systemImage: "sparkles").labelStyle(.titleAndIcon).font(.headline).fixedSize()
             Spacer(minLength: 4)
             Picker("Proveedor", selection: $session.kind) {
                 ForEach(ChatProviderKind.allCases) { Text($0.rawValue).tag($0) }
@@ -203,7 +203,7 @@ struct ChatGPTSignIn: View {
                     Button("Reabrir") { provider.openPage() }.help("Abrir otra vez la página en el navegador")
                     if provider.page?.code == nil {
                         Button("Usar código") { Task { await provider.connect(withCode: true) } }
-                            .help("Úsalo si el navegador no vuelve a Foxium")
+                            .help("Úsalo si el navegador no vuelve a Otriform")
                     }
                 }
                 Button("Cancelar") { provider.cancelConnect() }

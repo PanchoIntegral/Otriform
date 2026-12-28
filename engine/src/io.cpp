@@ -5,7 +5,7 @@
 #include <STEPControl_Writer.hxx>
 #include <StlAPI_Writer.hxx>
 
-using namespace foxium;
+using namespace otriform;
 
 FXShape *fx_import(const char *path, int brep, FXError *error) {
     return guarded(error, [&] {

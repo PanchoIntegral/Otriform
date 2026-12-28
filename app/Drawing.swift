@@ -1,5 +1,5 @@
 import SwiftUI
-import FoxiumEngine
+import OtriformEngine
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -107,7 +107,7 @@ struct TechnicalDrawing {
         line(8,27,width-8,27)
         line(134,8,134,27)
         line(234,8,234,27)
-        text("FOXIUM   /   \(String(title.prefix(32)))", 12, 19, 4)
+        text("OTRIFORM   /   \(String(title.prefix(32)))", 12, 19, 4)
         text("Dimensiones generales   \(number(w)) × \(number(d)) × \(number(h)) mm",12,12)
         text("Proyección en tercer diedro",139,19)
         text("Escala \(ratio)   ·   Unidades mm",139,12)

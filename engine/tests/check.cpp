@@ -1,4 +1,4 @@
-#include "foxium.h"
+#include "otriform.h"
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
     check(!fx_edges(box.get(),0,100,0,1,&error) && !fx_edges(box.get(),top,0,1,-1,&error), "bad edge");
     check(fx_mesh(plate.get(),0.05,&mesh,&error) && mesh.count > 36 && mesh.count % 3 == 0, "mesh");
     fx_free_mesh(mesh);
-    auto temp = std::filesystem::temp_directory_path() / "foxium-XXXXXX";
+    auto temp = std::filesystem::temp_directory_path() / "otriform-XXXXXX";
     auto path = temp.string();
     check(mkdtemp(path.data()) != nullptr, "temporary directory");
     auto output = argc == 2 ? std::filesystem::path(argv[1]) : std::filesystem::path(path);

@@ -1,5 +1,5 @@
 import Foundation
-import FoxiumEngine
+import OtriformEngine
 import simd
 
 private func near(_ a: Double, _ b: Double, _ what: String = "", line: UInt = #line) {
@@ -265,7 +265,7 @@ func checkLinkedCopies() async throws {
     store.moveHistory(back: false)
     try await settle()
     precondition(holes(store.bodies) == 4)
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".foxium")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".otriform")
     defer { try? FileManager.default.removeItem(at: file) }
     store.save(to: file)
     try await settle()

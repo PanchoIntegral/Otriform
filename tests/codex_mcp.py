@@ -25,24 +25,24 @@ def rpc(method, params, request_id):
 
 
 def tool(name, args, request_id):
-    result = rpc("mcpServer/tool/call", {"threadId": thread, "server": "foxium",
+    result = rpc("mcpServer/tool/call", {"threadId": thread, "server": "otriform",
                  "tool": name, "arguments": args}, request_id)
     assert not result.get("isError"), result
     return json.loads(result["content"][0]["text"])
 
 
 with tempfile.TemporaryDirectory() as home:
-    env = {key: os.environ[key] for key in ("PATH", "FOXIUM_SOCKET", "FOXIUM_TOKEN")}
+    env = {key: os.environ[key] for key in ("PATH", "OTRIFORM_SOCKET", "OTRIFORM_TOKEN")}
     env.update(CODEX_HOME=home, HOME=home)
     Path(home, "config.toml").write_text(f"""
-[mcp_servers.foxium]
+[mcp_servers.otriform]
 command = {json.dumps(str(Path(sys.argv[1]).resolve()))}
-env_vars = ["FOXIUM_SOCKET", "FOXIUM_TOKEN"]
+env_vars = ["OTRIFORM_SOCKET", "OTRIFORM_TOKEN"]
 """)
     client = subprocess.Popen(["codex", "app-server"], cwd=home, env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
-        rpc("initialize", {"clientInfo": {"name": "foxium", "version": "1"},
+        rpc("initialize", {"clientInfo": {"name": "otriform", "version": "1"},
                            "capabilities": {"experimentalApi": True}}, 1)
         rpc("initialized", {}, None)
         thread = rpc("thread/start", {"ephemeral": True, "cwd": home}, 2)["thread"]["id"]

@@ -25,9 +25,9 @@
 #include <cmath>
 #include <memory>
 
-using namespace foxium;
+using namespace otriform;
 
-namespace foxium {
+namespace otriform {
 FXShape *cut(const TopoDS_Shape &base, const TopoDS_Shape &tool) {
     BRepAlgoAPI_Cut operation(base, tool);
     if (!operation.IsDone() || operation.HasErrors())
@@ -37,7 +37,7 @@ FXShape *cut(const TopoDS_Shape &base, const TopoDS_Shape &tool) {
         throw std::runtime_error("El corte no intersecta el cuerpo");
     return result.release();
 }
-} // namespace foxium
+} // namespace otriform
 
 namespace  {
 TopoDS_Face selectedFace(const TopoDS_Shape &shape, uint32_t number) {

@@ -1,5 +1,14 @@
 import Foundation
 
+extension URL {
+    /// Where the chat providers keep their accounts. They may tie a sign-in to the exact path,
+    /// so a folder from when the app was called Foxium stays in use.
+    static func accountFolder(_ name: String) -> URL {
+        let old = applicationSupportDirectory.appending(path: "Foxium/" + name)
+        return FileManager.default.fileExists(atPath: old.path) ? old : applicationSupportDirectory.appending(path: "Otriform/" + name)
+    }
+}
+
 enum ChatProviderKind: String, CaseIterable, Identifiable {
     case chatGPT = "ChatGPT", claude = "Claude", claudeKey = "Claude (API)", apple = "Apple Intelligence"
     var id: Self { self }
@@ -53,7 +62,7 @@ enum ChatFailure: LocalizedError, Equatable {
         case .offline: "No hay conexión con el proveedor. Comprueba la red."
         case .refused: "El proveedor no respondió a esta solicitud. Prueba a reformularla."
         case .invalidResponse: "La respuesta llegó incompleta o con un formato no válido. Inténtalo de nuevo."
-        case .runaway(let how): "La respuesta no terminaba (\(how)) y Foxium la detuvo. Vuelve a pedirla o divide el diseño en partes."
+        case .runaway(let how): "La respuesta no terminaba (\(how)) y Otriform la detuvo. Vuelve a pedirla o divide el diseño en partes."
         case .other(let text): text
         }
     }

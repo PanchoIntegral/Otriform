@@ -27,7 +27,7 @@ private final class CodexServer {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        // Writing to a dead process must throw instead of killing Foxium.
+        // Writing to a dead process must throw instead of killing Otriform.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let (chunks, feed) = AsyncStream<Data>.makeStream()
         output.fileHandleForReading.readabilityHandler = { handle in
@@ -69,8 +69,8 @@ private final class CodexServer {
         guard let message = (try? JSONSerialization.jsonObject(with: line)) as? Message else { return }
         if let method = message["method"] as? String {
             if let id = message["id"] {
-                // Codex asks for approvals or tools this way. Foxium grants none.
-                try? send(["id": id, "error": ["code": -32601, "message": "Foxium does not support \(method)"]])
+                // Codex asks for approvals or tools this way. Otriform grants none.
+                try? send(["id": id, "error": ["code": -32601, "message": "Otriform does not support \(method)"]])
             } else {
                 let params = message["params"] as? Message
                 listeners[params?["threadId"] as? String ?? ""]?.yield(message)
@@ -159,7 +159,7 @@ final class ChatGPTProvider: ChatProvider {
                "memories", "skill_mcp_dependency_install", "tool_suggest", "sleep_tool", "workspace_dependencies",
                "unbounded_connection_retries"].map { "\($0) = false\n" }.joined()
 
-    init(home: URL = .applicationSupportDirectory.appending(path: "Foxium/Codex"), executable: URL? = nil,
+    init(home: URL = .accountFolder("Codex"), executable: URL? = nil,
          defaults: UserDefaults = .standard) {
         self.home = home
         self.defaults = defaults
@@ -219,7 +219,7 @@ final class ChatGPTProvider: ChatProvider {
             let server = try CodexServer(executable: executable, home: home)
             do {
                 try await server.request("initialize", [
-                    "clientInfo": ["name": "foxium", "title": "Foxium", "version": "0.1.0"],
+                    "clientInfo": ["name": "otriform", "title": "Otriform", "version": "0.1.0"],
                     "capabilities": ["experimentalApi": true]
                 ])
                 try server.notify("initialized")

@@ -201,7 +201,7 @@ final class AgentSession {
     let document: UUID
     let folder: URL
     // The MCP helper reads this file on every call, so clients register once.
-    static let connectionFile = URL.applicationSupportDirectory.appending(path: "Foxium/mcp.json")
+    static let connectionFile = URL.applicationSupportDirectory.appending(path: "Otriform/mcp.json")
     var path: String { folder.appendingPathComponent("cad.sock").path }
     private let listener: NWListener
     var calls = 0
@@ -211,7 +211,7 @@ final class AgentSession {
     init(document: UUID, expires: Date, handler: @escaping @MainActor (AgentRequest) async -> AgentReply) throws {
         self.document = document
         self.expires = expires
-        folder = URL(fileURLWithPath: "/tmp/foxium-" + UUID().uuidString)
+        folder = URL(fileURLWithPath: "/tmp/otriform-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         let parameters = NWParameters(tls: nil, tcp: NWProtocolTCP.Options())
@@ -231,7 +231,7 @@ final class AgentSession {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
-        let queue = DispatchQueue(label: "com.foxium.ipc")
+        let queue = DispatchQueue(label: "com.otriform.ipc")
         listener.newConnectionHandler = { connection in
             connection.start(queue: queue)
             queue.asyncAfter(deadline: .now() + 125) { connection.cancel() }
@@ -242,7 +242,7 @@ final class AgentSession {
 
     func stop() {
         listener.cancel()
-        // Another Foxium instance may have authorized a newer session.
+        // Another Otriform instance may have authorized a newer session.
         if let data = try? Data(contentsOf: Self.connectionFile),
            (try? JSONDecoder().decode([String: String].self, from: data))?["token"] == token {
             try? FileManager.default.removeItem(at: Self.connectionFile)

@@ -19,7 +19,7 @@ def call(method, params, request_id):
 
 try:
     handshake = call("initialize", {"protocolVersion": "2025-11-25",
-                     "capabilities": {}, "clientInfo": {"name": "foxium-check", "version": "1"}}, 1)
+                     "capabilities": {}, "clientInfo": {"name": "otriform-check", "version": "1"}}, 1)
     assert handshake["protocolVersion"] == "2025-11-25", handshake
     send({"method": "notifications/initialized"})
     listing = call("tools/list", {}, 2)
@@ -39,10 +39,10 @@ finally:
         helper.kill()
         helper.wait()
 
-if os.environ.get("FOXIUM_TEST_CODEX") == "1":
+if os.environ.get("OTRIFORM_TEST_CODEX") == "1":
     subprocess.run([sys.executable, "tests/codex_mcp.py", sys.argv[1]], check=True, timeout=60)
 
 # Repeat without variables: the helper must find the session saved by the app.
-if "FOXIUM_SOCKET" in os.environ:
-    env = {k: v for k, v in os.environ.items() if k not in ("FOXIUM_SOCKET", "FOXIUM_TOKEN", "FOXIUM_TEST_CODEX")}
+if "OTRIFORM_SOCKET" in os.environ:
+    env = {k: v for k, v in os.environ.items() if k not in ("OTRIFORM_SOCKET", "OTRIFORM_TOKEN", "OTRIFORM_TEST_CODEX")}
     subprocess.run([sys.executable, __file__, sys.argv[1]], env=env, check=True, timeout=60)

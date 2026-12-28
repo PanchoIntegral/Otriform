@@ -1,7 +1,7 @@
 import PDFKit
 import AppKit
 import Foundation
-import FoxiumEngine
+import OtriformEngine
 import Metal
 import simd
 import SwiftUI
@@ -143,7 +143,7 @@ struct WorkspaceChecks {
         precondition(linear.matrix(turns:0.375).columns.3.x == 6)
         precondition(linear.matrix(turns:0.875).columns.3.x == -2)
         let workspace = Workspace()
-        workspace.open(from: URL(fileURLWithPath:"examples/Transmision.foxium"),asCopy:true)
+        workspace.open(from: URL(fileURLWithPath:"examples/Transmision.otriform"),asCopy:true)
         while workspace.busy { try await Task.sleep(for:.milliseconds(10)) }
         precondition(workspace.location == nil && workspace.bodies.count == 4 && workspace.issue == nil)
         let rates = workspace.bodies.compactMap { $0.motion?.wheel?.ratio }
@@ -375,7 +375,7 @@ struct WorkspaceChecks {
         try tangent.solveRelations()
         try tangent.validate()
         precondition(abs(tangent.vector(1).x-tangent.vector(1).y)<0.001)
-        let sizes = ProcessInfo.processInfo.environment["FOXIUM_TEST_METRICS"] == "1" ? Metric.allCases : [.m6]
+        let sizes = ProcessInfo.processInfo.environment["OTRIFORM_TEST_METRICS"] == "1" ? Metric.allCases : [.m6]
         for size in sizes {
             for part in Fastener.allCases {
                 let item = Feature(operation: .hardware(part,size,16))
@@ -618,7 +618,7 @@ struct WorkspaceChecks {
             _ = try PartProposal(kind: .hole, diameterMm: 4).feature(body: UUID())
             fatalError("Incomplete hole accepted")
         } catch {}
-        if ProcessInfo.processInfo.environment["FOXIUM_TEST_AI"] == "1" {
+        if ProcessInfo.processInfo.environment["OTRIFORM_TEST_AI"] == "1" {
             let generated = try await PartProposal.request("Crea una caja de 60 mm de ancho, 40 mm de largo y 10 mm de altura.")
             let box = try generated.feature(body: nil)
             precondition(box.operation == proposed.operation)
@@ -720,15 +720,15 @@ struct WorkspaceChecks {
         store.startAgent()
         guard let transport = store.session else { fatalError(store.issue ?? "MCP session failed") }
         defer { store.stopAgent() }
-        let helper = ProcessInfo.processInfo.environment["FOXIUM_TEST_HELPER"] ?? ""
+        let helper = ProcessInfo.processInfo.environment["OTRIFORM_TEST_HELPER"] ?? ""
         if FileManager.default.isExecutableFile(atPath: helper) {
             let status: Int32 = try await withCheckedThrowingContinuation { continuation in
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
                 process.arguments = ["python3", "tests/mcp_stdio.py", helper]
                 var env = ProcessInfo.processInfo.environment
-                env["FOXIUM_SOCKET"] = transport.path
-                env["FOXIUM_TOKEN"] = transport.token
+                env["OTRIFORM_SOCKET"] = transport.path
+                env["OTRIFORM_TOKEN"] = transport.token
                 process.environment = env
                 process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
                 do { try process.run() }
@@ -1021,7 +1021,7 @@ struct WorkspaceChecks {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
         defer { try? FileManager.default.removeItem(at:folder) }
-        let file = folder.appendingPathComponent("material.foxium")
+        let file = folder.appendingPathComponent("material.otriform")
         store.save(to:file)
         while store.busy { try await Task.sleep(for:.milliseconds(10)) }
         let reopened = Workspace()
@@ -1083,7 +1083,7 @@ struct WorkspaceChecks {
         {"schemaVersion":3,"documentId":"\(UUID())","units":"mm","features":[
         {"id":"\(UUID())","operation":{"box":{"_0":10,"_1":10,"_2":10}},"finish":"Cobre"}]}
         """.utf8)
-        let oldFile = folder.appendingPathComponent("old.foxium")
+        let oldFile = folder.appendingPathComponent("old.otriform")
         try old.write(to:oldFile)
         try await open(oldFile)
         precondition(reopened.issue == nil && reopened.bodies.count == 1 && reopened.bodies[0].material == nil)
@@ -1093,7 +1093,7 @@ struct WorkspaceChecks {
         for (density,modulus) in [("0","70"),("-2","70"),("1e999","70"),("2","0"),("2","-1")] {
             let text = String(decoding:old,as:UTF8.self).replacingOccurrences(of:"\"finish\"",
                 with:"\"material\":{\"name\":\"X\",\"density\":\(density),\"youngModulus\":\(modulus)},\"finish\"")
-            let bad = folder.appendingPathComponent("bad.foxium")
+            let bad = folder.appendingPathComponent("bad.otriform")
             try Data(text.utf8).write(to:bad)
             reopened.issue = nil
             let revision = reopened.revision
@@ -1532,8 +1532,8 @@ struct WorkspaceChecks {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appendingPathComponent("Placa.foxium")
-        let copy = folder.appendingPathComponent("Copia.foxium")
+        let file = folder.appendingPathComponent("Placa.otriform")
+        let copy = folder.appendingPathComponent("Copia.otriform")
         let step = folder.appendingPathComponent("Placa.step")
         let sketch = Feature(operation: .sketch(.xy, false, 0, 0, 60, 40))
         let extrusion = Feature(operation: .extrude(sketch.id, 10))

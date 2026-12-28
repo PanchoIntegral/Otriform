@@ -47,7 +47,7 @@ struct ChatSettings: View {
                             .disabled(trimmedKey.isEmpty || session.connection(of: .claudeKey) == .connecting)
                     }
                 } header: { Text("Claude con clave de API") } footer: {
-                    note("Alternativa con una clave personal de Anthropic, que factura por consumo aparte de tu plan. Foxium la guarda en el Llavero.")
+                    note("Alternativa con una clave personal de Anthropic, que factura por consumo aparte de tu plan. Otriform la guarda en el Llavero.")
                 }
                 Section {
                     status(.apple)
@@ -60,7 +60,7 @@ struct ChatSettings: View {
             .onAppear { ChatProviderKind.allCases.forEach(session.checkConnection) }
             Divider()
             HStack {
-                Text("Foxium nunca pide la contraseña de tus cuentas.").font(.caption).foregroundStyle(.secondary)
+                Text("Otriform nunca pide la contraseña de tus cuentas.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Listo") { dismiss() }.keyboardShortcut(.defaultAction)
             }

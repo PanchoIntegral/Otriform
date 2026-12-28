@@ -1,4 +1,4 @@
-module FoxiumEngine {
-    header "foxium.h"
+module OtriformEngine {
+    header "otriform.h"
     export *
 }

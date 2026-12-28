@@ -12,7 +12,7 @@
 #include <numbers>
 #include <gp_Circ.hxx>
 
-using namespace foxium;
+using namespace otriform;
 
 int fx_drawing(const FXShape *handle, int view, double y, FXDrawing *out, FXError *error) {
     if (out) *out = {};

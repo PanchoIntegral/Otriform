@@ -2,8 +2,8 @@
 import PackageDescription
 
 let package = Package(
-    name: "FoxiumMCP",
+    name: "OtriformMCP",
     platforms: [.macOS(.v15)],
     dependencies: [.package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "1.0.0")],
-    targets: [.executableTarget(name: "FoxiumMCP", dependencies: [.product(name: "MCP", package: "swift-sdk")])]
+    targets: [.executableTarget(name: "OtriformMCP", dependencies: [.product(name: "MCP", package: "swift-sdk")])]
 )

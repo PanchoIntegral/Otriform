@@ -73,7 +73,7 @@ func checkComponentTree() async throws {
         precondition(store.issue == nil, store.issue ?? "")
     }
     for feature in [motor, copies[0], loose] { store.apply(feature); try await settle() }
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".foxium")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".otriform")
     defer { try? FileManager.default.removeItem(at: file) }
     store.save(to: file); try await settle()
     store.setHidden([motor.id], true)

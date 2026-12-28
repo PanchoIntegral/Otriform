@@ -1,7 +1,7 @@
 import AppKit
 
 /// Claude with the user's plan, through the unmodified Claude Code they installed.
-/// Claude Code signs in on Anthropic's page and keeps the account. Foxium must never read or relay a credential.
+/// Claude Code signs in on Anthropic's page and keeps the account. Otriform must never read or relay a credential.
 @MainActor
 final class ClaudeCodeProvider: ChatProvider {
     private(set) var connection = ChatConnection.checking { didSet { if connection != oldValue { onConnectionChange?() } } }
@@ -17,7 +17,7 @@ final class ClaudeCodeProvider: ChatProvider {
     /// The oldest version whose sign-in and isolation options were tested.
     private static let minimum = "2.1.358"
 
-    init(home: URL = .applicationSupportDirectory.appending(path: "Foxium/Claude"), candidates: [URL]? = nil,
+    init(home: URL = .accountFolder("Claude"), candidates: [URL]? = nil,
          defaults: UserDefaults = .standard) {
         self.home = home
         self.defaults = defaults

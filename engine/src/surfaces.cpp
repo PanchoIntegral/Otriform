@@ -6,7 +6,7 @@
 #include <NCollection_Array2.hxx>
 #include <algorithm>
 
-using namespace foxium;
+using namespace otriform;
 
 struct FXSurface { TopoDS_Face face; };
 

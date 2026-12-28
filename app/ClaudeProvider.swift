@@ -10,7 +10,7 @@ final class ClaudeProvider: ChatProvider {
     private var enforcingSchema = true
     private static let api = URL(string: "https://api.anthropic.com/v1/")!
 
-    init(session: URLSession = .shared, service: String = "local.foxium.cad.anthropic") {
+    init(session: URLSession = .shared, service: String = "local.otriform.cad.anthropic") {
         self.session = session
         self.service = service
     }
@@ -124,7 +124,7 @@ final class ClaudeProvider: ChatProvider {
             do {
                 return try await send(&http, request, onText: onText)
             } catch ChatFailure.other(let reason) where enforcingSchema && reason.localizedCaseInsensitiveContains("schema") {
-                // The API caps how complex an enforced schema can be. Foxium validates every operation anyway.
+                // The API caps how complex an enforced schema can be. Otriform validates every operation anyway.
                 enforcingSchema = false
                 return try await send(&http, request, onText: onText)
             }

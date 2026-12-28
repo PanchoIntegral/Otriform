@@ -1,5 +1,5 @@
-#ifndef FOXIUM_H
-#define FOXIUM_H
+#ifndef OTRIFORM_H
+#define OTRIFORM_H
 #include <stddef.h>
 #include <stdint.h>
 

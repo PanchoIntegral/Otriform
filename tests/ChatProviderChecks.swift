@@ -79,7 +79,7 @@ private let answerPieces = ["{\"message\":\"Lista ", "la caja\",\"operations\":[
 private func checkClaude() async throws {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [FakeAnthropic.self]
-    let session = URLSession(configuration: configuration), service = "local.foxium.test." + UUID().uuidString
+    let session = URLSession(configuration: configuration), service = "local.otriform.test." + UUID().uuidString
     let claude = ClaudeProvider(session: session, service: service)
     await claude.check()
     precondition(claude.connection == .disconnected)
@@ -160,8 +160,8 @@ private func checkClaude() async throws {
 
 @MainActor
 private func checkChatGPT() async throws {
-    let home = FileManager.default.temporaryDirectory.appending(path: "foxium-codex-" + UUID().uuidString)
-    let suite = "foxium-test-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    let home = FileManager.default.temporaryDirectory.appending(path: "otriform-codex-" + UUID().uuidString)
+    let suite = "otriform-test-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     defer {
         try? FileManager.default.removeItem(at: home)
         defaults.removePersistentDomain(forName: suite)
@@ -242,8 +242,8 @@ private func checkChatGPT() async throws {
 
 @MainActor
 private func checkClaudeCode() async throws {
-    let home = FileManager.default.temporaryDirectory.appending(path: "foxium-claude-" + UUID().uuidString)
-    let suite = "foxium-test-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    let home = FileManager.default.temporaryDirectory.appending(path: "otriform-claude-" + UUID().uuidString)
+    let suite = "otriform-test-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     let fake = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: "tests/fake_claude.py")
     let old = home.appending(path: "old-claude")
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

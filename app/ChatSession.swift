@@ -123,7 +123,7 @@ final class ChatSession: ObservableObject {
                         restarted = true
                         self?.update(id) { $0.text = ""; $0.operations = 0 }
                         response = try await provider.respond(to: ChatRequest(history: request.history, prompt: request.prompt + """
-                            \n[Foxium: tu respuesta anterior se cortó porque no terminaba (\(how)). Responde con JSON compacto, \
+                            \n[Otriform: tu respuesta anterior se cortó porque no terminaba (\(how)). Responde con JSON compacto, \
                             números de tres decimales como máximo y la pieza completa.]
                             """, context: request.context, body: request.body), onText: show)
                     }
@@ -134,7 +134,7 @@ final class ChatSession: ObservableObject {
                     let turns = [ChatTurn(role: .user, text: request.prompt),
                                  ChatTurn(role: .assistant, text: Self.json(response))]
                     request = ChatRequest(history: request.history + turns, prompt: """
-                        [Foxium: la propuesta no es válida y el usuario no la ha visto. \(problem) Corrige la causa y envía \
+                        [Otriform: la propuesta no es válida y el usuario no la ha visto. \(problem) Corrige la causa y envía \
                         la propuesta completa. Si no tiene solución, explícalo y deja operations vacía.]
                         """, context: request.context, body: request.body)
                 }
@@ -229,7 +229,7 @@ final class ChatSession: ObservableObject {
             else if let issue = message.issue { outcome = "la respuesta anterior no se pudo usar. \(issue)" }
             else { return "" }
         }
-        return "[Foxium: \(outcome)]\n"
+        return "[Otriform: \(outcome)]\n"
     }
 
     private static func json(_ response: ChatResponse) -> String {

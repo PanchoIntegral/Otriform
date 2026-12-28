@@ -1,5 +1,5 @@
 import AppKit
-import FoxiumEngine
+import OtriformEngine
 import MetalKit
 import SwiftUI
 import simd
@@ -273,7 +273,7 @@ final class MetalViewport: MTKView, MTKViewDelegate {
                 descriptor.stencilAttachmentPixelFormat = depthStencilPixelFormat
                 pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
             } catch {
-                NSLog("Foxium Metal: %@", error.localizedDescription)
+                NSLog("Otriform Metal: %@", error.localizedDescription)
             }
         }
         delegate = self
