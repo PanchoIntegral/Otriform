@@ -46,10 +46,10 @@ int fx_drawing(const FXShape *handle, int view, double y, FXDrawing *out, FXErro
         };
         if (view == 3) {
             coordinate(y);
-            const auto bounds = measure(shape);
+            const auto &bounds = measured(*handle);
             if (y <= bounds.min[1] || y >= bounds.max[1])
                 throw std::runtime_error("Elige una Y interior a la pieza");
-            BRepAlgoAPI_Section cut(shape, gp_Pln(gp_Pnt(0,y,0), gp::DY()), false);
+            BRepAlgoAPI_Section cut(detached(handle).shape, gp_Pln(gp_Pnt(0,y,0), gp::DY()), false);
             cut.Build();
             if (!cut.IsDone()) throw std::runtime_error("No se pudo calcular la sección");
             append(cut.Shape(), 0);
