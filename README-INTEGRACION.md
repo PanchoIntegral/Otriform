@@ -34,7 +34,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 
 | Tarea | Entrega | Responsable | Estado | Rama y commit | Notas |
 |---|---|---|---|---|---|
-| 27.01 Reproducir el fallo de referencias | E1 | QA | 🔵 | `fase27/27.01-regresion` | `4b90308`: 46 ediciones, 32 fallan hoy sin avisar. Se une con 27.04 |
+| 27.01 Reproducir el fallo de referencias | E1 | QA | 🔵 | `fase27/27.01-regresion` | `104c278`: 75 ediciones, 55 fallan hoy, 50 de ellas sin avisar. Se une con 27.04 |
 | 27.02 Seguimiento de caras y aristas | E1 | A | 🟡 | `fase27/27.02-historial` | |
 | 27.03 Referencias persistentes y migración | E1 | B | 🟢 | `fase27/27.03-referencias` | `8121f73`: suite completa aprobada con datos simulados. Sin conectar hasta 27.04 |
 | 27.04 Integración en las operaciones | E1 | A, B | ⬜ | | |
@@ -226,6 +226,10 @@ Añadido al revisar 27.03, para 27.04:
 - **Reemplazar un cuerpo por otro no toca los nombres.** `Operation.replacing` cambia cuerpos, nunca `FaceName.step`.
 - **Una propuesta con varias operaciones** fija los números de cuerpos existentes con la revisión mostrada, antes de aplicar sus cambios.
 - Una arista degenerada lleva la misma cara dos veces, como una costura. Ninguna fila de `FXEdgeTopology` tiene una cara 0.
+- **El resumen de `twin` conserva el orden de las filas y de los vértices de cada arista.** Al girar un cilindro 180° solo cambia ese orden, y sin él se elegiría el otro borde.
+- **Los `id` que se asignan al migrar se derivan del documento**, no son aleatorios. Dos aperturas guardan los mismos bytes.
+- **`openings` conserva su tipo**, con los `id` en una lista paralela opcional. Al recibir una lista nueva, un hueco igual a uno anterior conserva su `id`. Si la cantidad no cambia, los demás lo conservan por posición. El resto recibe uno nuevo.
+- **Un lado se identifica por el punto donde empieza.** Borrar ese punto pierde el lado. Borrar el punto donde termina lo conserva.
 - Si al migrar no se puede crear una referencia, el documento se abre igual y conserva el número solo para esa revisión.
 
 | Pieza | Propietario |
