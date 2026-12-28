@@ -4,6 +4,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(OpenCASCADE REQUIRED)
 add_library(OtriformEngine STATIC
     src/engine.cpp
+    src/history.cpp
     src/profiles.cpp
     src/operations.cpp
     src/mechanical.cpp
@@ -17,7 +18,7 @@ target_include_directories(OtriformEngine PUBLIC include PRIVATE "${OpenCASCADE_
 target_link_libraries(OtriformEngine PUBLIC TKHLR TKGeomAlgo TKPrim TKBO TKFillet TKOffset TKMesh TKDESTEP TKDESTL)
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(otriform-unit tests/unit.cpp)
+    add_executable(otriform-unit tests/unit.cpp tests/origins.cpp)
     target_link_libraries(otriform-unit PRIVATE OtriformEngine)
     add_test(NAME engine-unit COMMAND otriform-unit)
 
