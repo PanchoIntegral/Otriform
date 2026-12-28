@@ -34,11 +34,11 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 
 | Tarea | Entrega | Responsable | Estado | Rama y commit | Notas |
 |---|---|---|---|---|---|
-| 27.01 Reproducir el fallo de referencias | E1 | QA | 🟢 | `fase27/27.01-regresion` | `104c278`: 75 ediciones, 55 fallan hoy, 50 de ellas sin avisar. Unida con 27.04 |
+| 27.01 Reproducir el fallo de referencias | E1 | QA | 🟢 | `fase27/27.01-regresion` | `c213487`: 83 ediciones. En la versión 7 fallaban 55 de las primeras 75, 50 de ellas sin avisar |
 | 27.02 Seguimiento de caras y aristas | E1 | A | 🟢 | `fase27/27.02-historial` | `271a4e4`: motor 2/2 y suite completa. Ninguna cara sin origen conocido |
 | 27.03 Referencias persistentes y migración | E1 | B | 🟢 | `fase27/27.03-referencias` | `8121f73`: suite completa aprobada con datos simulados. Sin conectar hasta 27.04 |
 | 27.04 Integración en las operaciones | E1 | A, B | 🟢 | `fase27/27.04-motor`, `fase27/27.04-documento` | `72a490e`: 75 de 75 ediciones y suite completa con Codex |
-| 27.05 Diagnóstico y reparación | E1 | K, B | 🟡 | `fase27/27.05-calculo`, `fase27/27.05-interfaz` | |
+| 27.05 Diagnóstico y reparación | E1 | K, B | 🟣 | `fase27/27.05-calculo`, `fase27/27.05-interfaz` | `27b937a`: unidas. QA valida E1 |
 | 27.06 Grafo de dependencias | E2 | B | ⬜ | | |
 | 27.07 Regeneración incremental | E2 | M | ⬜ | | |
 | 27.08 Suprimir, reactivar y reordenar | E3 | B, K | ⬜ | | |
