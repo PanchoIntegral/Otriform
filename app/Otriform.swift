@@ -159,8 +159,8 @@ final class Workspace: ObservableObject {
         let request = UUID()
         previewOwner = feature.id
         previewRequest = request
-        let edit = editing(feature)
-        work({ try Kernel.bodies(edit().project) }, failed: {
+        let edit = editing(feature), shown = project
+        work({ try Kernel.regenerate(edit().project, from: shown).bodies }, failed: {
             if self.previewRequest == request { self.previewRequest = nil }
         }) { output in
             guard self.previewRequest == request else { return }
@@ -185,10 +185,11 @@ final class Workspace: ObservableObject {
     func apply(_ feature: Feature, onCommit: @escaping () -> Void = {}) {
         guard !busy else { return }
         clearFeaturePreview()
-        let edit = editing(feature)
+        let edit = editing(feature), shown = project
         work({
-            let (candidate, piece) = try edit()
-            return (candidate, piece, try Kernel.bodies(candidate))
+            let (next, piece) = try edit()
+            let (candidate, output) = try Kernel.regenerate(next, from: shown)
+            return (candidate, piece, output)
         }) { candidate, piece, output in
             self.undo.append(self.project)
             if self.undo.count > 20 { self.undo.removeFirst() }
@@ -218,7 +219,7 @@ final class Workspace: ObservableObject {
 
     func moveHistory(back: Bool) {
         guard let candidate = (back ? undo : redo).last else { return }
-        work({ try Kernel.bodies(candidate) }) { output in
+        work({ try Kernel.regenerate(candidate) }) { candidate, output in
             if back {
                 self.redo.append(self.project)
                 self.undo.removeLast()
@@ -279,7 +280,7 @@ final class Workspace: ObservableObject {
             let document: Project
             do { document = try JSONDecoder().decode(Project.self, from: data) }
             catch is DecodingError { throw CADFailure.message("El documento Otriform está dañado o tiene un formato incompatible.") }
-            return (document, try Kernel.bodies(document))
+            return try Kernel.regenerate(document)
         }) { result in
             var document = result.0
             if asCopy { document.documentId = UUID() }
@@ -509,9 +510,9 @@ struct EditFields: View {
                 number("Desfase (mm)", offset) { .mirror(id,plane,$0) }
                 Text("Conserva el original y crea una copia reflejada.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
-            case .press(let id, let face, let distance):
+            case .press(let id, let face, let distance, let reference):
                 Text("Cara \(face) · Positivo añade material, negativo corta.").font(.caption)
-                number("Distancia (mm)",distance) { .press(id,face,$0) }
+                number("Distancia (mm)",distance) { .press(id,face,$0,reference) }
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .bend(let bend):
                 // Reads the live value: a field committing late must not restore a removed bend.
@@ -1428,7 +1429,7 @@ extension Workspace {
             Kernel.queue.async {
                 continuation.resume(returning: Result {
                     let draft = try start.applying(operations, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "Propuesta")
-                    return (draft, try Kernel.bodies(draft))
+                    return try Kernel.regenerate(draft, from: start)
                 })
             }
         }
@@ -1448,7 +1449,14 @@ extension Workspace {
         let removed = project.features.filter { !kept.contains($0.id) }.map { "Eliminar · \($0.title)" }
         return removed + candidate.features.filter { feature in
             guard let old = project.features.first(where: { $0.id == feature.id }) else { return true }
-            return old.operation != feature.operation || old.material != feature.material || old.finish != feature.finish || old.name != feature.name || old.component != feature.component
+            var operation = feature.operation
+            // The same face or edge may just have another number now.
+            if let before = old.operation.selection, before.isPinned, let after = operation.selection,
+               (before.faceReference, before.edgeReference) == (after.faceReference, after.edgeReference) {
+                operation.selection?.face = before.face
+                operation.selection?.edge = before.edge
+            }
+            return old.operation != operation || old.material != feature.material || old.finish != feature.finish || old.name != feature.name || old.component != feature.component
         }.map { feature in
             let values = feature.agentView.parameters.sorted { $0.key < $1.key }
                 .map { "\($0.key) = \($0.value.formatted(.number.grouping(.never).precision(.fractionLength(0...3))))" }

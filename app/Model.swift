@@ -106,8 +106,10 @@ enum DetailKind: String, Codable {
 
 struct Detail: Codable, Equatable {
     let kind: DetailKind
-    let face: UInt32
-    let edge: UInt32
+    var face: UInt32
+    var edge: UInt32
+    var faceReference: FaceReference?
+    var edgeReference: EdgeReference?
 
     var scope: String {
         if kind == .shell { return "Abertura en cara \(face)" }
@@ -126,7 +128,7 @@ enum Operation: Codable, Equatable {
     case extrude(UUID, Double)
     case twoSided(UUID, Double, Double)
     case relief(UUID, Double, Bool)
-    case press(UUID, UInt32, Double)
+    case press(UUID, UInt32, Double, FaceReference? = nil)
     case loft(UUID, UUID, Double)
     case sweep(UUID, Double)
     case bend(SheetBend)
@@ -201,7 +203,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 7 // 7 adds components, which older builds would drop on save
+    static let currentVersion = 8 // 8 adds references to faces and edges, which older builds would ignore without a warning
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -227,7 +229,7 @@ extension Operation {
     var base: UUID? {
         switch self {
         case .polygon(let profile): profile.support?.body
-        case .transmission(_, let id, _), .joint(_, let id, _), .press(let id, _, _), .mate(_, let id, _, _), .drill(let id, _),
+        case .transmission(_, let id, _), .joint(_, let id, _), .press(let id, _, _, _), .mate(_, let id, _, _), .drill(let id, _),
              .mirror(let id, _, _), .relief(let id, _, _), .detail(let id, _, _), .transform(let id, _), .hole(let id, _, _, _, _),
              .cut(let id, _), .pattern(let id, _, _), .fuse(let id, _), .common(let id, _): id
         default: nil
@@ -261,8 +263,70 @@ struct Body: Identifiable {
 
 private final class Shape {
     let pointer: OpaquePointer
+    /// Without names the body is still good, but nothing on it can have a reference.
+    private(set) var names: Result<FaceNames, Error> = .success([])
+
     init(_ pointer: OpaquePointer) { self.pointer = pointer }
     deinit { fx_free_shape(pointer) }
+
+    func name(_ make: ([FXOrigin]) throws -> FaceNames) {
+        names = Result {
+            var rows: UnsafePointer<FXOrigin>?, count = 0, error = FXError()
+            guard fx_origins(pointer, &rows, &count, &error) != 0 else { throw CADFailure.message("El motor no indicó el origen de las caras.") }
+            return try make(Array(UnsafeBufferPointer(start: rows, count: count)))
+        }
+    }
+
+    private(set) lazy var topology = Result {
+        var rows: UnsafePointer<FXEdgeTopology>?, count = 0, error = FXError()
+        guard fx_edge_topology(pointer, &rows, &count, &error) != 0 else { throw CADFailure.message("El motor no indicó las aristas.") }
+        return try NamedTopology(names: names.get(), edges: UnsafeBufferPointer(start: rows, count: count))
+    }
+}
+
+private extension Fastener {
+    /// `Metric.make` only gives back its last step, so the faces of the ones before go by their number. Those of a thread depend
+    /// on its turns, and only hold for the same size and length.
+    func names(of input: UInt32, in rows: [FXOrigin], step: UUID, size: Metric, length: Double) -> FaceNames {
+        let threaded = input == (self == .nut ? 2 : 1) && self != .washer
+        let count = rows.filter { $0.input == input }.map(\.source).max() ?? 0
+        return (0..<count).map { [FaceName(step: step, key: "\(self)\(input).\($0)" + (threaded ? "/\(size.rawValue)/\(length)" : ""))] }
+    }
+}
+
+private extension Operation {
+    /// What a role of the engine means in this step. Sides and openings go by their point, not by their place in the profile.
+    ///
+    /// The kind of solid counts as well: another one put in the same step gives its roles to other faces.
+    func role(_ role: UInt32, sketches: [UUID: Operation]) -> String {
+        func side(_ i: Int, of sketch: UUID) -> String {
+            switch sketches[sketch] {
+            case .polygon(let profile) where profile.vertices.indices.contains(i):
+                return "s" + digest([profile.vertices[i].id?.uuidString ?? "\(i)"])
+            case .sketch(_, let circle, _, _, _, _): return (circle ? "circle" : "rectangle") + "\(i)"
+            default: return "\(i)"
+            }
+        }
+        let i = Int(role) - 100, hole = Int(role) - 100_000
+        switch self {
+        case .loft(let a, let b, _) where i >= 0: return side(i / 128, of: a) + side(i % 128, of: b)
+        case .extrude(let id, _), .twoSided(let id, _, _), .relief(let id, _, _), .revolve(let id, _), .sweep(let id, _):
+            if hole >= 0 {
+                guard case .polygon(let profile) = sketches[id], let ids = profile.openingIDs, ids.indices.contains(hole) else { return "\(role)" }
+                return "h" + digest([ids[hole].uuidString])
+            }
+            return i >= 0 ? side(i, of: id) : "\(role)"
+        case .bend(let bend):
+            // Along the lower face, across the end and back along the upper one. A second bend goes in before the end.
+            let last = 2 * bend.folds.count + 1
+            return i < 0 ? "\(role)" : i < last ? "lower\(i)" : i == last ? "end" : i == 2 * last + 1 ? "start" : "upper\(2 * last - i)"
+        case .box: return "box\(role)"
+        case .cylinder: return "cylinder\(role)"
+        case .gear: return "gear\(role)"
+        case .bearing: return "bearing\(role)"
+        default: return "\(role)"
+        }
+    }
 }
 
 private struct MeshEdge: Hashable {
@@ -364,7 +428,9 @@ enum Kernel {
         return volume
     }
 
-    private static func evaluate(_ project: Project) throws -> (shapes: [UUID: Shape], visible: [UUID], motions: [UUID: KinematicMotion]) {
+    /// Also gives back the project with a reference for every face and edge, and the numbers they have now.
+    private static func evaluate(_ original: Project) throws -> (project: Project, shapes: [UUID: Shape], visible: [UUID], motions: [UUID: KinematicMotion]) {
+        var project = original
         guard (1...Project.currentVersion).contains(project.schemaVersion), project.units == "mm", project.features.count <= 512 else {
             throw CADFailure.message("Versión, unidades o cantidad de operaciones incompatibles.")
         }
@@ -373,18 +439,44 @@ enum Kernel {
         var sketches: [UUID: Operation] = [:]
         var seen: Set<UUID> = []
         var visible: [UUID] = []
-        func input(_ id: UUID) throws -> OpaquePointer {
+        func body(_ id: UUID) throws -> Shape {
             guard visible.contains(id), let shape = shapes[id] else {
                 throw CADFailure.message("Referencia a un cuerpo anterior no disponible.")
             }
-            return shape.pointer
+            return shape
         }
-        for feature in project.features {
+        func input(_ id: UUID) throws -> OpaquePointer { try body(id).pointer }
+        for position in project.features.indices {
+            if case .polygon(var profile) = project.features[position].operation {
+                profile.identify(in: project.features[position].id)
+                project.features[position].operation = .polygon(profile)
+            }
+            var feature = project.features[position]
             do {
                 guard seen.insert(feature.id).inserted else { throw CADFailure.message("Identificador duplicado.") }
                 try feature.material?.validate()
                 var error = FXError()
                 let pointer: OpaquePointer?
+                if var selection = feature.operation.selection {
+                    let shape = try body(selection.body)
+                    try selection.pin { try shape.topology.get() }
+                    feature.operation.selection = selection
+                    project.features[position] = feature
+                }
+                let operation = feature.operation
+                // Inputs 1 and 2 of the engine.
+                var base = operation.base.flatMap { shapes[$0] }
+                if case .relief(let sketch, _, _) = operation { base = sketches[sketch]?.base.flatMap { shapes[$0] } }
+                let tool = operation.tool.flatMap { shapes[$0] }
+                func named(_ pointer: OpaquePointer, base: Shape?, tool: Shape? = nil, index: Int? = nil) -> Shape {
+                    let shape = Shape(pointer)
+                    shape.name { rows in
+                        try faceNames(rows, base: base?.names.get() ?? [], tool: tool?.names.get() ?? [], step: feature.id, index: index) {
+                            operation.role($0, sketches: sketches)
+                        }
+                    }
+                    return shape
+                }
                 func center(_ shape: OpaquePointer) throws -> SIMD3<Double> {
                     var m = FXMeasure()
                     guard fx_measure(shape,&m,&error) != 0 else { throw failure(&error) }
@@ -445,7 +537,7 @@ enum Kernel {
                     default: throw CADFailure.message("El boceto de la extrusión no existe.")
                     }
                     if reverse > 0, let raw {
-                        defer { fx_free_shape(raw) }
+                        base = named(raw, base: nil)
                         pointer = fx_transform(raw,direction == .yz ? -reverse : 0,
                                                direction == .xz ? -reverse : 0,direction == .xy ? -reverse : 0,2,0,&error)
                     } else { pointer = raw }
@@ -455,7 +547,7 @@ enum Kernel {
                     pointer = fx_relief(try input(support.body), support.face, profile.points, profile.vertices.count, profile.bores, profile.openings.count,
                                         depth, subtract ? 1 : 0, &error)
                     visible.removeAll { $0 == support.body }
-                case .press(let id, let face, let distance):
+                case .press(let id, let face, let distance, _):
                     pointer = fx_press(try input(id),face,distance,&error)
                     visible.removeAll { $0 == id }
                 case .bend(let bend):
@@ -518,19 +610,20 @@ enum Kernel {
                 case .mirror(let id, let plane, let offset):
                     pointer = fx_mirror(try input(id),plane.rawValue,offset,&error)
                 case .drill(let id, let pattern):
-                    let base = try input(id)
+                    let start = try body(id)
                     var result: Shape?
-                    for center in try pattern.centers() {
-                        let hole = withExtendedLifetime(result) { previous in
+                    for (i, center) in try pattern.centers().enumerated() {
+                        let previous = result ?? start
+                        let hole = withExtendedLifetime(previous) {
                             if let outer = pattern.countersink {
-                                return fx_countersink(previous?.pointer ?? base,center.x,center.y,pattern.diameter,
+                                return fx_countersink(previous.pointer,center.x,center.y,pattern.diameter,
                                                       outer,pattern.plane.rawValue,&error)
                             }
-                            return fx_hole(previous?.pointer ?? base,center.x,center.y,pattern.diameter,pattern.plane.rawValue,&error)
+                            return fx_hole(previous.pointer,center.x,center.y,pattern.diameter,pattern.plane.rawValue,&error)
                         }
                         guard let next = hole
                         else { throw failure(&error) }
-                        result = Shape(next)
+                        result = named(next, base: previous, index: pattern.index(i))
                     }
                     guard let result else { throw CADFailure.message("Patrón vacío.") }
                     shapes[feature.id] = result
@@ -549,26 +642,26 @@ enum Kernel {
                         pointer = fx_edges(base, detail.face, detail.edge, detail.kind == .chamfer ? 1 : 0, size, &error)
                     }
                     visible.removeAll { $0 == id }
-                case .pattern(let base, let tool, let pattern):
-                    guard base != tool else { throw CADFailure.message("Selecciona dos cuerpos distintos.") }
+                case .pattern(let baseID, let toolID, let pattern):
+                    guard baseID != toolID else { throw CADFailure.message("Selecciona dos cuerpos distintos.") }
                     guard (2...128).contains(pattern.count) else { throw CADFailure.message("Usa entre 2 y 128 repeticiones.") }
-                    let origin = try input(base), part = try input(tool)
-                    let middle = try center(part)
+                    let origin = try body(baseID), part = try body(toolID)
+                    let middle = try center(part.pointer)
                     var result: Shape?
                     for i in 0..<pattern.count {
                         let move = pattern.placement(i).resolved(about: middle)
-                        guard let copy = fx_transform(part, move.x, move.y, move.z, move.axis.index, move.degrees, &error)
+                        guard let copy = fx_transform(part.pointer, move.x, move.y, move.z, move.axis.index, move.degrees, &error)
                         else { throw failure(&error) }
-                        let placed = Shape(copy)
-                        let next = withExtendedLifetime((result, placed)) {
-                            pattern.subtract ? fx_cut(result?.pointer ?? origin, placed.pointer, &error)
-                                : fx_fuse(result?.pointer ?? origin, placed.pointer, &error)
+                        let placed = named(copy, base: part), previous = result ?? origin
+                        let next = withExtendedLifetime((previous, placed)) {
+                            pattern.subtract ? fx_cut(previous.pointer, placed.pointer, &error)
+                                : fx_fuse(previous.pointer, placed.pointer, &error)
                         }
                         guard let next else { throw CADFailure.message("Repetición \(i + 1): \(failure(&error).localizedDescription)") }
-                        result = Shape(next)
+                        result = named(next, base: previous, tool: placed, index: i)
                     }
                     shapes[feature.id] = result
-                    visible.removeAll { $0 == base || $0 == tool }
+                    visible.removeAll { $0 == baseID || $0 == toolID }
                     visible.append(feature.id)
                     continue
                 case .transform(let id, let requested):
@@ -601,7 +694,14 @@ enum Kernel {
                     }
                 }
                 guard let pointer else { throw failure(&error) }
-                shapes[feature.id] = Shape(pointer)
+                let shape = named(pointer, base: base, tool: tool)
+                if case .hardware(let part, let size, let length) = operation {
+                    shape.name { rows in
+                        try faceNames(rows, base: part.names(of: 1, in: rows, step: feature.id, size: size, length: length),
+                                      tool: part.names(of: 2, in: rows, step: feature.id, size: size, length: length), step: feature.id) { "\(part)\($0)" }
+                    }
+                }
+                shapes[feature.id] = shape
                 visible.append(feature.id)
             } catch {
                 throw CADFailure.message("\(feature.title) · \(error.localizedDescription)")
@@ -612,7 +712,7 @@ enum Kernel {
                 throw CADFailure.message("La rueda motriz cambió de operación. Edita su posición antes del acoplamiento.")
             }
         }
-        return (shapes, visible, motions)
+        return (project, shapes, visible, motions)
     }
 
     /// Centers of the envelopes, also of bodies that later steps used up.
@@ -626,7 +726,11 @@ enum Kernel {
         }
     }
 
-    static func bodies(_ project: Project) throws -> [Body] {
+    static func bodies(_ project: Project) throws -> [Body] { try regenerate(project).bodies }
+
+    /// The project with its references and current numbers, which is the one to keep, and its bodies. `shown` is the one being changed.
+    static func regenerate(_ project: Project, from shown: Project? = nil) throws -> (project: Project, bodies: [Body]) {
+        if let shown { try project.checkNumbers(since: shown) }
         let evaluated = try evaluate(project)
         var finishes: [UUID: Finish] = [:]
         var materials: [UUID: PhysicalMaterial] = [:]
@@ -642,7 +746,7 @@ enum Kernel {
             }
             materials[feature.id] = feature.material ?? inherited
         }
-        return try evaluated.visible.map { id in
+        let bodies = try evaluated.visible.map { id in
             guard let shape = evaluated.shapes[id] else { throw CADFailure.message("Cuerpo no disponible.") }
             var error = FXError()
             var bounds = FXMeasure()
@@ -659,6 +763,23 @@ enum Kernel {
                         dimensions: high - low, volume: bounds.volume,
                         centroid: SIMD3(bounds.center.0,bounds.center.1,bounds.center.2), motion: evaluated.motions[id],
                         raceEnds: mesh.innerEnd == 0 ? nil : (mesh.innerEnd,mesh.outerEnd,mesh.innerLineEnd,mesh.outerLineEnd))
+        }
+        return (evaluated.project, bodies)
+    }
+
+    /// Gives a reference to the number in an operation, taken from the body as `project` shows it.
+    static func pinning(_ project: Project) throws -> (Operation) throws -> Operation {
+        let shapes = try evaluate(project).shapes
+        return { operation in
+            guard var selection = operation.selection, let shape = shapes[selection.body] else { return operation }
+            try selection.pin { try shape.topology.get() }
+            guard selection.isPinned else {
+                throw CADFailure.message(selection.edge == 0 ? "La cara \(selection.face) no existe o no se puede seguir."
+                                         : "La arista \(selection.edge) no existe o no se puede seguir.")
+            }
+            var result = operation
+            result.selection = selection
+            return result
         }
     }
 

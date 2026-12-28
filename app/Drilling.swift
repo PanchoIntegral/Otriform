@@ -10,6 +10,20 @@ struct Drilling: Codable, Equatable {
     var countersink: Double?
     var columns = 2, rows = 2
     var pitchU = 10.0, pitchV = 10.0, radius = 10.0, angle = 0.0
+    /// Quarter turns from the way the rows were first laid out, when the step moved to a piece that is turned.
+    var quarters: Int?
+
+    /// Tells hole `i` of `centers` apart whatever the number of columns and rows. Holes in a ring never share an index with those of a grid.
+    func index(_ i: Int) -> Int {
+        guard layout == .grid else { return 4096 + i }
+        let column = i % columns, row = i / columns
+        return switch (quarters ?? 0) % 4 {
+        case 1: 64 * column + rows - 1 - row
+        case 2: 64 * (rows - 1 - row) + columns - 1 - column
+        case 3: 64 * (columns - 1 - column) + row
+        default: 64 * row + column
+        }
+    }
 
     func centers() throws -> [SIMD2<Double>] {
         guard (1...64).contains(columns), (1...64).contains(rows),

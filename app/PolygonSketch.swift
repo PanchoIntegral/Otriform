@@ -16,6 +16,8 @@ enum SegmentRule: String, Codable, CaseIterable {
 }
 
 struct SketchVertex: Codable, Equatable {
+    /// Names the side that begins here. Older documents have none until they are opened.
+    var id: UUID? = UUID()
     var position: SIMD2<Double>
     var arcDegrees: Double?
     var reference: Int?
@@ -26,7 +28,8 @@ struct SketchVertex: Codable, Equatable {
 
 struct SketchSupport: Codable, Equatable {
     let body: UUID
-    let face: UInt32
+    var face: UInt32
+    var reference: FaceReference?
 }
 
 struct PolygonSketch: Codable, Equatable {
@@ -35,9 +38,11 @@ struct PolygonSketch: Codable, Equatable {
     var support: SketchSupport?
     var opening: SIMD3<Double>?
     private(set) var extraOpenings: [SIMD3<Double>]?
+    private(set) var openingIDs: [UUID]?
     var openings: [SIMD3<Double>] {
         get { (opening.map { [$0] } ?? []) + (extraOpenings ?? []) }
         set {
+            openingIDs = newValue.isEmpty ? nil : matched(newValue, to: self)
             opening = newValue.first
             extraOpenings = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
         }
@@ -64,6 +69,44 @@ struct PolygonSketch: Codable, Equatable {
 
     var vertices: [SketchVertex] = []
     var points: [FXPoint] { vertices.map { FXPoint(u: $0.position.x, v: $0.position.y, bulge: tan(($0.arcDegrees ?? 0) * .pi / 720)) } }
+
+    /// An opening equal to an old one keeps its name, and the others do so by position when there are as many as before.
+    private func matched(_ new: [SIMD3<Double>], to old: PolygonSketch) -> [UUID] {
+        guard let ids = old.openingIDs, ids.count == old.openings.count else { return new.map { _ in UUID() } }
+        var free = Set(ids.indices)
+        var result = new.map { opening -> UUID? in
+            guard let i = free.sorted().first(where: { old.openings[$0] == opening }) else { return nil }
+            free.remove(i)
+            return ids[i]
+        }
+        for i in result.indices where result[i] == nil && new.count == ids.count && free.remove(i) != nil { result[i] = ids[i] }
+        return result.map { $0 ?? UUID() }
+    }
+
+    /// Names whatever has none, always in the same way for the same document.
+    mutating func identify(in feature: UUID) {
+        for i in vertices.indices where vertices[i].id == nil { vertices[i].id = UUID(derivedFrom: "\(feature.uuidString)/v\(i)") }
+        if !openings.isEmpty, openingIDs?.count != openings.count {
+            openingIDs = openings.indices.map { UUID(derivedFrom: "\(feature.uuidString)/h\($0)") }
+        }
+    }
+
+    /// For a profile that was written again from scratch, as the assistant does. A side goes on being the same one when it
+    /// begins at the same point, or has the same place among as many, and in both cases runs in about the same direction.
+    mutating func keepIDs(of old: PolygonSketch) {
+        func aligned(_ i: Int, _ j: Int) -> Bool { dot(normalize(vector(i)), normalize(old.vector(j))) > 0.7 }
+        var free = Set(old.vertices.indices), found: [Int: Int] = [:]
+        for i in vertices.indices {
+            guard let j = free.sorted().first(where: { old.vertices[$0].position == vertices[i].position && aligned(i, $0) }) else { continue }
+            free.remove(j)
+            found[i] = j
+        }
+        if vertices.count == old.vertices.count {
+            for i in vertices.indices where found[i] == nil && free.contains(i) && aligned(i, i) { found[i] = i }
+        }
+        for (i, j) in found { vertices[i].id = old.vertices[j].id }
+        if !openings.isEmpty { openingIDs = matched(openings, to: old) }
+    }
 
     func next(_ i: Int) -> Int { (i + 1) % vertices.count }
 

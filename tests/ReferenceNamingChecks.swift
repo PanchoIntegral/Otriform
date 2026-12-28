@@ -199,7 +199,9 @@ private func checkSplitReferences() throws {
     try expect(drilled.resolve(try split.reference(face: 6)) == .ambiguous(2) && drilled.resolve(try split.reference(face: 7)) == .found(7))
     // A part that differs only in what it lacks cannot be told apart once that moves to the other one.
     let alike = [names[5], names[5], names[0], names[1]], notch = [edge(1, 3), edge(2, 3), edge(2, 4)]
-    rejects("Only an absence sets it apart") { try NamedTopology(names: alike, edges: notch).reference(face: 1) }
+    let absent = try NamedTopology(names: alike, edges: notch).reference(face: 1)
+    try expect(absent.twin?.number == 1 && NamedTopology(names: alike, edges: notch).resolve(absent) == .found(1))
+    try expect(NamedTopology(names: alike, edges: [edge(2, 3), edge(1, 3), edge(1, 4)]).resolve(absent) == .ambiguous(2))
     let saved = try NamedTopology(names: alike, edges: notch).reference(face: 2)
     try expect(NamedTopology(names: alike, edges: [edge(2, 3), edge(1, 3), edge(1, 4)]).resolve(saved) == .found(1))
     // Two parts with the same surroundings, also when only one remains.
@@ -239,10 +241,20 @@ private func checkRoundReferences() throws {
     try expect(loops.reference(edge: 1).ends.isEmpty)
 
     // A flat along the cylinder shares two edges with it, with the same faces at both ends.
-    let flat = try NamedTopology(names: names + [[FaceName(step: id(2), key: "n1")]], edges: [
-        edge(1, 4, 1, 2), edge(1, 4, 3, 4), edge(1, 2, 1, 3), edge(4, 2, 1, 3), edge(1, 3, 2, 4), edge(4, 3, 2, 4)
-    ])
-    for n in [1, 2] as [UInt32] { rejects("Twin edge \(n)") { try flat.reference(edge: n) } }
+    let flatEdges = [edge(1, 4, 1, 2), edge(1, 4, 3, 4), edge(1, 2, 1, 3), edge(4, 2, 1, 3), edge(1, 3, 2, 4), edge(4, 3, 2, 4)]
+    let flat = try NamedTopology(names: names + [[FaceName(step: id(2), key: "n1")]], edges: flatEdges)
+    for n in [1, 2] as [UInt32] {
+        let twin = try flat.reference(edge: n), saved = try JSONDecoder().decode(EdgeReference.self, from: JSONEncoder().encode(twin))
+        try expect(twin.twin?.number == n && saved == twin && flat.resolve(saved) == .found(n))
+        // Any change in the body, even just in the order of its edges or of their ends, makes it doubtful.
+        try expect(renumbered(flat.names, flatEdges).resolve(twin) == .ambiguous(2))
+        let turned = flatEdges.map { edge($0.faces.0, $0.faces.1, $0.vertices.1, $0.vertices.0) }
+        try expect(NamedTopology(names: flat.names, edges: turned).resolve(twin) == .ambiguous(2))
+        try expect(cylinder.resolve(twin) == .lost)
+        var forged = twin
+        forged.twin = Twin(number: 6, body: twin.twin!.body)
+        try expect(flat.resolve(forged) == .ambiguous(2))
+    }
     for n in UInt32(3)...6 { try expect(flat.resolve(try flat.reference(edge: n)) == .found(n)) }
     for n in UInt32(1)...4 { try expect(flat.resolve(try flat.reference(face: n)) == .found(n)) }
     try expect(flat.resolve(EdgeReference(sides: [flat.names[0], flat.names[3]], parts: 1, ends: [])) == .ambiguous(2))
