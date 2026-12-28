@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <set>
@@ -489,6 +490,87 @@ void copies(const FXShape *box) {
     std::filesystem::remove_all(path);
 }
 
+// Everything a document may read about the numbers of a body: origins, then edges with their vertices, in order.
+uint64_t numbering(const FXShape *shape) {
+    const FXOrigin *rows = nullptr;
+    const FXEdgeTopology *lines = nullptr;
+    size_t faceRows = 0, lineCount = 0;
+    check(shape && fx_origins(shape,&rows,&faceRows,&error) && fx_edge_topology(shape,&lines,&lineCount,&error),"numbering");
+    uint64_t hash = 14695981039346656037u;
+    const auto add = [&](uint32_t value) { hash = (hash^value)*1099511628211u; };
+    for (size_t i=0; i<faceRows; ++i) for (auto v : {rows[i].face,rows[i].input,rows[i].source,rows[i].kind}) add(v);
+    for (size_t i=0; i<lineCount; ++i) for (auto v : {lines[i].faces[0],lines[i].faces[1],lines[i].vertices[0],lines[i].vertices[1]}) add(v);
+    return hash;
+}
+
+// Documents up to version 7 hold these numbers. Each run of the tests is another process, with other memory addresses.
+void numbers(const FXShape *box) {
+    const FXPoint profile[] = {{0,0},{60,0},{60,20},{20,20},{20,40},{0,40}};
+    auto cylinder = own(fx_cylinder(10,20,&error)), bracket = own(fx_extrude_polygon(1,profile,6,nullptr,0,15,&error));
+    auto cone = own(fx_edges(cylinder.get(),0,0,1,0.5,&error)), sunk = own(fx_countersink(box,20,20,6,9,0,&error));
+    auto bevelled = own(fx_edges(box,0,0,1,2,&error)), rounded = own(fx_edges(box,0,0,0,2,&error));
+    auto bar = own(fx_transform(box,20,-15,5,0,0,&error));
+    struct Case { const char *what; std::function<FXShape *()> make; uint64_t expected; };
+    const Case cases[] = {
+        // These never changed between runs, and the correction of the shells must not touch them.
+        {"box",[&] { return fx_shell(box,6,1,&error); },8196429958611462523u},
+        {"cylinder",[&] { return fx_shell(cylinder.get(),2,1,&error); },4159279614294299972u},
+        {"bracket through a cap",[&] { return fx_shell(bracket.get(),7,1,&error); },6114130902874813412u},
+        {"bracket beside its concave edge",[&] { return fx_shell(bracket.get(),3,1,&error); },13793225031188461146u},
+        {"bevelled box",[&] { return fx_shell(bevelled.get(),1,1,&error); },4903078051393947426u},
+        {"rounded box",[&] { return fx_shell(rounded.get(),1,1,&error); },17192987121245261051u},
+        {"cut",[&] { return fx_cut(box,bar.get(),&error); },12810142185775433068u},
+        {"union",[&] { return fx_fuse(box,bar.get(),&error); },1071542302130837401u},
+        {"every rounding",[&] { return fx_edges(sunk.get(),0,0,0,0.5,&error); },1955602759618059382u},
+        // These followed the memory addresses.
+        {"bevelled cylinder",[&] { return fx_shell(cone.get(),4,0.4,&error); },336084854518334960u},
+        {"bracket through a side",[&] { return fx_shell(bracket.get(),1,0.4,&error); },2459505165289153027u},
+        {"countersunk box",[&] { return fx_shell(sunk.get(),1,0.4,&error); },17751884557105585728u},
+    };
+    std::vector<Shape> kept; // Alive, so that every repetition gets other addresses.
+    for (const auto &c : cases) for (int i=0; i<6; ++i) {
+        kept.push_back(own(c.make()));
+        const auto hash = numbering(kept.back().get());
+        if (hash != c.expected) std::cerr << c.what << ' ' << hash << "u: ";
+        check(hash == c.expected,"numbers changed");
+    }
+}
+
+// Names cannot tell apart the two rims of a drill, so a document relies on this: while the numbering stays the same, so does the side.
+void twins() {
+    const FXPoint square[] = {{0,-30},{30,-30},{30,30},{0,30}};
+    auto cylinder = own(fx_cylinder(10,20,&error)), block = own(fx_extrude_polygon(0,square,4,nullptr,0,20,&error));
+    auto half = own(fx_cut(cylinder.get(),block.get(),&error));
+    size_t compared = 0;
+    const auto follow = [&](std::map<uint64_t,std::vector<int>> &known, const FXShape *body, int axis, double offset, double size) {
+        auto drilled = own(fx_hole(body,offset,10,size,axis,&error));
+        const auto all = edges(drilled.get(),faces(drilled.get()).size());
+        std::vector<int> sides;
+        for (const auto &edge : all) sides.push_back(edge.a[2-axis] < 0 ? -1 : 1);
+        std::vector<int> twins;
+        for (size_t i=0; i<all.size(); ++i) {
+            const auto pair = std::minmax(all[i].sides.faces[0],all[i].sides.faces[1]);
+            const auto same = std::count_if(all.begin(),all.end(),[&](const Edge &e) { return std::minmax(e.sides.faces[0],e.sides.faces[1]) == pair; });
+            twins.push_back(same > 1 && pair.first != pair.second ? sides[i] : 0);
+        }
+        const auto [entry,first] = known.insert({numbering(drilled.get()),twins});
+        compared += !first;
+        check(entry->second == twins,"twin edges swapped with the same numbering");
+    };
+    for (auto *body : {cylinder.get(),half.get()}) for (int axis : {1,2}) {
+        if (body == half.get() && axis == 2) continue; // Its rims lie on different faces.
+        std::map<uint64_t,std::vector<int>> known;
+        const double shift = body == half.get() ? -4 : 0;
+        for (double offset : {-3.0,-2.0,-0.5,0.0,0.5,2.0,3.0}) for (double size : {1.0,2.0,3.5}) follow(known,body,axis,offset+shift,size);
+        for (double angle : {0.0,40.0,90.0,140.0,180.0,220.0,270.0,320.0}) {
+            if (body == half.get()) break;
+            auto turned = own(fx_transform(body,0,0,0,2,angle,&error));
+            follow(known,turned.get(),axis,0,3);
+        }
+    }
+    check(compared > 40,"twins compared");
+}
+
 void invalid(const FXShape *box) {
     const FXOrigin *rows = nullptr;
     const FXEdgeTopology *table = nullptr;
@@ -525,4 +607,6 @@ void checkOrigins() {
     dressing(box.get());
     shells(box.get());
     copies(box.get());
+    numbers(box.get());
+    twins();
 }
