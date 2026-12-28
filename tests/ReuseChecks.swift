@@ -106,16 +106,15 @@ private func checkRefused() throws {
     let round = Feature(operation: .detail(hole.id, Detail(kind: .fillet, face: 0, edge: 1), 1))
     let shown = try same(Project(features: [block, hole, round])).project
     let gone = edited(shown, 2, .detail(hole.id, Detail(kind: .fillet, face: 0, edge: 999), 1))
-    for (next, needed) in [(edited(shown, 1, .hole(block.id, .xy, 90, 90, 4)), hole.id), (gone, round.id)] {
+    let lost = EdgeReference(sides: [[FaceName(step: block.id, key: "x")], [FaceName(step: block.id, key: "y")]], parts: 1, ends: [])
+    let stopped = edited(shown, 2, .detail(hole.id, Detail(kind: .fillet, face: 0, edge: 1, edgeReference: lost), 1))
+    // By the engine, and after everything else was calculated.
+    for (next, needed) in [(edited(shown, 1, .hole(block.id, .xy, 90, 90, 4)), hole.id), (gone, round.id), (stopped, round.id)] {
         let message = failure { _ = try inQueue { try Kernel.regenerate(next, from: shown, needed: [needed]) } }
         expect(message != nil && message == failure { _ = try Kernel.regenerate(next, from: shown, needed: [needed]) }, message ?? "aceptado")
         try expect(same(shown).made == [])
     }
     // A step that stops and goes on again, and a file, which never uses what is kept.
-    var stopped = shown
-    var lost = EdgeReference(sides: [[FaceName(step: block.id, key: "x")], [FaceName(step: block.id, key: "y")]], parts: 1, ends: [])
-    lost.twin = nil
-    stopped.features[2].operation = .detail(hole.id, Detail(kind: .fillet, face: 0, edge: 1, edgeReference: lost), 1)
     let result = try inQueue { try Kernel.regenerate(stopped) }
     expect(result.stops.keys.elementsEqual([round.id]) && result.bodies.map(\.id) == [hole.id])
     try expect(same(stopped).made == [])
