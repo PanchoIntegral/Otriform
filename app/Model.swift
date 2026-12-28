@@ -481,6 +481,8 @@ enum Kernel {
         guard (1...Project.currentVersion).contains(project.schemaVersion), project.units == "mm", project.features.count <= 512 else {
             throw CADFailure.message("Versión, unidades o cantidad de operaciones incompatibles.")
         }
+        let graph = StepGraph(project)
+        try graph.check(project.features)
         var shapes: [UUID: Shape] = [:]
         var motions: [UUID: KinematicMotion] = [:]
         var sketches: [UUID: Operation] = [:]
@@ -512,7 +514,7 @@ enum Kernel {
                     throw StepStop(cause: .dependency(first.id), message: "Necesita «\(first.title)», que está detenido.")
                 }
                 // Otherwise the stopped step could not be repaired any more.
-                if let user = (feature.operation.inputs + project.consumed(by: feature)).lazy.compactMap({ held[$0] }).first {
+                if let user = (feature.operation.inputs + graph.consumed[feature.id]!).lazy.compactMap({ held[$0] }).first {
                     throw CADFailure.message("Ese cuerpo es el que usa «\(user.title)», que está detenido. Repara o elimina antes ese paso.")
                 }
                 var error = FXError()
@@ -770,7 +772,7 @@ enum Kernel {
                 visible.append(feature.id)
             } catch let stop as StepStop {
                 stops[feature.id] = stop
-                for id in project.consumed(by: feature) { held[id] = feature }
+                for id in graph.consumed[feature.id]! { held[id] = feature }
             } catch {
                 throw CADFailure.message("\(feature.title) · \(error.localizedDescription)")
             }

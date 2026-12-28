@@ -309,11 +309,12 @@ extension Project {
     func checkNumbers(since shown: Project) throws {
         let old = Dictionary(shown.features.map { ($0.id, $0.operation) }, uniquingKeysWith: { $1 })
         let now = Dictionary(features.map { ($0.id, $0.operation) }, uniquingKeysWith: { $1 })
+        let graph = StepGraph(self), before = StepGraph(shown)
         for feature in features {
-            guard let selection = feature.operation.selection, !selection.isPinned, let before = old[feature.id]?.selection,
-                  !before.isPinned, (before.face, before.edge) == (selection.face, selection.edge) else { continue }
-            let sources = ancestors(of: feature.id)
-            guard sources == shown.ancestors(of: feature.id), sources.allSatisfy({ now[$0] == old[$0] }) else {
+            guard let selection = feature.operation.selection, !selection.isPinned, let picked = old[feature.id]?.selection,
+                  !picked.isPinned, (picked.face, picked.edge) == (selection.face, selection.edge) else { continue }
+            let sources = graph.ancestors(of: feature.id)
+            guard sources == before.ancestors(of: feature.id), sources.allSatisfy({ now[$0] == old[$0] }) else {
                 throw CADFailure.message("\(feature.title) · No se puede seguir la cara o arista elegida tras este cambio. Elimina el paso y créalo de nuevo.")
             }
         }

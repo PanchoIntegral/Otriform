@@ -692,6 +692,7 @@ struct WorkspaceChecks {
         try await checkComponentTree()
         try await checkLinkedCopies()
         try checkReferenceNaming()
+        try checkStepGraph()
         try await checkDocumentReferences()
         try await checkStoppedSteps()
         try await checkStepStops()
