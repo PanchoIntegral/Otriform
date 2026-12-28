@@ -39,7 +39,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 | 27.03 Referencias persistentes y migración | E1 | B | 🟢 | `fase27/27.03-referencias` | `8121f73`: suite completa aprobada con datos simulados. Sin conectar hasta 27.04 |
 | 27.04 Integración en las operaciones | E1 | A, B | 🟢 | `fase27/27.04-motor`, `fase27/27.04-documento` | `72a490e`: 75 de 75 ediciones y suite completa con Codex |
 | 27.05 Diagnóstico y reparación | E1 | K, B | 🟢 | `fase27/27.05-calculo`, `fase27/27.05-interfaz` | `27b937a`. QA aprobó E1 con 647 ediciones al azar sin cambios silenciosos |
-| 27.06 Grafo de dependencias | E2 | B | 🟡 | `fase27/27.06-grafo` | |
+| 27.06 Grafo de dependencias | E2 | B | 🟢 | `fase27/27.06-grafo` | `6d387c0`: 604 ediciones sin omitir ningún paso afectado. Unos 1 ms con 512 pasos |
 | 27.07 Regeneración incremental | E2 | M | 🟡 | `fase27/27.07-incremental` | Línea base de tiempos y memoria |
 | 27.08 Suprimir, reactivar y reordenar | E3 | B, K | ⬜ | | |
 | 27.09 Variables y ecuaciones | E3 | B, K | ⬜ | | |
