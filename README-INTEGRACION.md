@@ -40,7 +40,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 | 27.04 Integración en las operaciones | E1 | A, B | 🟢 | `fase27/27.04-motor`, `fase27/27.04-documento` | `72a490e`: 75 de 75 ediciones y suite completa con Codex |
 | 27.05 Diagnóstico y reparación | E1 | K, B | 🟢 | `fase27/27.05-calculo`, `fase27/27.05-interfaz` | `27b937a`. QA aprobó E1 con 647 ediciones al azar sin cambios silenciosos |
 | 27.06 Grafo de dependencias | E2 | B | 🟢 | `fase27/27.06-grafo` | `6d387c0`: 604 ediciones sin omitir ningún paso afectado. Unos 1 ms con 512 pasos |
-| 27.07 Regeneración incremental | E2 | M | 🟡 | `fase27/27.07-incremental` | Línea base de tiempos y memoria |
+| 27.07 Regeneración incremental | E2 | M | 🟡 | `fase27/27.07-incremental` | `cebf980`: línea base medida. Editar el último de 100 pasos encadenados tarda 1,68 s |
 | 27.08 Suprimir, reactivar y reordenar | E3 | B, K | ⬜ | | |
 | 27.09 Variables y ecuaciones | E3 | B, K | ⬜ | | |
 | 27.10 Configuraciones de piezas | E4 | B, K | ⬜ | | |
@@ -246,6 +246,12 @@ Para 27.05, entre B (cálculo) y K (interfaz):
 - Una edición que detiene pasos posteriores **se aplica** y se puede deshacer. Se rechaza si el que se detiene es el paso editado o uno nuevo.
 - Una propuesta del asistente o de MCP que detenga pasos que antes funcionaban se rechaza con el motivo.
 - Reparar es aplicar el mismo paso con el número nuevo y sin referencia. No hay un formato de archivo nuevo: al abrir se vuelve a calcular qué está detenido.
+
+Para 27.07, entre A (motor) y M (cálculo):
+
+- **Una operación del motor no modifica sus entradas**, tampoco si falla. Así un cuerpo reutilizado da lo mismo que uno recién calculado.
+- **Se guarda solo el último cálculo completado**, dentro de `Kernel.queue` y con un límite de 256 MiB. `Project.affected(since:)` decide qué se recalcula. Las comprobaciones de todo el proyecto se repiten siempre.
+- **Exportar y crear planos usan el cálculo completo.**
 
 | Pieza | Propietario |
 |---|---|
