@@ -6,7 +6,7 @@ Este documento dirige las fases 27 a 35 con agentes especializados, un orquestad
 
 > Lee README-INTEGRACION.md, actúa como orquestador, despliega los agentes necesarios y comienza la primera fase pendiente. Integra cada entrega únicamente después de superar las pruebas.
 
-**Primer trabajo pendiente:** entrega 27-E1, que corrige las [referencias geométricas que cambian de arista sin avisar](#el-fallo-que-abre-la-fase).
+**Trabajo en curso:** entrega 27-E1, que corrige las [referencias geométricas que cambian de arista sin avisar](#el-fallo-que-abre-la-fase).
 
 1. [Tablero de progreso](#1-tablero-de-progreso)
 2. [Agentes y turnos](#2-agentes-y-turnos)
@@ -34,9 +34,9 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 
 | Tarea | Entrega | Responsable | Estado | Rama y commit | Notas |
 |---|---|---|---|---|---|
-| 27.01 Reproducir el fallo de referencias | E1 | QA | ⬜ | | Caso descrito en la sección 4. Falta la prueba de regresión |
-| 27.02 Seguimiento de caras y aristas | E1 | A | ⬜ | | |
-| 27.03 Referencias persistentes y migración | E1 | B | ⬜ | | |
+| 27.01 Reproducir el fallo de referencias | E1 | QA | 🟡 | `fase27/27.01-regresion` | Caso descrito en la sección 4. Falta la prueba de regresión |
+| 27.02 Seguimiento de caras y aristas | E1 | A | 🟡 | `fase27/27.02-historial` | |
+| 27.03 Referencias persistentes y migración | E1 | B | 🟡 | `fase27/27.03-referencias` | |
 | 27.04 Integración en las operaciones | E1 | A, B | ⬜ | | |
 | 27.05 Diagnóstico y reparación | E1 | K, B | ⬜ | | |
 | 27.06 Grafo de dependencias | E2 | B | ⬜ | | |
@@ -66,7 +66,7 @@ Añade una fila al terminar cada sesión, también si se interrumpe.
 
 | Fecha | Commit de partida | Integrado | Pruebas | Siguiente paso o bloqueo |
 |---|---|---|---|---|
-| | | | | |
+| 27/12/2026 | `db3bc86` | Contrato de referencias | Base aprobada: motor 2/2, app, MCP y Codex, firma | Turno 1: 27.01, 27.02 y 27.03 |
 
 ## 2. Agentes y turnos
 
@@ -202,16 +202,27 @@ Afecta a redondeos, chaflanes, vaciados, extrusión de caras y bocetos sobre car
 - **Los documentos de versión 7 y anteriores se abren.** Sus números se resuelven sobre la geometría original, antes de permitir ninguna edición. El archivo no cambia hasta que el usuario guarda.
 - **Regenerar es determinista.** El mismo documento da las mismas referencias en cada apertura.
 
-### Contrato inicial entre A y B
+### Contrato vigente entre A y B
 
-ORQ lo confirma y registra antes de lanzar 27.02 y 27.03. Es un punto de partida: puede cambiar si A demuestra que OCCT no aporta algún dato.
+Registrado el 27 de diciembre de 2026 en `engine/include/otriform.h` y `app/TopologyReference.swift`. Solo ORQ lo cambia.
 
-| Pieza | Propietario | Contenido |
-|---|---|---|
-| Historial del motor | A | Para cada cara del resultado: de qué entrada y cara procede, y si se conservó, se modificó, se generó o es nueva. También las caras de entrada que desaparecen |
-| Nombre persistente | B | Paso que creó la cara, su papel en ese paso y, si se dividió, qué parte es. Se guarda en el documento, sin punteros ni números de OCCT |
-| Arista | B | Las caras con nombre que se encuentran en ella y un desempate cuando comparten más de una |
-| Resolución | B | Una cara o arista, **ninguna** o **varias**. Solo el primer caso permite continuar |
+**Motor (A).** Cada función que devuelve un `FXShape` guarda en él la procedencia de sus caras. `fx_origins` y `fx_edge_topology` la consultan. Las firmas existentes no cambian.
+
+- Una cara conservada, recortada, movida o reflejada es `FX_KEPT`. Las que salen de otras son `FX_GENERATED`, con una fila por cada cara de origen: las dos que comparten la arista de un redondeo, o la exterior de una pared vaciada. Las demás son `FX_NEW`, con un papel que no depende de las medidas.
+- Una cara fusionada tiene una fila por cada origen. Una cara de entrada sin filas ha desaparecido.
+
+**Documento (B).** Con esas filas asigna nombres en cada evaluación:
+
+- **Una cara conservada mantiene su nombre**, también en copias y reflejos. Así las piezas repetidas siguen compartiendo referencias.
+- **Lo que llega como herramienta o repetición** recibe un nombre nuevo, derivado del paso que lo combina, del índice de la repetición y del nombre anterior. Así una pieza unida a su propia copia no tiene nombres repetidos.
+- **Una cara dividida** da el mismo nombre a sus partes. Deciden las vecinas guardadas en la referencia. Si la referencia se creó con varias partes y ahora queda una sola, esta solo vale si coinciden las vecinas: puede ser la otra parte.
+- `Detail`, `press` y `SketchSupport` conservan su número y ganan una referencia opcional. **Si hay referencia, manda ella.** Sin referencia, el número solo vale para la revisión en la que se eligió y se convierte al aplicar el paso o al migrar un documento anterior.
+
+| Pieza | Propietario |
+|---|---|
+| `FXOrigin`, `FXEdgeTopology` | A |
+| `FaceName`, `FaceReference`, `EdgeReference` y su resolución | B |
+| `Resolution`: `found`, `lost`, `ambiguous`. Solo la primera permite continuar | B |
 
 Datos del código actual que condicionan el diseño:
 

@@ -64,6 +64,27 @@ int fx_mesh(const FXShape *shape, double deflection, FXMesh *result, FXError *er
 void fx_free_shape(FXShape *shape);
 void fx_free_mesh(FXMesh result);
 
+// Where the faces of a shape come from. Every function that returns an FXShape records it.
+// Faces are one-based in TopExp_Explorer order, like the detail selectors above. Edges follow TopExp::MapShapes.
+enum {
+    FX_KEPT = 0,      // The same face, whole or trimmed, moved or reflected. `source` is its number in `input`.
+    FX_GENERATED = 1, // A new face made out of others: a fillet between two faces, the inner wall of a shell.
+    FX_NEW = 2        // Made by the operation. `input` is 0 and `source` is a role that does not depend on the dimensions.
+};
+typedef struct {
+    uint32_t face;   // In this shape.
+    uint32_t input;  // 1 base, 2 tool, 0 none.
+    uint32_t source; // Face of that input, or role.
+    uint32_t kind;
+} FXOrigin;
+// Sorted by face. A face has several rows when it merges or is generated from several faces, and never none.
+// An input face without rows is gone. The buffer belongs to the shape and lives as long as it does.
+int fx_origins(const FXShape *shape, const FXOrigin **rows, size_t *count, FXError *error);
+
+// Row i describes edge i + 1. A seam has the same face twice. Vertices are one-based and 0 where there is none.
+typedef struct { uint32_t faces[2], vertices[2]; } FXEdgeTopology;
+int fx_edge_topology(const FXShape *shape, const FXEdgeTopology **rows, size_t *count, FXError *error);
+
 // Open NURBS surface. A separate type on purpose: it has no volume and cannot reach
 // fx_measure, fx_export or boolean operations. Release with fx_free_surface.
 typedef struct FXSurface FXSurface;
