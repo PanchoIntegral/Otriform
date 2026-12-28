@@ -46,6 +46,14 @@ final class Workspace: ObservableObject {
     /// Steps without a body because of a face or edge that is gone, and those that depend on them.
     @Published private(set) var stops: [UUID: StepStop] = [:]
 
+    /// What to say before exporting, drawing or listing parts. Nil when nothing is missing.
+    var exportWarning: String? {
+        let names = project.features.filter { stops[$0.id] != nil }.map { "«\($0.title)»" }
+        guard !names.isEmpty else { return nil }
+        return (names.count == 1 ? "Falta un paso detenido: " : "Faltan \(names.count) pasos detenidos: ")
+            + names.prefix(3).joined(separator: ", ") + (names.count > 3 ? "…" : ".")
+    }
+
     @Published var face: UInt32?
     @Published var edge: UInt32?
     @Published private(set) var location: URL?
@@ -165,7 +173,7 @@ final class Workspace: ObservableObject {
         previewOwner = feature.id
         previewRequest = request
         let edit = editing(feature), shown = project
-        work({ try Kernel.regenerate(edit().project, from: shown).bodies }, failed: {
+        work({ try Kernel.regenerate(edit().project, from: shown, needed: [feature.id]).bodies }, failed: {
             if self.previewRequest == request { self.previewRequest = nil }
         }) { output in
             guard self.previewRequest == request else { return }
@@ -193,7 +201,7 @@ final class Workspace: ObservableObject {
         let edit = editing(feature), shown = project
         work({
             let (next, piece) = try edit()
-            let (candidate, output, stops) = try Kernel.regenerate(next, from: shown)
+            let (candidate, output, stops) = try Kernel.regenerate(next, from: shown, needed: [feature.id])
             return (candidate, piece, output, stops)
         }) { candidate, piece, output, stops in
             self.undo.append(self.project)
@@ -205,6 +213,17 @@ final class Workspace: ObservableObject {
             self.dirty = true
             onCommit()
         }
+    }
+
+    /// Takes a step out. Those built on it go on from what it was built on, and stop if they needed something it made.
+    func remove(_ id: UUID) {
+        guard !busy, !hasProposal else { return }
+        clearFeaturePreview()
+        let shown = project
+        work({
+            let item = try JSONDecoder().decode(AgentOperation.self, from: JSONEncoder().encode(["type": "remove_feature", "featureId": id.uuidString]))
+            return try Kernel.regenerate(shown.applying([item]), from: shown)
+        }) { candidate, output, stops in self.commit(candidate, output, stops) }
     }
 
     /// Names and components only: the bodies, the selection and what is hidden stay as they are.
@@ -1667,13 +1686,17 @@ extension Workspace {
 
     private func evaluate(_ operations: [AgentOperation], title: String? = nil) async -> Result<(Project, [Body], [UUID: StepStop]), Error> {
         let start = project
+        // What worked has to go on working, and what is changed has to end up working. Anything else can wait for its repair.
+        let needed = Set(start.features.map(\.id)).subtracting(stops.keys).union(operations.compactMap {
+            $0.type == "set_parameter" ? $0.featureId : $0.resultRef.flatMap(UUID.init)
+        })
         busy = true
         defer { busy = false }
         return await withCheckedContinuation { continuation in
             Kernel.queue.async {
                 continuation.resume(returning: Result {
                     let draft = try start.applying(operations, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "Propuesta")
-                    return try Kernel.regenerate(draft, from: start)
+                    return try Kernel.regenerate(draft, from: start, needed: needed)
                 })
             }
         }
@@ -1880,6 +1903,7 @@ extension Workspace {
                       let format = request.format, ["step", "stl"].contains(format) else {
                     return AgentReply(error: "INVALID_ARGUMENT")
                 }
+                if let exportWarning { return AgentReply(error: "STOPPED_STEPS · \(exportWarning) Repáralos antes de exportar.") }
             }
             session.plans[id] = .init(id: id, requestId: key, revision: base, operations: signature,
                                       tool: request.tool, bodyId: request.bodyId, format: request.format, expires: expiration, status: "pending_approval")

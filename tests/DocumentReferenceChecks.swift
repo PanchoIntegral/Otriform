@@ -30,13 +30,13 @@ private func stops(_ step: String, line: UInt = #line, _ action: () throws -> An
 private func open(_ features: [Feature]) throws -> Project { try Kernel.regenerate(Project(features: features)).project }
 
 private func propose(_ json: String, on project: Project) throws -> Project {
-    try Kernel.regenerate(project.applying(JSONDecoder().decode([AgentOperation].self, from: Data(json.utf8))), from: project).project
+    try Kernel.regenerate(project.applying(JSONDecoder().decode([AgentOperation].self, from: Data(json.utf8))), from: project, needed: Set(project.features.map(\.id))).project
 }
 
 private func replace(_ feature: Feature, with operation: Operation, in project: Project) throws -> Project {
     var next = project
     next.features[next.features.firstIndex { $0.id == feature.id }!].operation = operation
-    return try Kernel.regenerate(next, from: project).project
+    return try Kernel.regenerate(next, from: project, needed: Set(project.features.map(\.id))).project
 }
 
 private func box(_ project: Project, _ i: Int = 0) throws -> (low: SIMD3<Float>, high: SIMD3<Float>, volume: Double) {
@@ -262,7 +262,7 @@ private func checkTurnedTwins() throws {
                                           (turn, .transform(steps.last!.id, Placement(x: 0.2, y: 0.2, axis: axis, degrees: before)))] as [(Feature, Operation)] {
                     let changed: Project
                     do { changed = try replace(step, with: operation, in: project) } catch {
-                        try expect(error.localizedDescription.contains("Borde · Con este cambio no se puede saber"), error.localizedDescription)
+                        try expect(error.localizedDescription.contains("Borde · No se puede saber"), error.localizedDescription)
                         try expect(before == 90 || step.id == turn.id, "\(what), \(edge), \(step.kind): \(error.localizedDescription)")
                         continue
                     }
