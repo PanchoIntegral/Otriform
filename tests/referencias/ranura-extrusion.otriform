@@ -1,0 +1,67 @@
+{
+  "documentId" : "D9CAEB65-4968-4A09-840D-3516967AC268",
+  "features" : [
+    {
+      "id" : "957CB365-1B06-4AA6-B64D-AC2B6372618F",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "70518FF7-5829-4D1D-8341-0D8410428E1C",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 50,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "54461223-047F-402B-AF25-4992AD832670",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "70518FF7-5829-4D1D-8341-0D8410428E1C",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : -5,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "8CE44ECE-28CE-4732-AA83-0B1A899C9D9A",
+      "name" : "Ranura",
+      "operation" : {
+        "cut" : {
+          "_0" : "957CB365-1B06-4AA6-B64D-AC2B6372618F",
+          "_1" : "54461223-047F-402B-AF25-4992AD832670"
+        }
+      }
+    },
+    {
+      "id" : "91B33024-E847-433B-8BD2-C11AB2308D12",
+      "name" : "Estirado",
+      "operation" : {
+        "press" : {
+          "_0" : "8CE44ECE-28CE-4732-AA83-0B1A899C9D9A",
+          "_1" : 3,
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

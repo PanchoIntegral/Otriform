@@ -1,0 +1,67 @@
+{
+  "documentId" : "BE009C3E-8D17-4400-94A5-8DC373FCBC2C",
+  "features" : [
+    {
+      "id" : "BD8A1FD3-478D-4E95-9D8C-39CAE8B7B293",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "14DBEFEE-2594-486D-BFE7-35AAAA494D2E",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 30,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "EE497C54-E710-4F34-AF04-EC951C1A2F6B",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "14DBEFEE-2594-486D-BFE7-35AAAA494D2E",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 60,
+            "y" : 0,
+            "z" : 0
+          }
+        }
+      }
+    },
+    {
+      "id" : "4FB04316-1E35-41EE-AAF9-083EEA69B156",
+      "name" : "Prolongación",
+      "operation" : {
+        "fuse" : {
+          "_0" : "BD8A1FD3-478D-4E95-9D8C-39CAE8B7B293",
+          "_1" : "EE497C54-E710-4F34-AF04-EC951C1A2F6B"
+        }
+      }
+    },
+    {
+      "id" : "C8F4F6BD-6D7D-49CD-AFB0-A8A6328FFE99",
+      "name" : "Estirado",
+      "operation" : {
+        "press" : {
+          "_0" : "4FB04316-1E35-41EE-AAF9-083EEA69B156",
+          "_1" : 4,
+          "_2" : 5
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

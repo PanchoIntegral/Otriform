@@ -1,0 +1,112 @@
+{
+  "documentId" : "C49A632D-74C2-4376-9392-1182BD31E6E3",
+  "features" : [
+    {
+      "id" : "C3ADD9E4-73F5-4983-9591-80DED0B5F879",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "C14DC386-764D-4CBF-904D-55BBD8553328",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 50,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "8B43A085-079B-474F-9C6B-ECFD2EA5EED8",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "C14DC386-764D-4CBF-904D-55BBD8553328",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 5,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "D2E78440-378B-4C7E-9C3C-318C0F520B60",
+      "name" : "Ranura",
+      "operation" : {
+        "cut" : {
+          "_0" : "C3ADD9E4-73F5-4983-9591-80DED0B5F879",
+          "_1" : "8B43A085-079B-474F-9C6B-ECFD2EA5EED8"
+        }
+      }
+    },
+    {
+      "id" : "9E952E66-AC3E-4F04-901E-96BF6C282F99",
+      "name" : "Boceto de Marca",
+      "operation" : {
+        "polygon" : {
+          "_0" : {
+            "plane" : 0,
+            "support" : {
+              "body" : "D2E78440-378B-4C7E-9C3C-318C0F520B60",
+              "face" : 3
+            },
+            "vertices" : [
+              {
+                "position" : [
+                  -25,
+                  -1
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  25,
+                  -1
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  25,
+                  1
+                ],
+                "rule" : "Libre"
+              },
+              {
+                "position" : [
+                  -25,
+                  1
+                ],
+                "rule" : "Libre"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id" : "5E6B5903-42E9-4E90-9990-34FF2DC26BE1",
+      "name" : "Marca",
+      "operation" : {
+        "relief" : {
+          "_0" : "9E952E66-AC3E-4F04-901E-96BF6C282F99",
+          "_1" : 1,
+          "_2" : true
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

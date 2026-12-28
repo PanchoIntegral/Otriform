@@ -1,0 +1,71 @@
+{
+  "documentId" : "E1ED550D-E830-4DAF-9459-BE7FBFD14C17",
+  "features" : [
+    {
+      "id" : "C2EF3E38-DDE3-422D-9CD2-E31E03E88055",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "D74918D0-F242-4D46-BBFD-6527A26591DB",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 10,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "C9E131D6-415A-4C48-AF8C-45E7516E3AD6",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "D74918D0-F242-4D46-BBFD-6527A26591DB",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 15,
+            "z" : 10
+          }
+        }
+      }
+    },
+    {
+      "id" : "9E698D6E-ED7C-4A62-A214-54541CB53679",
+      "name" : "Saliente",
+      "operation" : {
+        "fuse" : {
+          "_0" : "C2EF3E38-DDE3-422D-9CD2-E31E03E88055",
+          "_1" : "C9E131D6-415A-4C48-AF8C-45E7516E3AD6"
+        }
+      }
+    },
+    {
+      "id" : "E3101638-3699-4D87-B994-4AF439D48E30",
+      "name" : "Esquina",
+      "operation" : {
+        "detail" : {
+          "_0" : "9E698D6E-ED7C-4A62-A214-54541CB53679",
+          "_1" : {
+            "edge" : 15,
+            "face" : 0,
+            "kind" : "chamfer"
+          },
+          "_2" : 2
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}

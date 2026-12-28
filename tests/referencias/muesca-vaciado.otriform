@@ -1,0 +1,71 @@
+{
+  "documentId" : "A2B943DF-423B-46B1-A928-1921573CA64C",
+  "features" : [
+    {
+      "id" : "7A2B2728-2925-4CE3-A3A0-733C1488E8C5",
+      "name" : "Placa",
+      "operation" : {
+        "box" : {
+          "_0" : 60,
+          "_1" : 40,
+          "_2" : 10
+        }
+      }
+    },
+    {
+      "id" : "A3C12CA8-1030-4C8E-8D45-12F5047580C7",
+      "name" : "Herramienta",
+      "operation" : {
+        "box" : {
+          "_0" : 20,
+          "_1" : 50,
+          "_2" : 20
+        }
+      }
+    },
+    {
+      "id" : "14AA4CF5-BA78-4D34-9F5E-3235E7A5EE88",
+      "name" : "Posición",
+      "operation" : {
+        "transform" : {
+          "_0" : "A3C12CA8-1030-4C8E-8D45-12F5047580C7",
+          "_1" : {
+            "axis" : "Z",
+            "copy" : false,
+            "degrees" : 0,
+            "x" : 20,
+            "y" : 5,
+            "z" : 5
+          }
+        }
+      }
+    },
+    {
+      "id" : "7170C946-D6F9-4297-8B6E-3CB0148E3396",
+      "name" : "Ranura",
+      "operation" : {
+        "cut" : {
+          "_0" : "7A2B2728-2925-4CE3-A3A0-733C1488E8C5",
+          "_1" : "14AA4CF5-BA78-4D34-9F5E-3235E7A5EE88"
+        }
+      }
+    },
+    {
+      "id" : "1C239BE8-319C-47E3-B387-4E97440A738C",
+      "name" : "Vaciado superior",
+      "operation" : {
+        "detail" : {
+          "_0" : "7170C946-D6F9-4297-8B6E-3CB0148E3396",
+          "_1" : {
+            "edge" : 0,
+            "face" : 3,
+            "kind" : "shell"
+          },
+          "_2" : 1
+        }
+      }
+    }
+  ],
+  "schemaVersion" : 7,
+  "units" : "mm"
+}
