@@ -865,7 +865,7 @@ struct StopPanel: View {
                     }
                 }
             }
-            Button("Eliminar paso…", systemImage: "trash", role: .destructive, action: remove).disabled(!canChange)
+            Button("Eliminar paso", systemImage: "trash", role: .destructive, action: remove).disabled(!canChange)
         }
     }
 }
@@ -993,10 +993,11 @@ struct WorkspaceView: View {
         goal = id
     }
 
-    /// Shows the piece without the step, to approve or cancel it.
+    /// Several steps at once are shown first, to approve or cancel it.
     private func remove(_ feature: Feature) {
         let steps = store.project.removal(of: feature)
         draft = nil
+        guard steps.count > 1 else { store.remove(feature.id); return }
         Task {
             do {
                 let operations = try JSONDecoder().decode([AgentOperation].self, from: JSONEncoder().encode(
@@ -1007,15 +1008,12 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Asks before a file leaves without the steps that stopped on this body.
+    /// Asks before going on with a design that lacks its stopped steps.
     private func confirmStops() -> Bool {
-        guard let id = store.selected else { return true }
-        let stopped = store.project.features.filter { store.stops[$0.id] != nil && store.project.ancestors(of: $0.id).contains(id) }
-        guard !stopped.isEmpty else { return true }
+        guard let warning = store.exportWarning else { return true }
         let alert = NSAlert()
-        alert.messageText = "Esta pieza tiene \(StepStop.count(stopped.count))"
-        // shortcut: written here until Workspace gives the text that MCP exports will share
-        alert.informativeText = "El archivo saldrá sin " + stopped.map { "«\($0.title)»" }.formatted(.list(type: .and).locale(Locale(identifier: "es"))) + "."
+        alert.messageText = warning
+        alert.informativeText = "El resultado no incluirá lo que falta."
         alert.addButton(withTitle: "Cancelar")
         alert.addButton(withTitle: "Continuar")
         return alert.runModal() == .alertSecondButtonReturn
@@ -1467,10 +1465,10 @@ struct WorkspaceView: View {
             }.disabled(bodySelection == nil || store.bodies.count < 2 || store.selectionIDs.count > 2 || store.busy)
             Menu("Vista", systemImage: "eye") {
                 Button("Lista de componentes y masa…") {
-                    partsReport = PartsReport(project:store.project,parts:store.bodies)
+                    if confirmStops() { partsReport = PartsReport(project:store.project,parts:store.bodies) }
                 }.disabled(store.bodies.isEmpty || store.busy)
                 Button("Análisis del cuerpo seleccionado…") {
-                    if let part = bodySelection { partsReport = PartsReport(project:store.project,parts:[part]) }
+                    if let part = bodySelection, confirmStops() { partsReport = PartsReport(project:store.project,parts:[part]) }
                 }.disabled(bodySelection == nil || store.selectionIDs.count != 1 || store.busy)
                 Button("Análisis de barra 1D…") { analyzingBar = true }
                     .disabled(bodySelection == nil || store.selectionIDs.count != 1 || store.busy)
@@ -1627,15 +1625,6 @@ struct OtriformApp: App {
                     .keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!workspace.canRedo)
             }
         }
-    }
-}
-#else
-extension Workspace {
-    /// Only in the tests, to see stopped steps whatever the kernel does with them.
-    func simulate(_ stops: [UUID: StepStop], bodies: [Body]) {
-        self.bodies = bodies
-        self.stops = stops
-        meshRevision += 1
     }
 }
 #endif

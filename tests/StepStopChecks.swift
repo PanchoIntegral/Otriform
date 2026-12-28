@@ -79,12 +79,6 @@ private final class Stage {
             precondition(store.issue == nil, store.issue ?? "")
         }
     }
-
-    /// Stops these steps as if their face or edge were gone.
-    func stop(_ stops: [UUID: StepStop]) async throws {
-        store.simulate(stops, bodies: try Kernel.bodies(Project(features: store.project.features.filter { stops[$0.id] == nil })))
-        try await wait("No warning") { shows(StepStop.count(stops.count)) }
-    }
 }
 
 private func checkRepairs() throws {
@@ -112,101 +106,162 @@ private func checkRepairs() throws {
     precondition(removed(cut, [box, sketch, cut]) == [cut.id] && removed(hole, [box, sketch, cut, hole]) == [hole.id])
 }
 
-/// The whole window with simulated stops, used through its accessibility elements.
+/// Number of the vertical edge at this corner.
+private func upright(_ x: Float, _ y: Float, of body: Body) -> UInt32 {
+    Dictionary(grouping: body.outlines, by: \.face).first { $0.value.allSatisfy { abs($0.x - x) < 0.01 && abs($0.y - y) < 0.01 } }!.key
+}
+
+/// The window, used through its accessibility elements on two reference documents.
 @MainActor
 func checkStepStops() async throws {
     try checkRepairs()
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reparar-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder); Stage.readAloud(false) }
+    try await checkEdgeRepair(in: folder)
+    try await checkSketchRepair()
+    print("Stopped steps in the window: history, warning, repair, escape, saving, undo and removal passed.")
+}
 
-    let batch = Batch(title: "Placa")
-    let box = Feature(operation: .box(60, 40, 10), batch: batch), nut = Feature(operation: .box(5, 5, 5), name: "Tuerca")
-    let round = Feature(operation: .detail(box.id, Detail(kind: .fillet, face: 0, edge: 1), 2), batch: batch)
-    let hole = Feature(operation: .hole(round.id, .xy, 30, 20, 8), batch: batch)
+private func reference(_ name: String) throws -> Project {
+    try JSONDecoder().decode(Project.self, from: Data(contentsOf: URL(fileURLWithPath: "tests/referencias/\(name).otriform")))
+}
+
+@MainActor
+private func checkEdgeRepair(in folder: URL) async throws {
+    // In one group, with a step after the fillet and another body.
+    var project = try reference("bolsillo-redondeo")
+    let batch = Batch(title: "Soporte"), round = project.features[4], cut = project.features[3], place = project.features[2]
+    precondition(round.title == "Esquina" && cut.title == "Bolsillo" && place.title == "Posición")
+    let hole = Feature(operation: .hole(round.id, .xy, 8, 8, 4), name: "Taladro"), nut = Feature(operation: .box(5, 5, 5), name: "Tuerca")
+    project.features.append(hole)
+    for i in project.features.indices { project.features[i].batch = batch }
+    project.features.append(nut)
+    let file = folder.appendingPathComponent("a.otriform")
+    try JSONEncoder().encode(project).write(to: file)
+
     let stage = Stage(), store = stage.store
-    defer { stage.window.close(); Stage.readAloud(false) }
-    try await stage.apply([box, round, hole, nut])
-    precondition(!stage.shows("detenido") && !stage.offers("Eliminar paso…"))
-    let stops = [round.id: StepStop(cause: .lost, message: "Desapareció la arista elegida."),
-                 hole.id: StepStop(cause: .dependency(round.id), message: "Necesita el cuerpo de «Redondeo».")]
-    try await stage.stop(stops)
+    defer { stage.window.close() }
+    store.open(from: file)
+    try await stage.wait("Not opened") { !store.busy && store.bodies.count == 2 }
+    precondition(!stage.shows("detenido") && !stage.offers("Eliminar paso"))
+
+    // The pocket takes the rounded corner away.
+    guard case .transform(let tool, _) = place.operation else { fatalError("Not a placement") }
+    try await stage.apply([Feature(id: place.id, operation: .transform(tool, Placement(x: 50, y: 35, z: -5)), name: place.name, batch: batch)])
+    let stops = store.stops
+    precondition(stops.count == 2 && stops[round.id]?.cause == .lost && stops[hole.id]?.cause == .dependency(round.id))
 
     // The warning opens the history and its group at the first stopped step, the closed group says it, and the dependent leads there too.
-    try await stage.press("Ver el paso detenido «Redondeo»")
-    let group = "Placa, 3 pasos, 2 pasos detenidos"
+    try await stage.press("Ver el paso detenido «Esquina»")
+    let group = "Soporte, 6 pasos, 2 pasos detenidos"
     try await stage.press(group)
-    try await stage.wait("The group stays open") { stage.shows(group + "|Plegado") && !stage.shows("Redondeo. Detenido") }
-    try await stage.press("Ver el paso detenido «Redondeo»")
-    try await stage.wait("Not selected") { store.selected == round.id && stage.shows("Redondeo. Detenido. Desapareció") }
-    try await stage.wait("Not explained") { stage.shows("Perforación. Espera a «Redondeo». Necesita") }
+    try await stage.wait("The group stays open") { stage.shows(group + "|Plegado") && !stage.shows("Esquina. Detenido") }
+    try await stage.press("Ver el paso detenido «Esquina»")
+    try await stage.wait("Not selected") { store.selected == round.id && stage.shows("Esquina. Detenido. Ya no existe la arista elegida.") }
+    try await stage.wait("Not explained") { stage.shows("Taladro. Espera a «Esquina». Necesita «Esquina»") }
     store.selected = hole.id
-    try await stage.press("Ir a «Redondeo»")
+    try await stage.press("Ir a «Esquina»")
     try await stage.wait("The cause is not selected") { store.selected == round.id && stage.offers("Elegir otra arista") }
     precondition(!stage.offers("Aplicar") && !stage.offers("Previsualizar"))
 
-    // Choosing: only an edge of the body it works on, and nothing in the viewport loses the repair.
+    // Choosing: only an edge of the body it works on, seen even if hidden, and nothing in the viewport loses the repair.
     let saved = store.project.features.map(\.operation), revision = store.revision
+    let edge = upright(0, 40, of: store.bodies.first { $0.id == cut.id }!)
+    store.setHidden([cut.id], true)
     try await stage.press("Elegir otra arista")
-    try await stage.wait("No instructions") { stage.shows("clic en una arista de «Caja · 1»") }
+    try await stage.wait("No instructions") { stage.shows("clic en una arista de «Bolsillo»") && stage.viewport.hiddenBodies.isEmpty }
     stage.viewport.pick?(nut.id, nil, 2, false)
-    stage.viewport.pick?(box.id, 3, nil, false)
+    stage.viewport.pick?(cut.id, 3, nil, false)
     stage.viewport.pick?(nil, nil, nil, false)
-    stage.viewport.onPress?(box.id, 0, 5)
-    stage.viewport.onContext?(box.id, 0, .shell)
+    stage.viewport.onPress?(cut.id, 0, 5)
+    stage.viewport.onContext?(cut.id, 0, .shell)
     try await Task.sleep(for: .milliseconds(50))
     precondition(!store.busy && store.featurePreview == nil && store.selected == round.id && stage.shows("clic en una arista") && !stage.offers("Aplicar"))
-    stage.viewport.pick?(box.id, nil, 5, false)
+    stage.viewport.pick?(cut.id, nil, edge, false)
     try await stage.wait("No preview") { store.featurePreview != nil && !store.busy }
-    precondition(store.featurePreview!.contains { $0.id == hole.id } && store.revision == revision)
-    stage.viewport.pick?(box.id, nil, 6, false) // the numbers of a preview are not those of the body
+    precondition(Set(store.featurePreview!.map(\.id)) == [hole.id, nut.id] && store.revision == revision)
+    stage.viewport.pick?(cut.id, nil, edge, false) // the numbers of a preview are not those of the body
     try await stage.wait("The repair was lost") { stage.offers("Aplicar") }
 
-    // Escape leaves everything as it was.
+    // Choosing again starts over, and escape leaves everything as it was.
+    try await stage.press("Elegir otra arista")
+    try await stage.wait("The choice stays") { store.featurePreview == nil && stage.shows("clic en una arista") && !stage.offers("Aplicar") }
+    stage.viewport.pick?(cut.id, nil, edge, false)
+    try await stage.wait("No preview") { store.featurePreview != nil && !store.busy }
     precondition(stage.escape())
     try await stage.wait("Still repairing") { store.featurePreview == nil && !stage.offers("Cancelar") }
-    precondition(store.stops == stops && store.selected == round.id && store.revision == revision)
+    precondition(store.stops == stops && store.selected == round.id && store.revision == revision && store.issue == nil)
     precondition(store.project.features.map(\.operation) == saved)
 
     // Hiding the preview keeps the choice, and applying changes the edge and nothing else.
     try await stage.press("Elegir otra arista")
     try await stage.wait("No instructions") { stage.shows("clic en una arista") }
-    stage.viewport.pick?(box.id, nil, 5, false)
+    stage.viewport.pick?(cut.id, nil, edge, false)
     try await stage.wait("No preview") { store.featurePreview != nil && !store.busy }
     try await stage.press("Ocultar")
-    try await stage.wait("The choice is not shown") { store.featurePreview == nil && stage.viewport.edge == 5 && stage.viewport.selected == [box.id] }
+    try await stage.wait("The choice is not shown") { store.featurePreview == nil && stage.viewport.edge == edge && stage.viewport.selected == [cut.id] }
     try await stage.press("Aplicar")
     try await stage.wait("Not repaired") { store.revision == revision + 1 && !store.busy }
-    guard case .detail(box.id, let detail, 2) = store.project.features[1].operation else { fatalError("Another step changed") }
-    precondition(detail.edge == 5 && detail.edgeReference != nil && detail.faceReference == nil && store.stops.isEmpty)
+    guard case .detail(cut.id, let detail, 2) = store.project.features[4].operation else { fatalError("Another step changed") }
+    precondition(detail.edge == edge && detail.edgeReference != nil && detail.faceReference == nil && store.stops.isEmpty)
     try await stage.wait("The warning stays") { !stage.shows("detenido") }
+
+    // Saved, opened again and undone.
+    let repaired = store.project.features.map(\.operation), volumes = store.bodies.map(\.volume)
+    store.save(to: file)
+    try await stage.wait("Not saved") { !store.busy && !store.dirty }
+    let reopened = Workspace()
+    reopened.open(from: file)
+    try await stage.wait("Not opened again") { !reopened.busy && reopened.bodies.count == 2 }
+    precondition(reopened.stops.isEmpty && reopened.project.features.map(\.operation) == repaired && zip(reopened.bodies, volumes).allSatisfy { abs($0.volume - $1) < 1e-6 })
     store.moveHistory(back: true)
     try await stage.wait("Not undone") { !store.busy }
-    precondition(store.project.features.map(\.operation) == saved)
+    precondition(store.project.features.map(\.operation) == saved && store.stops == stops)
 
-    // Removing is a proposal: it can be cancelled, applied and undone.
-    try await stage.stop(stops)
     store.selected = round.id
-    for approve in [false, true] {
-        try await stage.press("Eliminar paso…")
-        try await stage.wait("No proposal") { store.chatPlan != nil && stage.shows("Eliminar «Redondeo»") }
-        precondition(store.project.features.count == 4)
-        store.resolveChat(store.chatPlan!.id, approve: approve)
-        try await stage.wait("Not resolved") { store.chatPlan == nil && !store.busy }
-    }
-    precondition(store.project.features.map(\.id) == [box.id, hole.id, nut.id] && store.project.features[1].operation.inputs == [box.id])
+    try await stage.press("Eliminar paso")
+    try await stage.wait("Not removed") { store.stops.isEmpty && !store.busy }
+    precondition(!store.project.features.contains { $0.id == round.id } && store.project.features.first { $0.id == hole.id }!.operation.inputs == [cut.id])
+    store.moveHistory(back: true)
+    try await stage.wait("The removal was not undone") { store.stops == stops && !store.busy }
+}
 
-    // A sketch moves to another face as it is, and its cut comes back with it.
-    var profile = PolygonSketch(support: SketchSupport(body: nut.id, face: 1))
-    profile.vertices = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map { SketchVertex(position: $0) }
-    let sketch = Feature(operation: .polygon(profile)), cut = Feature(operation: .relief(sketch.id, 2, true))
-    try await stage.apply([sketch, cut])
-    try await stage.stop([sketch.id: StepStop(cause: .ambiguous, message: "Hay dos caras posibles."),
-                          cut.id: StepStop(cause: .dependency(sketch.id), message: "Necesita «Boceto en cara».")])
+@MainActor
+private func checkSketchRepair() async throws {
+    let project = try reference("muesca-boceto"), sketch = project.features[4], relief = project.features[5], place = project.features[2]
+    let stage = Stage(), store = stage.store
+    defer { stage.window.close() }
+    store.open(from: URL(fileURLWithPath: "tests/referencias/muesca-boceto.otriform"))
+    try await stage.wait("Not opened") { !store.busy && store.bodies.count == 1 }
+    // The step after the cut goes on from the body once both are gone.
+    let hole = Feature(operation: .hole(relief.id, .xy, 8, 20, 4), name: "Taladro")
+    guard case .transform(let tool, _) = place.operation else { fatalError("Not a placement") }
+    try await stage.apply([hole, Feature(id: place.id, operation: .transform(tool, Placement(x: 20, y: -5, z: 5)), name: place.name)])
+    let stops = store.stops, body = store.bodies[0]
+    precondition(stops.count == 3 && stops[sketch.id]?.origin == nil && stops[relief.id]?.cause == .dependency(sketch.id))
+    let face = Dictionary(grouping: body.vertices, by: \.face).first { $0.value.allSatisfy { $0.z < 0.01 } }!.key
+
     store.selected = sketch.id
     try await stage.press("Elegir otra cara")
     try await stage.wait("No menu") { stage.shows("Sin elegir") }
-    stage.viewport.pick?(nut.id, 3, nil, false)
-    try await stage.wait("No preview") { store.featurePreview?.contains { $0.id == cut.id && abs($0.volume - 117) < 1e-3 } == true && !store.busy }
+    stage.viewport.pick?(body.id, face, nil, false)
+    try await stage.wait("No preview") { store.featurePreview?.map(\.id) == [hole.id] && !store.busy }
+    precondition(store.stops == stops)
     try await stage.press("Aplicar")
     try await stage.wait("Not repaired") { store.stops.isEmpty && !store.busy }
-    precondition(store.project.features.first { $0.id == sketch.id }!.operation.selection?.face == 4 && store.bodies.contains { $0.id == cut.id })
-    print("Stopped steps: history, warning, repair, escape, undo and removal passed.")
+    precondition(store.issue == nil && store.project.features[4].operation.selection?.face == face + 1 && store.bodies.map(\.id) == [hole.id])
+    store.moveHistory(back: true)
+    try await stage.wait("Not undone") { store.stops == stops && !store.busy }
+
+    // The sketch and its cut only go together, shown first.
+    store.selected = relief.id
+    for approve in [false, true] {
+        try await stage.press("Eliminar paso")
+        try await stage.wait("No proposal") { store.chatPlan != nil && stage.shows("Eliminar «Boceto de Marca» y «Marca»") }
+        precondition(store.project.features.count == 7)
+        store.resolveChat(store.chatPlan!.id, approve: approve)
+        try await stage.wait("Not resolved") { store.chatPlan == nil && !store.busy }
+    }
+    precondition(store.stops.isEmpty && store.project.features.count == 5 && store.bodies.map(\.id) == [hole.id])
 }
