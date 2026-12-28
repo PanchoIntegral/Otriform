@@ -4,13 +4,20 @@ import simd
 
 /// Volume and centroid worked out by hand, without the engine.
 private struct Solid {
-    var volume = 0.0, moment = SIMD3<Double>.zero
+    var volume = 0.0
+    // Not a SIMD3: Swift 6.4 can give an async function that keeps one across an await a frame a few bytes short,
+    // and then it writes over the memory of its caller.
+    private var x = 0.0, y = 0.0, z = 0.0
+    var moment: SIMD3<Double> {
+        get { [x, y, z] }
+        set { (x, y, z) = (newValue.x, newValue.y, newValue.z) }
+    }
     var centroid: SIMD3<Double> { moment / volume }
 
     static func + (a: Solid, b: Solid) -> Solid { Solid(volume: a.volume + b.volume, moment: a.moment + b.moment) }
     static func - (a: Solid, b: Solid) -> Solid { Solid(volume: a.volume - b.volume, moment: a.moment - b.moment) }
 
-    init(volume: Double, moment: SIMD3<Double>) { (self.volume, self.moment) = (volume, moment) }
+    init(volume: Double, moment: SIMD3<Double>) { (self.volume, x, y, z) = (volume, moment.x, moment.y, moment.z) }
     init(_ volume: Double, at center: SIMD3<Double>) { self.init(volume: volume, moment: center * volume) }
     init(_ bodies: [Body]) { self = bodies.reduce(Solid(0, at: .zero)) { $0 + Solid($1.volume, at: $1.centroid) } }
 
