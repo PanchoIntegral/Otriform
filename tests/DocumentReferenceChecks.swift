@@ -9,6 +9,7 @@ func checkDocumentReferences() async throws {
     try checkReplacedSolids()
     try checkTurnedDrillings()
     try checkFormedParts()
+    try checkTurnedTwins()
     try checkLoneNumbers()
     try await checkSharedContext()
     print("Document references: rewritten profiles, replaced steps, turned patterns, fasteners, lone numbers and context passed.")
@@ -214,6 +215,66 @@ private func checkFormedParts() throws {
         for body in try Kernel.bodies(project) {
             for face in Set(body.vertices.map(\.face)) { try expect(pin(.press(body.id, face + 1, 1)).selection?.isPinned == true) }
             for edge in Set(body.outlines.map(\.face)) { try expect(pin(.detail(body.id, Detail(kind: .fillet, face: 0, edge: edge), 1)).selection?.isPinned == true) }
+        }
+    }
+}
+
+/// Both rims of a hole across a cylinder have the same names, and after some turns also the same rows with the rims swapped.
+private func checkTurnedTwins() throws {
+    let cylinder = Feature(operation: .cylinder(10, 20)), block = Feature(operation: .box(40, 60, 60)), slab = Feature(operation: .box(60, 40, 60))
+    func cut(_ tool: Feature, _ x: Double, _ y: Double) -> [Feature] {
+        let place = Feature(operation: .transform(tool.id, Placement(x: x, y: y, z: -20)))
+        return [cylinder, tool, place, Feature(operation: .cut(cylinder.id, place.id))]
+    }
+    let across = (Plane.yz, 0.0, 10.0)
+    for (steps, axis, before, after, (plane, u, v)) in [
+        (cut(block, 0, -30), .z, 72, 252, across), ([cylinder], .x, 90, 270, (.xy, 0, 0.5)),
+        (cut(slab, -30, 1), .x, 0, 180, across), (cut(slab, -30, 1), .z, 0, 180, across)
+    ] as [([Feature], RotationAxis, Double, Double, (Plane, Double, Double))] {
+        let what = "\(axis) \(after)"
+        let turn = Feature(operation: .transform(steps.last!.id, Placement(axis: axis, degrees: before)))
+        let hole = Feature(operation: .hole(turn.id, plane, u, v, 3))
+        let base = try open(steps + [turn, hole])
+        /// Center of the edge a project works on in its last step, by the number the engine received.
+        func place(_ project: Project) throws -> SIMD3<Float> {
+            let body = try Kernel.bodies(Project(features: Array(project.features.dropLast())))[0]
+            let edge = bounds(body.outlines)[project.features.last!.operation.selection!.edge]!
+            return (edge.low + edge.high) / 2
+        }
+        // The fillet can be on the pierced body itself or on one that was turned and moved afterwards.
+        let last = Feature(operation: .transform(hole.id, Placement(x: 5, axis: .y, degrees: 30)))
+        for features in [base.features, base.features + [last]] {
+            let shown = Project(features: features), target = features.last!.id, pin = try Kernel.pinning(shown), whole = try Kernel.bodies(shown)[0]
+            let twins = try Set(whole.outlines.map(\.face)).sorted().filter {
+                try pin(.detail(target, Detail(kind: .fillet, face: 0, edge: $0), 0.3)).selection!.edgeReference!.twin != nil
+            }
+            try expect(twins.count >= 2, what)
+            var filleted = 0
+            for edge in twins {
+                let fillet = Feature(operation: .detail(target, Detail(kind: .fillet, face: 0, edge: edge), 0.3), name: "Borde")
+                guard let project = try? open(features + [fillet]) else { continue }
+                filleted += 1
+                try stops("Borde") { try replace(turn, with: .transform(steps.last!.id, Placement(axis: axis, degrees: after)), in: project) }
+                // Sizes, positions and turning the finished piece are followed, unless the engine swaps both rims. It does so
+                // with the lying cylinder and when the hole leaves the middle, and only the ends of the seam show it.
+                let old = try place(project)
+                for (step, operation) in [(cylinder, .cylinder(10, 20.5)), (hole, .hole(turn.id, plane, u, v, 3.2)),
+                                          (turn, .transform(steps.last!.id, Placement(x: 0.2, y: 0.2, axis: axis, degrees: before)))] as [(Feature, Operation)] {
+                    let changed: Project
+                    do { changed = try replace(step, with: operation, in: project) } catch {
+                        try expect(error.localizedDescription.contains("Borde · Con este cambio no se puede saber"), error.localizedDescription)
+                        try expect(before == 90 || step.id == turn.id, "\(what), \(edge), \(step.kind): \(error.localizedDescription)")
+                        continue
+                    }
+                    let new = try place(changed)
+                    try expect(length(new - old) < 1.5, "\(what), \(edge), \(step.kind): \(old) \(new)")
+                }
+                if features.count > base.features.count {
+                    let moved = try replace(last, with: .transform(hole.id, Placement(x: 5)), in: project)
+                    try expect(moved.features.last!.operation.selection?.edge == edge, what)
+                }
+            }
+            try expect(filleted >= 2, "\(what): \(filleted) of \(twins.count)")
         }
     }
 }

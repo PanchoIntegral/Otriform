@@ -33,7 +33,7 @@ struct EdgeReference: Codable, Hashable {
 }
 
 /// Only for what names could not tell apart when it was picked, such as both rims of a hole across a cylinder.
-/// The number holds while `body`, a digest of the names, edges and vertices of the whole body, stays the same.
+/// The number holds while `body`, a digest of the names, edges, vertices and orientation of the whole body, stays the same.
 struct Twin: Codable, Hashable {
     let number: UInt32
     let body: String
@@ -140,9 +140,12 @@ func faceNames(_ rows: some Sequence<FXOrigin>, base: FaceNames = [], tool: Face
 struct NamedTopology {
     let names: FaceNames
     private let edges: [FXEdgeTopology]
+    private let orientation: String
 
-    init(names: FaceNames, edges: some Sequence<FXEdgeTopology>) throws {
+    /// `orientation` stands for the turns and planes the faces were made with. Twins can swap when those change and nothing else does.
+    init(names: FaceNames, edges: some Sequence<FXEdgeTopology>, orientation: String = "") throws {
         self.names = names
+        self.orientation = orientation
         self.edges = Array(edges)
         for (i, edge) in self.edges.enumerated() {
             guard [edge.faces.0, edge.faces.1].allSatisfy({ $0 > 0 && $0 <= names.count }) else {
@@ -178,7 +181,7 @@ struct NamedTopology {
 
     /// The order of the rows and of the ends of each edge counts: turning a cylinder half a turn changes nothing else.
     private var summary: String {
-        digest(names.map { digest(sorted($0).map(\.text)) } + edges.map { "\($0.faces) \($0.vertices)" })
+        digest([orientation] + names.map { digest(sorted($0).map(\.text)) } + edges.map { "\($0.faces) \($0.vertices)" })
     }
 
     /// A lone candidate that was always alone is the one, whatever is around it now.

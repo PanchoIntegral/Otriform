@@ -266,8 +266,22 @@ private final class Shape {
     /// Without names the body is still good, but nothing on it can have a reference.
     private(set) var names: Result<FaceNames, Error> = .success([])
 
+    /// The turns and planes that the numbers of the faces may depend on.
+    private(set) var orientation = ""
+    /// Turns since then. They keep the numbers, so they only count once another operation changes the faces.
+    private var turns: [String] = []
+
     init(_ pointer: OpaquePointer) { self.pointer = pointer }
     deinit { fx_free_shape(pointer) }
+
+    func orient(base: Shape?, tool: Shape?, turn: String?, moved: Bool) {
+        let own = turn.map { [$0] } ?? []
+        if moved, let base {
+            (orientation, turns) = (base.orientation, base.turns + own)
+        } else {
+            orientation = digest([base, tool].flatMap { ["/", $0?.orientation ?? ""] + ($0?.turns ?? []) } + ["/"] + own)
+        }
+    }
 
     func name(_ make: ([FXOrigin]) throws -> FaceNames) {
         names = Result {
@@ -280,7 +294,14 @@ private final class Shape {
     private(set) lazy var topology = Result {
         var rows: UnsafePointer<FXEdgeTopology>?, count = 0, error = FXError()
         guard fx_edge_topology(pointer, &rows, &count, &error) != 0 else { throw CADFailure.message("El motor no indicó las aristas.") }
-        return try NamedTopology(names: names.get(), edges: UnsafeBufferPointer(start: rows, count: count))
+        return try NamedTopology(names: names.get(), edges: UnsafeBufferPointer(start: rows, count: count), orientation: orientation)
+    }
+}
+
+private extension Placement {
+    var turn: String? {
+        let angle = degrees.remainder(dividingBy: 360)
+        return angle == 0 ? nil : "\(axis.rawValue)\(angle)"
     }
 }
 
@@ -295,6 +316,15 @@ private extension Fastener {
 }
 
 private extension Operation {
+    /// The plane or the turn this step adds. Sizes, distances and positions stay out.
+    func turn(sketches: [UUID: Operation]) -> String? {
+        switch self {
+        case .drill(_, let pattern): pattern.plane.title
+        case .pattern(_, _, let pattern): pattern.step.turn
+        default: (plane ?? inputs.first.flatMap { sketches[$0]?.plane })?.title
+        }
+    }
+
     /// What a role of the engine means in this step. Sides and openings go by their point, not by their place in the profile.
     ///
     /// The kind of solid counts as well: another one put in the same step gives its roles to other faces.
@@ -468,8 +498,10 @@ enum Kernel {
                 var base = operation.base.flatMap { shapes[$0] }
                 if case .relief(let sketch, _, _) = operation { base = sketches[sketch]?.base.flatMap { shapes[$0] } }
                 let tool = operation.tool.flatMap { shapes[$0] }
+                var turn = operation.turn(sketches: sketches)
                 func named(_ pointer: OpaquePointer, base: Shape?, tool: Shape? = nil, index: Int? = nil) -> Shape {
                     let shape = Shape(pointer)
+                    shape.orient(base: base, tool: tool, turn: turn, moved: operation.repeated != nil)
                     shape.name { rows in
                         try faceNames(rows, base: base?.names.get() ?? [], tool: tool?.names.get() ?? [], step: feature.id, index: index) {
                             operation.role($0, sketches: sketches)
@@ -566,6 +598,7 @@ enum Kernel {
                     }
                     let target = try wheel.driven(by: first,id: driver,angle: angle)
                     let move = try wheel.placement(to: target,about: center(second))
+                    turn = move.turn
                     pointer = fx_transform(second,move.x,move.y,move.z,2,move.degrees,&error)
                     motions[feature.id] = .gear(target)
                     visible.removeAll { $0 == follower }
@@ -578,6 +611,7 @@ enum Kernel {
                     let anchor = try input(fixed), part = try input(moving)
                     let origin = try center(anchor)
                     let motion = try joint.motion(fixed: origin,moving: center(part))
+                    turn = motion.turn
                     motions[feature.id] = .joint(joint,origin+joint.pivotOffset)
                     pointer = fx_transform(part,motion.x,motion.y,motion.z,motion.axis.index,motion.degrees,&error)
                     visible.removeAll { $0 == moving }
@@ -666,6 +700,7 @@ enum Kernel {
                     continue
                 case .transform(let id, let requested):
                     let motion = try requested.pivot == nil ? requested : requested.resolved(about: center(input(id)))
+                    turn = motion.turn
                     pointer = fx_transform(try input(id), motion.x, motion.y, motion.z,
                                            motion.axis.index, motion.degrees, &error)
                     if motion.axis == .z || motion.degrees == 0 {
