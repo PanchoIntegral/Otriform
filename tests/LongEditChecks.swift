@@ -124,7 +124,9 @@ private func changed(_ operation: Operation, _ dice: inout Dice) throws -> Opera
 
 @MainActor
 private func edit(_ window: Window, _ dice: inout Dice) async throws {
-    let store = window.store, features = store.project.features, some = features.randomElement(using: &dice)!
+    let store = window.store, features = store.project.features
+    // Every step has been removed.
+    guard let some = features.randomElement(using: &dice) else { return try await window.history(back: true) }
     let body = store.bodies.randomElement(using: &dice)
     func size(_ range: ClosedRange<Double>) -> Double { (Double.random(in: range, using: &dice) * 16).rounded() / 16 }
     switch Int.random(in: 0..<100, using: &dice) {
