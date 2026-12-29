@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import OtriformEngine
 import simd
@@ -10,7 +11,7 @@ import simd
 /// What a workspace shows after a step of the test. It goes from one process to another.
 struct Shown: Codable {
     struct Part: Codable {
-        let id: UUID, volume: Double, centroid: SIMD3<Double>, finish: String, material: String, motion: String
+        let id: UUID, volume: Double, centroid: SIMD3<Double>, finish: String, material: String, motion: String, mesh: String
         let faces: [UInt32: Piece], edges: [UInt32: Piece]
     }
     struct Piece: Codable {
@@ -33,10 +34,15 @@ struct Shown: Codable {
                 found[v.face]!.high = simd_max(found[v.face]!.high, p)
             }
         }
+        func digest(_ body: Body) -> String {
+            var hash = SHA256()
+            for points in [body.vertices, body.outlines] { points.withUnsafeBytes { hash.update(bufferPointer: $0) } }
+            return hash.finalize().description
+        }
         (self.label, self.project) = (label, project)
         parts = bodies.map {
             Part(id: $0.id, volume: $0.volume, centroid: $0.centroid, finish: "\($0.finish)", material: $0.material.map { "\($0)" } ?? "sin material",
-                 motion: "\($0.motion)", faces: pieces($0.vertices), edges: pieces($0.outlines))
+                 motion: "\($0.motion)", mesh: digest($0), faces: pieces($0.vertices), edges: pieces($0.outlines))
         }
         self.stops = stops.mapValues { "\($0.message) \($0.cause)" }
     }
@@ -108,6 +114,7 @@ func difference(_ a: Shown, _ b: Shown) throws -> String? {
                 else { return "\(title): la \(what) \(number) es otra" }
             }
         }
+        guard one.mesh == other.mesh else { return "\(title): la malla no es igual hasta el último bit" }
     }
     return nil
 }
@@ -234,7 +241,7 @@ private let train = Design(measures: [
 
 // MARK: - The edits
 
-private struct Dice: RandomNumberGenerator {
+struct Dice: RandomNumberGenerator {
     var state: UInt64
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
