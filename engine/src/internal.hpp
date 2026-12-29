@@ -66,7 +66,7 @@ FXMeasure measure(const TopoDS_Shape &shape);
 const FXMeasure &measured(const FXShape &shape);
 FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly = false);
 /// A copy with the same numbers, for the algorithms of Open CASCADE that write tolerances, curves or triangles into what they receive.
-/// It shares the geometry. SetNonDestructive would avoid some copies, but it changes the numbers of some intersections.
+/// The geometry is copied too: some fillets and chamfers add knots to the surfaces they receive. SetNonDestructive would avoid some copies, but it changes the numbers of some intersections.
 FXShape detached(const FXShape *handle);
 FXShape *cut(const FXShape &base, const TopoDS_Shape &tool, const Faces &faces);
 gp_Dir normal(int plane);

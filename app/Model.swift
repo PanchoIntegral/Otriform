@@ -283,6 +283,10 @@ struct StepStop: LocalizedError, Equatable {
     /// One sentence for the user.
     let message: String
     var errorDescription: String? { message }
+
+    static func waiting(for step: Feature) -> StepStop {
+        StepStop(cause: .dependency(step.id), message: "Necesita «\(step.title)», que está detenido.")
+    }
 }
 
 private final class Shape {
@@ -590,7 +594,7 @@ enum Kernel {
                     stops[id].map { if case .dependency(let first) = $0.cause { first } else { id } }
                 }
                 if let first = project.features.first(where: { roots.contains($0.id) }) {
-                    throw StepStop(cause: .dependency(first.id), message: "Necesita «\(first.title)», que está detenido.")
+                    throw StepStop.waiting(for: first)
                 }
                 // Otherwise the stopped step could not be repaired any more.
                 if let user = (feature.operation.inputs + graph.consumed[feature.id]!).lazy.compactMap({ held[$0] }).first {
@@ -868,8 +872,8 @@ enum Kernel {
         }
         let new = project.features.map(\.id).filter { shapes[$0] != nil && shapes[$0] !== last?.shapes[$0] }
         // Asking after every step would take longer than some of them. What is freed meanwhile hides part of a small step, so a face
-        // counts at least for what it takes up in the engine: 12, 78 and 307 MiB in plates with 100, 256 and 512 holes.
-        let faces = new.reduce(1) { $0 + shapes[$1]!.faces }, each = max(2400, (bytesInUse() - before) / faces)
+        // counts at least for what it takes up in the engine: some 3 KB, or 113 MiB in a plate with 256 holes.
+        let faces = new.reduce(1) { $0 + shapes[$1]!.faces }, each = max(3000, (bytesInUse() - before) / faces)
         for id in new { shapes[id]!.bytes = each * shapes[id]!.faces }
         if inQueue { made = new }
         for id in visible where held[id] == nil {
