@@ -237,6 +237,10 @@ final class Workspace: ObservableObject {
         if undo.count > 20 { undo.removeFirst() }
         redo.removeAll()
         project = next
+        stops = stops.mapValues { stop in
+            guard case .dependency(let id) = stop.cause, let step = next.features.first(where: { $0.id == id }) else { return stop }
+            return .waiting(for: step)
+        }
         revision += 1
         dirty = true
     }

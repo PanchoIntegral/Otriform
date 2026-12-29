@@ -33,7 +33,7 @@ using namespace otriform;
 
 namespace otriform {
 FXShape detached(const FXShape *handle) {
-    return {BRepBuilderAPI_Copy(shapeOf(handle), false).Shape(), handle->assembly, {}, {}, handle->size};
+    return {BRepBuilderAPI_Copy(shapeOf(handle)).Shape(), handle->assembly, {}, {}, handle->size};
 }
 
 FXShape *cut(const FXShape &base, const TopoDS_Shape &tool, const Faces &faces) {
@@ -63,7 +63,7 @@ struct Pair {
             builder.Add(both, shape);
             shape.Free(free); // Add clears it in the input too.
         }
-        const auto twin = BRepBuilderAPI_Copy(both, false).Shape();
+        const auto twin = BRepBuilderAPI_Copy(both).Shape();
         TopoDS_Iterator copies(twin);
         base.shape = copies.Value();
         base.size = a->size;
