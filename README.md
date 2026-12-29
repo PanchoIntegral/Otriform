@@ -6,6 +6,8 @@ CAD paramétrico local para macOS, de la familia Otrilsoft. Antes se llamaba Fox
 
 CAD mecánico local para macOS en Apple Silicon. SwiftUI y MetalKit presentan el modelo. Open CASCADE construye y valida los sólidos en C++20 mediante una API C. Las operaciones y los documentos manuales funcionan sin conexión.
 
+[Qué funciona, qué falta y qué sigue](README-ESTADO.md) · Resumen del proyecto.
+
 [Plan maestro de integración](README-INTEGRACION.md) · Fases 27 a 35, tablero de progreso, encargos y pruebas.
 
 [Guía anterior de desarrollo con varios agentes](README-AGENTES.md) · Historial de las fases 21 a 26.
