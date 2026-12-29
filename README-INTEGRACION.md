@@ -71,6 +71,7 @@ Añade una fila al terminar cada sesión, también si se interrumpe.
 | 28/12/2026 | `0e066bd` | 27.01 y 27.04 | Suite completa con Codex, código 0, 75 ediciones | Turno 3: 27.05 y validación de E1 |
 | 28/12/2026 | `7280bd9` | 27.05 y **entrega E1**, aprobada por QA | 83 ediciones, 47 documentos anteriores, chat y MCP. Faltan el recorrido con ratón y VoiceOver, y abrir los archivos en otra aplicación | Turno 4: 27.06 y línea base de 27.07 |
 | 28/12/2026 | `f0f5b41` | 27.06, 27.07 y corrección del vaciado, ya publicada en `main` (`4d75476`) | Motor 2/2 y suite de cada rama. Una cadena de 512 pasos no cabe entera en el límite: editar el último tarda 8,6 s y el pico llega a 1063 MiB | Validación de E2 |
+| 28/12/2026 | `e3154bb` | QA rechazó E2: un canto podía alterar un cuerpo guardado, y al renombrar un paso detenido los avisos conservaban el nombre anterior. Corregidos en `18d6050` | Motor 2/2, 5 series largas nuevas y batería de la app sin la captura de ventana, que necesita la pantalla desbloqueada | Segunda validación de E2 |
 
 ## 2. Agentes y turnos
 
