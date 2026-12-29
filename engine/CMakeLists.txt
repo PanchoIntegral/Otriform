@@ -25,4 +25,8 @@ if(BUILD_TESTING)
     add_executable(otriform-check tests/check.cpp)
     target_link_libraries(otriform-check PRIVATE OtriformEngine)
     add_test(NAME engine COMMAND otriform-check)
+
+    # By hand, since it takes several minutes: cmake -S engine -B build/engine && cmake --build build/engine --target otriform-inputs && build/engine/otriform-inputs
+    add_executable(otriform-inputs EXCLUDE_FROM_ALL tests/inputs.cpp)
+    target_link_libraries(otriform-inputs PRIVATE OtriformEngine)
 endif()
