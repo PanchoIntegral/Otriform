@@ -34,7 +34,7 @@ Al editar solo se recalculan los pasos afectados.
 | Transmisión de ejemplo | 0,61 s | 0,07 s |
 | Dron de prueba, 44 pasos | 0,51 s | 0,004 s |
 
-QA la aprobó en `ab18e79`. **Falta** pasar las pruebas completas, que necesitan unos 6 minutos con la pantalla desbloqueada, y publicarla. Editar el primer paso de una cadena larga seguirá tardando casi lo mismo que abrirla.
+QA aprobó el cálculo en `ab18e79`. **Falta** validar el conjunto con las nuevas pruebas de QA, pasar las pruebas completas, que necesitan unos 6 minutos con la pantalla desbloqueada, y publicarla. Editar el primer paso de una cadena larga seguirá tardando casi lo mismo que abrirla.
 
 ## Qué falta
 
@@ -43,7 +43,7 @@ QA la aprobó en `ab18e79`. **Falta** pasar las pruebas completas, que necesitan
 | Entrega | Qué añade | Estado |
 |---|---|---|
 | 27-E1 | Referencias que no se pierden, y reparación | ✅ Publicada |
-| 27-E2 | Edición más rápida | 🟣 Aprobada por QA, sin publicar |
+| 27-E2 | Edición más rápida | 🟣 En validación final |
 | 27-E3 | Suprimir y reordenar pasos. Variables y ecuaciones, como `largo = ancho / 1,5` | ⬜ Sin empezar |
 | 27-E4 | Varias configuraciones de una pieza, asistente y MCP al día, y validación de la fase | ⬜ Sin empezar |
 
@@ -64,7 +64,7 @@ Ninguna ha empezado.
 
 ### Correcciones pequeñas
 
-- [ ] Una ventana gris aparece unos segundos en pantalla al pasar las pruebas completas. No afecta a la app.
+- [x] La prueba de Metal se ejecuta detrás del escritorio y distingue una hoja vacía de una superficie dibujada.
 - [ ] Al vaciar algunas piezas salen mensajes poco claros: «Cara sin teselar» y «gp_Dir()…».
 
 ### Comprobaciones a mano

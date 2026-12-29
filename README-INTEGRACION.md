@@ -6,7 +6,7 @@ Este documento dirige las fases 27 a 35 con agentes especializados, un orquestad
 
 > Lee README-INTEGRACION.md, actúa como orquestador, despliega los agentes necesarios y comienza la primera fase pendiente. Integra cada entrega únicamente después de superar las pruebas.
 
-**Trabajo en curso:** entrega 27-E1, que corrige las [referencias geométricas que cambian de arista sin avisar](#el-fallo-que-abre-la-fase).
+**Trabajo en curso:** entrega 27-E2, regeneración incremental. Falta validar la integración con las pruebas de QA y publicar.
 
 1. [Tablero de progreso](#1-tablero-de-progreso)
 2. [Agentes y turnos](#2-agentes-y-turnos)
@@ -72,6 +72,7 @@ Añade una fila al terminar cada sesión, también si se interrumpe.
 | 28/12/2026 | `7280bd9` | 27.05 y **entrega E1**, aprobada por QA | 83 ediciones, 47 documentos anteriores, chat y MCP. Faltan el recorrido con ratón y VoiceOver, y abrir los archivos en otra aplicación | Turno 4: 27.06 y línea base de 27.07 |
 | 28/12/2026 | `f0f5b41` | 27.06, 27.07 y corrección del vaciado, ya publicada en `main` (`4d75476`) | Motor 2/2 y suite de cada rama. Una cadena de 512 pasos no cabe entera en el límite: editar el último tarda 8,6 s y el pico llega a 1063 MiB | Validación de E2 |
 | 28/12/2026 | `e3154bb` | QA rechazó E2: un canto podía alterar un cuerpo guardado, y al renombrar un paso detenido los avisos conservaban el nombre anterior. Corregidos en `18d6050` | Motor 2/2, 5 series largas nuevas y batería de la app sin la captura de ventana, que necesita la pantalla desbloqueada | Segunda validación de E2 |
+| 28/12/2026 | `ab18e79` | Documentos de `870d43e` y pruebas de `2e3b63c` en `ca0d227` | AppKit recolocó la hoja fuera de lugar en el primer intento. Detrás del escritorio se detectó la vista vacía y se capturó dos veces la superficie real | Repetir QA y batería completa, pedir autorización antes de publicar |
 
 ## 2. Agentes y turnos
 

@@ -6,6 +6,29 @@ import Metal
 import simd
 import SwiftUI
 
+// This executable uses assertions as test failures. Report them to the build script without crashing.
+func fatalError(_ message: @autoclosure () -> String = "", file: StaticString = #fileID, line: UInt = #line) -> Never {
+    FileHandle.standardError.write(Data("\(file):\(line): \(message())\n".utf8))
+    exit(1)
+}
+
+func preconditionFailure(_ message: @autoclosure () -> String = "", file: StaticString = #fileID, line: UInt = #line) -> Never {
+    fatalError(message(),file: file,line: line)
+}
+
+func precondition(_ condition: @autoclosure () -> Bool, _ message: @autoclosure () -> String = "Falló la comprobación.",
+                  file: StaticString = #fileID, line: UInt = #line) {
+    if !condition() { fatalError(message(),file: file,line: line) }
+}
+
+extension NSWindow {
+    // AppKit moves a sheet back onto a screen. Keep both windows behind the desktop.
+    func orderBehindDesktop() {
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        orderBack(nil)
+    }
+}
+
 @main
 struct WorkspaceChecks {
     @MainActor
@@ -599,7 +622,20 @@ struct WorkspaceChecks {
     }
 
     @MainActor
-    static func main() async throws {
+    static func main() async {
+        do { try await runChecks() }
+        catch {
+            FileHandle.standardError.write(Data("workspace-check: \(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    @MainActor
+    static func runChecks() async throws {
+        if CommandLine.arguments.dropFirst().first == "--metal-sheet" {
+            try await checkMetalSheet()
+            return
+        }
         if try answeredAnew() { return }
         if try runRegenerationBenchmark() { return }
         if try await runLongEdits() { return }
@@ -1307,7 +1343,7 @@ struct WorkspaceChecks {
         let window = NSWindow(contentRect: host.frame,styleMask: .borderless,backing: .buffered,defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderBehindDesktop()
         func viewport(_ view: NSView) -> MetalViewport? {
             view as? MetalViewport ?? view.subviews.lazy.compactMap(viewport).first
         }
@@ -1339,10 +1375,18 @@ struct WorkspaceChecks {
     /// Reads the pixels on screen: a drawable is painted even when its sheet never shows it.
     @MainActor
     static func checkMetalSheet() async throws {
-        final class Flag: ObservableObject { @Published var on = false }
+        final class Flag: ObservableObject { @Published var on = false; var empty = true }
         struct Root: View {
             @ObservedObject var flag: Flag
-            var body: some View { Color.gray.metalSheet(isPresented: $flag.on) { SurfacePreview() } }
+            var body: some View { Color.gray.metalSheet(isPresented: $flag.on) {
+                if flag.empty {
+                    VStack {
+                        Color.gray.frame(width: 890,height: 640)
+                        Button("Cerrar") { flag.on = false }.keyboardShortcut(.cancelAction)
+                    }
+                }
+                else { SurfacePreview() }
+            } }
         }
         typealias Capture = @convention(c) (CGRect,UInt32,UInt32,UInt32) -> Unmanaged<CGImage>?
         let capture = dlsym(UnsafeMutableRawPointer(bitPattern: -2),"CGWindowListCreateImage").map { unsafeBitCast($0,to: Capture.self) }
@@ -1356,25 +1400,30 @@ struct WorkspaceChecks {
         let window = NSWindow(contentRect: CGRect(x: 0,y: 0,width: 900,height: 700),styleMask: .titled,backing: .buffered,defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: Root(flag: flag))
-        window.orderFront(nil)
-        for _ in 0..<2 {
+        defer { window.close() }
+        window.orderBehindDesktop()
+        for empty in [true, false, false] {
+            flag.empty = empty
             flag.on = true
             for _ in 0..<300 where window.attachedSheet == nil { try await Task.sleep(for: .milliseconds(10)) }
-            guard let sheet = window.attachedSheet else { fatalError("The Metal sheet did not open") }
+            guard let sheet = window.attachedSheet else { throw CADFailure.message("No se abrió la hoja de Metal.") }
             var shown = green(sheet)
             for _ in 0..<100 where shown == false {
                 try await Task.sleep(for: .milliseconds(50))
                 shown = green(sheet)
             }
-            if shown == nil { print("Metal sheet: screen capture unavailable, pixels not checked.") }
-            precondition(shown != false,"The Metal sheet is empty on screen")
-            let escape = NSEvent.keyEvent(with: .keyDown,location: .zero,modifierFlags: [],timestamp: 0,windowNumber: sheet.windowNumber,
-                                          context: nil,characters: "\u{1b}",charactersIgnoringModifiers: "\u{1b}",isARepeat: false,keyCode: 53)!
-            precondition(sheet.performKeyEquivalent(with: escape))
+            guard sheet.level == window.level && sheet.level.rawValue < Int(CGWindowLevelForKey(.desktopWindow)) else {
+                throw CADFailure.message("La prueba de Metal invadió una pantalla.")
+            }
+            guard let shown else { throw CADFailure.message("No se pudo capturar la hoja de Metal.") }
+            guard shown != empty else { throw CADFailure.message(empty ? "Se aceptó una hoja vacía." : "La hoja de Metal se ve vacía.") }
+            print(empty ? "Metal: vista vacía detectada." : "Metal: superficie visible en la captura detrás del escritorio.")
+            guard let escape = NSEvent.keyEvent(with: .keyDown,location: .zero,modifierFlags: [],timestamp: 0,windowNumber: sheet.windowNumber,
+                                          context: nil,characters: "\u{1b}",charactersIgnoringModifiers: "\u{1b}",isARepeat: false,keyCode: 53),
+                  sheet.performKeyEquivalent(with: escape) else { throw CADFailure.message("La hoja no aceptó Escape.") }
             for _ in 0..<300 where window.attachedSheet != nil || flag.on { try await Task.sleep(for: .milliseconds(10)) }
-            precondition(window.attachedSheet == nil && !flag.on,"The Metal sheet did not close")
+            guard window.attachedSheet == nil && !flag.on else { throw CADFailure.message("No se cerró la hoja de Metal.") }
         }
-        window.close()
     }
 
     @MainActor

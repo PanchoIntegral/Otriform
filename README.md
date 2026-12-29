@@ -51,6 +51,7 @@ La numeración sigue el plan de implementación de Otriform, que adelantó la pl
 | **24. Superficies** | Vista previa de una superficie B-spline con pesos iguales sobre una red de 2 a 16 puntos por lado, con alturas editables. | Pesos y separación editables, y guardar la superficie o convertirla en sólido. |
 | **25. Análisis** | Material por pieza con densidad y módulo de Young, masa, centro de masa y tracción axial. Barras 1D por elementos finitos con apoyos, cargas nodales, reacciones y referencia analítica. | Mallado y análisis 3D, sección variable y apoyos intermedios. |
 | **26. CAM** | Simulación local del fresado exterior del desarrollo de una chapa: aproximación, bajada, corte y retirada. | Contornos cóncavos, varias pasadas, posprocesador de máquina y validación física. |
+| **27. Motor paramétrico** | El historial conserva las referencias de caras y aristas. Al editar, se vuelven a calcular los pasos afectados y se reutilizan los resultados disponibles. | Suprimir y reordenar pasos, variables, configuraciones e integración con el asistente. |
 
 ### Orden del trabajo pendiente
 
@@ -133,7 +134,7 @@ Para probar, dibuja una L con los pares U y V `(0,0), (60,0), (60,10), (20,10), 
 * **Transformar → Simetría** conserva el cuerpo original. **Transformar → Patrón de agujeros y avellanado** distribuye hasta 64 centros alrededor de U y V. El patrón circular recorre una vuelta completa. Para un solo avellanado usa una columna y una fila. Revisa holguras y profundidad según la tornillería elegida. El avellanado toma la cota máxima del cuerpo, por lo que requiere una cara plana en ese extremo.
 * **Asistente** abre el chat en el panel derecho. Consulta [Diseñar con el asistente](#diseñar-con-el-asistente). La prueba opcional del modelo se activa con `OTRIFORM_TEST_AI=1 scripts/build-app.sh --test`.
 
-**Compatibilidad.** Otriform abre documentos v1, v2, v3 y v4. Al guardar escribe v4, que añade el material físico y el segundo pliegue. Las versiones anteriores rechazan los documentos v4. Conserva una copia del original si necesitas abrirlo con la aplicación anterior.
+**Compatibilidad.** Otriform abre documentos de las versiones 1 a 8. Al guardar escribe la versión 8, que conserva referencias de caras y aristas. Las versiones anteriores no pueden abrir esos archivos. Si necesitas usar una versión antigua, conserva una copia del original.
 
 ### Operaciones avanzadas
 
@@ -177,7 +178,7 @@ En **Detalles** (icono de cubo transparente) puedes modificar un cuerpo a la vez
 - **Cuerpo completo**. Usa **Redondear todas** o **Chaflán en todas**. Si la medida es demasiado grande, prueba una menor o limita la selección.
 - **Vaciado**. Selecciona la cara que quieres retirar y elige **Vaciar por la cara seleccionada**. Introduce el espesor de pared en mm. En una caja de 60 × 40 × 10 mm, abrir la cara superior con 2 mm de espesor deja una cavidad de 56 × 36 × 8 mm y un volumen de material de 7 872 mm³.
 
-Usa **Previsualizar** y **Aplicar**. Puedes cambiar la medida desde **Historial** o deshacer con ⌘Z. Si una operación falla, se conserva el modelo anterior. Las caras y aristas se guardan por número dentro del cuerpo de entrada. Al editar operaciones anteriores que alteran su topología, revisa que el detalle siga sobre la cara o arista deseada.
+Usa **Previsualizar** y **Aplicar**. Puedes cambiar la medida desde **Historial** o deshacer con ⌘Z. Si una operación falla, se conserva el modelo anterior. Si una cara o arista desaparece o tiene varias coincidencias, **Historial** marca el paso y sus dependientes. Elige la referencia correcta en el visor, revisa la vista previa y aplica la reparación.
 
 ## Diseñar con el asistente
 

@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 occt="$(brew --prefix opencascade)"
 cmake -S engine -B build/engine -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 -DCMAKE_PREFIX_PATH="$occt"
-cmake --build build/engine --parallel
+cmake --build build/engine --parallel 2
 staging="$(mktemp -d /private/tmp/otriform-build.XXXXXXXX)"
 trap 'rm -r -- "$staging"' EXIT
 bundle="$staging/Otriform.app/Contents"
@@ -13,7 +13,7 @@ cp app/Info.plist "$bundle/Info.plist"
 cp app/Otriform.icns "$bundle/Resources/"
 link=(-L "$occt/lib" -lTKHLR -lTKGeomAlgo -lTKPrim -lTKBO -lTKFillet -lTKOffset -lTKMesh -lTKDESTEP -lTKDESTL
       -lTKernel -lTKMath -lTKGeomBase -lTKXSBase -lTKBRep -lTKG3d -lTKTopAlgo -lc++)
-compile=(-module-cache-path build/swift-cache -swift-version 5 -target arm64-apple-macosx27.0 -O
+compile=(-j 2 -module-cache-path build/swift-cache -swift-version 5 -target arm64-apple-macosx27.0 -O
          -I engine/include app/*.swift build/engine/libOtriformEngine.a)
 swiftc "${compile[@]}" "${link[@]}" -o "$bundle/MacOS/Otriform"
 if [[ -x build/mcp/debug/OtriformMCP ]]; then

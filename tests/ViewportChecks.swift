@@ -18,7 +18,7 @@ func checkViewport() async throws {
     let window = NSWindow(contentRect: view.bounds,styleMask: .borderless,backing: .buffered,defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = view
-    window.orderBack(nil)
+    window.orderBehindDesktop()
     defer { window.close() }
     view.framebufferOnly = false
     view.showGrid = false

@@ -30,7 +30,7 @@ private final class Stage {
         window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 640), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderBehindDesktop()
         Self.readAloud(true)
     }
 
