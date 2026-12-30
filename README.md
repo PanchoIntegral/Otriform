@@ -117,6 +117,36 @@ Para repetirlo con boceto, crea un **Rectángulo** o **Círculo**. Define el pla
 
 Abrir y guardar utiliza un documento JSON versionado, con B-Rep incorporado para sólidos importados. El historial se regenera desde el documento al abrirlo.
 
+## Intercambio con CATIA V5
+
+**Sin conversor** usa **Archivo → Abrir** con un STEP (`.step` o `.stp`) guardado desde CATIA. En sentido inverso, selecciona el cuerpo en Otriform, usa **Exportar → STEP**, abre ese archivo en CATIA y guárdalo como `.CATPart`.
+
+**Con conversor** usa **Archivo → Abrir** para `.CATPart` o `.CATProduct`. Para crear una pieza selecciona un sólido y usa **Exportar → CATIA V5 · CATPart**. La exportación vuelve a convertir la pieza a STEP y exige un sólido legible antes de escribir el destino. No genera ensambles `.CATProduct`.
+
+**Abrir** crea un documento nuevo con cada sólido en su posición. Guarda como `.otriform` para conservar los cambios. Solo se transfieren sólidos, sin superficies sueltas, jerarquía, restricciones ni historial paramétrico. Comprueba las medidas y la cantidad de cuerpos, especialmente si faltan referencias externas. El límite es de 512 sólidos y 32 MiB por archivo, incluido el documento generado. **Importar STEP** sigue agregando un solo sólido al documento actual.
+
+### Configurar el adaptador opcional para Windows
+
+El adaptador experimental usa una sesión dedicada de CATIA V5 con intercambio STEP habilitado. Requiere una carpeta privada compartida con Windows. Solo deben poder escribir en ella los usuarios de confianza de ambos equipos, porque CATIA abrirá automáticamente las solicitudes mientras el script esté activo.
+
+1. En el Mac, ejecuta desde la raíz del repositorio en Terminal.
+
+   ```bash
+   mkdir -p "$HOME/Otriform-CATIA" "$HOME/Library/Application Support/Otriform"
+   install -m 755 scripts/catia-convert "$HOME/Library/Application Support/Otriform/catia-convert"
+   ```
+
+2. Comparte únicamente `~/Otriform-CATIA` con Windows con permisos de lectura y escritura. En este ejemplo Windows la monta como `Z:\`. Para ensambles, coloca el `.CATProduct` directamente en esa carpeta y conserva las rutas relativas de sus piezas. En CATIA configura STEP para exportar el ensamble a un solo archivo.
+3. Copia [catia-v5.ps1](scripts/catia-v5.ps1) a Windows. Abre CATIA V5 sin documentos y, desde la carpeta del script, ejecuta en Windows PowerShell 5.1 con el mismo usuario.
+
+   ```powershell
+   .\catia-v5.ps1 -Folder 'Z:\'
+   ```
+
+4. Deja la consola abierta mientras trabajas. Si falla una conversión, revisa la consola y los diálogos de CATIA. Cada conversión tiene un límite de unos tres minutos. Detén el script con Ctrl+C cuando termines. Para validar la instalación, exporta la placa de ejemplo a CATPart, vuelve a abrirla y comprueba las dimensiones y el agujero. Prueba también un CATProduct con todas sus piezas.
+
+Si ya dispones de otro traductor, puedes instalar tu propio ejecutable de confianza en la misma ruta `catia-convert`. Otriform le pasa dos argumentos, la ruta de entrada y la de salida. Debe convertir CATPart o CATProduct a STEP y STEP a CATPart, y salir con código cero solo al terminar correctamente. La prueba `python3 tests/catia_adapter.py` simula el extremo Windows.
+
 ## Dibujar y extruir un perfil libre
 
 1. Abre **Boceto → Perfil libre** y elige XY, XZ o YZ. Haz clic para añadir entre 3 y 128 vértices. El último se conecta al primero automáticamente. Deja el primer punto sin repetir.
@@ -157,7 +187,7 @@ Para probar, dibuja una L con los pares U y V `(0,0), (60,0), (60,10), (20,10), 
 Abre **Archivo → Abrir ejemplo de transmisión**. La app carga una copia sin título de `examples/Transmision.otriform`. En el inspector o en **Vista**, elige **Simular mecanismo → Reproducir**. Con 12 RPM de entrada, las ruedas de 20, 40 y 24 dientes giran a 12, −6 y 10 RPM. El signo indica el sentido. La órbita de las bolas del rodamiento de ejemplo es de 4,4 RPM.
 
 * **Acoplar.** Crea dos engranajes del mismo módulo. En Historial selecciona la motriz y añade la conducida con ⌘ + clic. Abre **Combinar → Acoplar engranajes**. Define la orientación de la línea entre centros en XY (0° hacia +X, 90° hacia +Y). Al previsualizar, Otriform alinea las bases y calcula la separación y la fase de los dientes. Aplica y usa la salida como motriz de la siguiente etapa. La velocidad de salida es la velocidad de entrada multiplicada por −Z₁/Z₂. Modifica las operaciones de origen para cambiar los dientes o mover el tren. Mantén los ejes paralelos a Z.
-* **Rodamiento.** En **Crear → Componentes mecánicos → Rodamiento de bolas**, ajusta los diámetros, ancho y número de bolas. Es un componente compuesto de dos aros ranurados y esferas sin jaula. Se exporta completo en STEP o STL. El importador STEP de Otriform sigue limitado a un único sólido. La animación muestra la órbita ideal de las bolas con el aro exterior fijo, sin resolver su giro individual. Los rodamientos independientes toman las RPM de entrada.
+* **Rodamiento.** En **Crear → Componentes mecánicos → Rodamiento de bolas**, ajusta los diámetros, ancho y número de bolas. Es un componente compuesto de dos aros ranurados y esferas sin jaula. Se exporta completo en STEP o STL. Usa **Archivo → Abrir** para recuperar todos los sólidos del STEP. La animación muestra la órbita ideal de las bolas con el aro exterior fijo, sin resolver su giro individual. Los rodamientos independientes toman las RPM de entrada.
 * **Reproducción.** Ajusta la entrada entre 1 y 120 RPM, pausa, invierte o reinicia. Las articulaciones oscilan entre sus límites con un ciclo por vuelta. Cerrar el simulador conserva el documento y su historial. La exportación utiliza la geometría aplicada, no el fotograma animado. No se calculan rozamiento, cargas ni colisiones continuas.
 
 ## Trabajar con varios cuerpos

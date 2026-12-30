@@ -960,6 +960,76 @@ enum Kernel {
         }
     }
 
+    static let catiaConverter = URL.applicationSupportDirectory.appending(path: "Otriform/catia-convert")
+
+    private static func convertCATIA(_ input: URL, to output: URL, using converter: URL) throws -> Data {
+        guard FileManager.default.isExecutableFile(atPath: converter.path) else {
+            throw CADFailure.message("Falta el conversor de CATIA V5 en \(converter.path). También puedes abrir o exportar STEP y usar Guardar como en CATIA.")
+        }
+        let task = Process()
+        task.executableURL = converter
+        task.arguments = [input.path, output.path]
+        task.standardInput = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        task.terminationHandler = { _ in finished.signal() }
+        try task.run()
+        guard finished.wait(timeout: .now() + 180) == .success else {
+            task.terminate()
+            throw CADFailure.message("El conversor de CATIA tardó más de tres minutos.")
+        }
+        guard task.terminationReason == .exit, task.terminationStatus == 0,
+              FileManager.default.fileExists(atPath: output.path) else {
+            throw CADFailure.message("Falló la conversión CATIA V5. Revisa el conversor y las piezas vinculadas al ensamble.")
+        }
+        let data = try read(output)
+        guard !data.isEmpty else { throw CADFailure.message("El conversor de CATIA generó un archivo vacío.") }
+        return data
+    }
+
+    static func openCAD(_ url: URL, converter: URL = catiaConverter) throws -> Project {
+        try withTemporary { folder in
+            let step = folder.appendingPathComponent("model.step")
+            switch url.pathExtension.lowercased() {
+            case "catpart", "catproduct":
+                // Keep the original path so CATIA can resolve relative product references.
+                _ = try read(url)
+                _ = try convertCATIA(url, to: step, using: converter)
+            case "step", "stp":
+                try read(url).write(to: step)
+            default: throw CADFailure.message("Formato CAD desconocido.")
+            }
+            var error = FXError()
+            let count = fx_split_step(step.path, folder.path, &error)
+            guard count > 0 else { throw failure(&error) }
+            var project = Project(), total = 0
+            for index in 0..<count {
+                let data = try read(folder.appendingPathComponent("\(index).brep"))
+                total += data.count
+                guard total <= maxFileSize else { throw CADFailure.message("El ensamble supera 32 MiB.") }
+                project.features.append(Feature(operation: .imported(data)))
+            }
+            guard try JSONEncoder().encode(project).count <= maxFileSize else {
+                throw CADFailure.message("El documento convertido supera 32 MiB.")
+            }
+            return project
+        }
+    }
+
+    static func exportCATPart(_ project: Project, body: UUID, converter: URL = catiaConverter) throws -> Data {
+        try withTemporary { folder in
+            let step = folder.appendingPathComponent("source.step")
+            let part = folder.appendingPathComponent("Pieza.CATPart")
+            try export(project, body: body, stl: false, deflection: 0.05).write(to: step)
+            let data = try convertCATIA(step, to: part, using: converter)
+            guard !data.starts(with: "ISO-10303-21".utf8) else {
+                throw CADFailure.message("El conversor devolvió STEP en lugar de CATPart.")
+            }
+            let check = try convertCATIA(part, to: folder.appendingPathComponent("check.step"), using: converter)
+            _ = try importSTEP(check)
+            return data
+        }
+    }
+
     static func importSTEP(_ data: Data) throws -> Data {
         try withTemporary { folder in
             let input = folder.appendingPathComponent("input.step")

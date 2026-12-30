@@ -51,6 +51,8 @@ FXShape *fx_common(const FXShape *base, const FXShape *tool, FXError *error);
 FXShape *fx_cut(const FXShape *base, const FXShape *tool, FXError *error);
 FXShape *fx_countersink(const FXShape *base, double u, double v, double diameter, double outer, int axis, FXError *error);
 FXShape *fx_hole(const FXShape *base, double u, double v, double diameter, int axis, FXError *error);
+// Writes each placed solid as <index>.brep in a private empty directory.
+int fx_split_step(const char *path, const char *folder, FXError *error);
 FXShape *fx_import(const char *path, int brep, FXError *error);
 int fx_export(const FXShape *shape, const char *path, int format, double deflection, FXError *error);
 typedef struct { double x1, y1, x2, y2; int hidden; } FXLine;

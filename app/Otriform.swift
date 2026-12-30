@@ -289,7 +289,7 @@ final class Workspace: ObservableObject {
         guard !busy, confirmDiscard() else { return }
         let panel = NSOpenPanel()
         // Documents were .foxium before the app was renamed.
-        panel.allowedContentTypes = ["otriform", "foxium"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = ["otriform", "foxium", "step", "stp", "catpart", "catproduct"].compactMap { UTType(filenameExtension: $0) }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         open(from: url)
     }
@@ -304,7 +304,12 @@ final class Workspace: ObservableObject {
     }
 
     func open(from url: URL, asCopy: Bool = false) {
+        let isCAD = ["step", "stp", "catpart", "catproduct"].contains(url.pathExtension.lowercased())
         work({
+            if isCAD {
+                let project = try Kernel.openCAD(url)
+                return try Kernel.regenerate(project, from: Project())
+            }
             let data = try Kernel.read(url)
             let document: Project
             do { document = try JSONDecoder().decode(Project.self, from: data) }
@@ -313,7 +318,8 @@ final class Workspace: ObservableObject {
         }) { result in
             var document = result.0
             if asCopy { document.documentId = UUID() }
-            self.replace(with: document, bodies: result.1, stops: result.2, url: asCopy ? nil : url)
+            self.replace(with: document, bodies: result.1, stops: result.2, url: asCopy || isCAD ? nil : url)
+            if isCAD { self.dirty = true }
         }
     }
 
@@ -364,12 +370,20 @@ final class Workspace: ObservableObject {
 
     func export(stl: Bool, deflection: Double = 0.05) {
         guard !busy, let selected, bodies.contains(where: { $0.id == selected }),
-              let url = exportDestination(stl: stl) else { return }
+              let url = exportDestination(ext: stl ? "stl" : "step") else { return }
         export(to: url, body: selected, stl: stl, deflection: deflection)
     }
 
-    private func exportDestination(stl: Bool) -> URL? {
-        let ext = stl ? "stl" : "step"
+    func exportCATPart() {
+        guard !busy, let selected, bodies.contains(where: { $0.id == selected }),
+              let url = exportDestination(ext: "CATPart") else { return }
+        let snapshot = project
+        work({
+            try Kernel.exportCATPart(snapshot, body: selected).write(to: url, options: .atomic)
+        }) { _ in }
+    }
+
+    private func exportDestination(ext: String) -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.init(filenameExtension: ext) ?? .data]
         panel.nameFieldStringValue = "Pieza.\(ext)"
@@ -1499,6 +1513,7 @@ struct WorkspaceView: View {
             }
             Menu("Exportar", systemImage: "square.and.arrow.up") {
                 Button("STL…") { if confirmStops() { store.export(stl: true, deflection: deflection) } }
+                Button("CATIA V5 · CATPart…") { if confirmStops() { store.exportCATPart() } }
                 Button("STEP…") { if confirmStops() { store.export(stl: false) } }
                 Divider()
                 if case .bend(let bend) = selection?.operation {
@@ -1793,7 +1808,7 @@ extension Workspace {
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             commitLocallyApprovedPlan(id)
         } else if plan.tool == "propose_export" {
-            let destination = exportDestination(stl: plan.format == "stl")
+            let destination = exportDestination(ext: plan.format == "stl" ? "stl" : "step")
             commitLocallyApprovedPlan(id, destination: destination)
         }
     }

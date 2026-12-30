@@ -1,0 +1,30 @@
+#!/bin/bash
+# Optional adapter for a private folder shared with a Windows CATIA V5 session.
+set -eu
+root="$HOME/Otriform-CATIA"
+job=$(mktemp -d "$root/otriform.XXXXXXXX")
+trap 'rm -rf -- "$job"' EXIT
+case "$1" in
+    *.[cC][aA][tT][pP][rR][oO][dD][uU][cC][tT])
+        # Leave the product next to its linked parts.
+        [[ "$(dirname "$1")" == "$root" ]] || exit 2
+        printf '%s' "${1##*/}" > "$job/product.txt"
+        result=result.stp ;;
+    *.[cC][aA][tT][pP][aA][rR][tT])
+        cp "$1" "$job/source.CATPart"
+        result=result.stp ;;
+    *.step)
+        cp "$1" "$job/source.stp"
+        result=result.CATPart ;;
+    *) exit 2 ;;
+esac
+touch "$job/ready"
+for ((i=0; i<330; i++)); do
+    [[ ! -e "$job/error" ]] || exit 1
+    if [[ -f "$job/done" ]]; then
+        cp "$job/$result" "$2"
+        exit 0
+    fi
+    sleep 0.5
+done
+exit 1
