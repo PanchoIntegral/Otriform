@@ -327,7 +327,8 @@ extension Project {
             schemaVersion = Self.currentVersion
         case "set_formula":
             let i = try index(of: reader.target(), "target")
-            let key = try reader.need(item.parameter, "parameter")
+            var key = try reader.need(item.parameter, "parameter")
+            if key.hasPrefix("c."), let id = UUID(uuidString: String(key.dropFirst(2))) { key = "c." + id.uuidString }
             let source = try reader.need(item.expression, "expression").trimmingCharacters(in: .whitespacesAndNewlines)
             var formulas = features[i].formulas ?? [:]
             if source.isEmpty {
@@ -405,7 +406,10 @@ extension Project {
                     switch (features[i].operation, added[0].operation) {
                     case (.polygon(let old), .polygon(var profile)):
                         profile.keepIDs(of: old)
+                        try profile.keepConstraints(of: old)
                         added[0].operation = .polygon(profile)
+                    case (.polygon(let old), _) where old.constraints?.isEmpty == false:
+                        throw CADFailure.message("El boceto tiene restricciones y esta operación las eliminaría. Envía un perfil que las conserve.")
                     case (.drill(_, let old), .drill(let body, var pattern)):
                         pattern.quarters = old.quarters
                         added[0].operation = .drill(body, pattern)
