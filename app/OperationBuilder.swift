@@ -406,6 +406,9 @@ extension Project {
                     switch (features[i].operation, added[0].operation) {
                     case (.polygon(let old), .polygon(var profile)):
                         profile.keepIDs(of: old)
+                        guard profile.keepsContours(of: old) else {
+                            throw CADFailure.message("El perfil nuevo eliminaría contornos o geometría de construcción del boceto. Envía los mismos puntos, en el mismo orden y número, y conserva sus círculos, o pide al usuario que lo edite.")
+                        }
                         try profile.keepConstraints(of: old)
                         added[0].operation = .polygon(profile)
                     case (.polygon(let old), _) where old.constraints?.isEmpty == false:
@@ -413,8 +416,12 @@ extension Project {
                     case (.drill(_, let old), .drill(let body, var pattern)):
                         pattern.quarters = old.quarters
                         added[0].operation = .drill(body, pattern)
+                    case (.polygon(let old), _) where old.hasContoursOrConstruction:
+                        throw CADFailure.message("El boceto tiene contornos o geometría de construcción y esta operación los eliminaría. Envía un perfil que los conserve.")
                     default: break
                     }
+                    // The chosen region belongs to the profile it was chosen on.
+                    if features[i].operation.inputs.first != added[0].operation.inputs.first { features[i].regions = nil }
                     features[i].operation = added[0].operation
                     features[i].name = reader.name ?? features[i].name
                     return

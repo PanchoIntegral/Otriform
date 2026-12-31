@@ -169,7 +169,7 @@ extension PolygonSketch {
         let corners = vertices.compactMap(\.id), holes = openingIDs ?? []
         let circles = Set(holes), points = circles.union(corners)
         guard points.count == corners.count + holes.count else { throw CADFailure.message("El boceto repite identificadores.") }
-        let sides = Set(vertices.prefix(vertices.count - (isPath ? 1 : 0)).compactMap(\.id))
+        let sides = Set(vertices.indices.filter(hasSide).compactMap { vertices[$0].id })
         let arcs = Set(vertices.filter { ($0.arcDegrees ?? 0) != 0 }.compactMap(\.id)).intersection(sides)
         let round = circles.union(arcs)
         var names = Set<UUID>()
@@ -244,6 +244,64 @@ extension PolygonSketch {
     }
 }
 
+extension PolygonSketch {
+    /// What a rewrite with only points and circles cannot express.
+    var hasContoursOrConstruction: Bool {
+        vertices.contains { $0.contour != nil || $0.construction == true } || constructionOpenings?.isEmpty == false
+    }
+
+    func keepsContours(of old: PolygonSketch) -> Bool {
+        guard old.hasContoursOrConstruction else { return true }
+        return vertices.map(\.contour) == old.vertices.map(\.contour) && vertices.map(\.construction) == old.vertices.map(\.construction)
+            && Set(old.constructionOpenings ?? []).isSubset(of: constructionOpenings ?? [])
+    }
+
+    /// Nil when the profile is one main contour with circles inside, built as always so that names and volumes do not change.
+    /// Otherwise the nesting. Throws what is wrong with a closed outline.
+    func nesting() throws -> [Int]? {
+        var error = FXError()
+        let outline = points, holes = bores, main = loops.map(\.id) == [Self.mainContour]
+        if main, fx_validate_polygon(plane.rawValue, outline, outline.count, holes, holes.count, &error) != 0 { return nil }
+        if !main { return try regionParents() }
+        if let parents = try? regionParents(), parents.dropFirst().contains(where: { $0 != 0 }) { return parents }
+        throw Kernel.failure(&error)
+    }
+
+    /// The region an operation builds, or nil when the single-contour functions do it.
+    func solid(_ chosen: [UUID]?) throws -> SketchRegion? {
+        let gone = StepStop(cause: .lost, message: "La región elegida ya no existe en el perfil. Elige otra.")
+        guard let parents = try nesting() else {
+            guard chosen == nil || chosen == [Self.mainContour] else { throw gone }
+            return nil
+        }
+        let ids = try regionIDs(parents: parents)
+        if let chosen {
+            guard chosen.count == 1 else {
+                throw StepStop(cause: .ambiguous, message: "Cada operación genera una sola región. Elige una y crea otra operación para las demás.")
+            }
+            guard ids.contains(chosen[0]) else { throw gone }
+            return try region(chosen[0], parents: parents)
+        }
+        guard ids.count == 1 else {
+            throw StepStop(cause: .ambiguous, message: "El perfil tiene \(ids.count) regiones. Elige cuál usa este paso.")
+        }
+        return try region(ids[0], parents: parents)
+    }
+}
+
+private extension SketchRegion {
+    func withLoops<T>(_ body: ([FXLoop], Int) -> T) -> T {
+        loops.flatMap { $0 }.withUnsafeBufferPointer { buffer in
+            var start = 0
+            let spans = loops.map { loop in
+                defer { start += loop.count }
+                return FXLoop(points: buffer.baseAddress! + start, count: loop.count)
+            }
+            return body(spans, spans.count)
+        }
+    }
+}
+
 struct Feature: Codable, Identifiable {
     var id = UUID()
     var operation: Operation
@@ -295,7 +353,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 12 // Older builds would discard sketch constraints on save.
+    static let currentVersion = 13 // Older builds would discard contours, construction geometry and regions on save.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -483,11 +541,13 @@ private extension Operation {
     /// What a role of the engine means in this step. Sides and openings go by their point, not by their place in the profile.
     ///
     /// The kind of solid counts as well: another one put in the same step gives its roles to other faces.
-    func role(_ role: UInt32, sketches: [UUID: Operation]) -> String {
+    func role(_ role: UInt32, sketches: [UUID: Operation], region: SketchRegion?) -> String {
         func side(_ i: Int, of sketch: UUID) -> String {
             switch sketches[sketch] {
-            case .polygon(let profile) where profile.vertices.indices.contains(i):
-                return "s" + digest([profile.vertices[i].id?.uuidString ?? "\(i)"])
+            case .polygon(let profile):
+                // Sides are numbered among the points given to the engine; a path has no loops.
+                let ids = region?.vertexIDs ?? profile.loops.first?.vertexIDs ?? profile.vertices.map(\.id)
+                return ids.indices.contains(i) ? "s" + digest([ids[i]?.uuidString ?? "\(i)"]) : "\(i)"
             case .sketch(_, let circle, _, _, _, _): return (circle ? "circle" : "rectangle") + "\(i)"
             default: return "\(i)"
             }
@@ -497,7 +557,9 @@ private extension Operation {
         case .loft(let a, let b, _) where i >= 0: return side(i / 128, of: a) + side(i % 128, of: b)
         case .extrude(let id, _), .twoSided(let id, _, _), .relief(let id, _, _), .revolve(let id, _), .sweep(let id, _):
             if hole >= 0 {
-                guard case .polygon(let profile) = sketches[id], let ids = profile.openingIDs, ids.indices.contains(hole) else { return "\(role)" }
+                guard case .polygon(let profile) = sketches[id] else { return "\(role)" }
+                let ids = region?.boreIDs ?? profile.boreIDs
+                guard ids.indices.contains(hole) else { return "\(role)" }
                 return "h" + digest([ids[hole].uuidString])
             }
             return i >= 0 ? side(i, of: id) : "\(role)"
@@ -723,12 +785,13 @@ enum Kernel {
                 if case .relief(let sketch, _, _) = operation { base = sketches[sketch]?.base.flatMap { shapes[$0] } }
                 let tool = operation.tool.flatMap { shapes[$0] }
                 var turn = operation.turn(sketches: sketches)
+                var region: SketchRegion?
                 func named(_ pointer: OpaquePointer, base: Shape?, tool: Shape? = nil, index: Int? = nil) -> Shape {
                     let shape = Shape(pointer)
                     shape.orient(base: base, tool: tool, turn: turn, moved: operation.repeated != nil)
                     shape.name { rows in
                         try faceNames(rows, base: base?.names.get() ?? [], tool: tool?.names.get() ?? [], step: feature.id, index: index) {
-                            operation.role($0, sketches: sketches)
+                            operation.role($0, sketches: sketches, region: region)
                         }
                     }
                     return shape
@@ -764,10 +827,10 @@ enum Kernel {
                         guard fx_frame(try input(support.body), support.face, &frame, &error) != 0
                         else { throw failure(&error) }
                     }
-                    let valid = profile.isPath
-                        ? fx_validate_path(profile.plane.rawValue,profile.points,profile.vertices.count,&error)
-                        : fx_validate_polygon(profile.plane.rawValue,profile.points,profile.vertices.count,profile.bores,profile.openings.count,&error)
-                    guard valid != 0 else { throw failure(&error) }
+                    if profile.isPath {
+                        let path = profile.points
+                        guard fx_validate_path(profile.plane.rawValue,path,path.count,&error) != 0 else { throw failure(&error) }
+                    } else { _ = try profile.nesting() }
                     sketches[feature.id] = feature.operation
                     continue
                 case .extrude(let id, let forward), .twoSided(let id, let forward, _):
@@ -789,7 +852,13 @@ enum Kernel {
                     case .polygon(let profile):
                         guard !profile.isPath, profile.support == nil else { throw CADFailure.message("Usa relieve o corte sobre la cara.") }
                         direction = profile.plane
-                        raw = fx_extrude_polygon(profile.plane.rawValue, profile.points, profile.vertices.count, profile.bores, profile.openings.count, height, &error)
+                        region = try profile.solid(feature.regions)
+                        if let region {
+                            raw = region.withLoops { fx_extrude_region(direction.rawValue, $0, $1, region.bores, region.bores.count, height, &error) }
+                        } else {
+                            let outline = profile.points, holes = profile.bores
+                            raw = fx_extrude_polygon(direction.rawValue, outline, outline.count, holes, holes.count, height, &error)
+                        }
                     default: throw CADFailure.message("El boceto de la extrusión no existe.")
                     }
                     if reverse > 0, let raw {
@@ -800,15 +869,24 @@ enum Kernel {
                 case .relief(let id, let depth, let subtract):
                     guard case .polygon(let profile) = sketches[id], let support = profile.support
                     else { throw CADFailure.message("Selecciona un boceto sobre cara.") }
-                    pointer = fx_relief(try input(support.body), support.face, profile.points, profile.vertices.count, profile.bores, profile.openings.count,
-                                        depth, subtract ? 1 : 0, &error)
+                    let target = try input(support.body), cut: Int32 = subtract ? 1 : 0
+                    region = try profile.solid(feature.regions)
+                    if let region {
+                        pointer = region.withLoops {
+                            fx_relief_region(target, support.face, $0, $1, region.bores, region.bores.count, depth, cut, &error)
+                        }
+                    } else {
+                        let outline = profile.points, holes = profile.bores
+                        pointer = fx_relief(target, support.face, outline, outline.count, holes, holes.count, depth, cut, &error)
+                    }
                     visible.removeAll { $0 == support.body }
                 case .press(let id, let face, let distance, _):
                     pointer = fx_press(try input(id),face,distance,&error)
                     visible.removeAll { $0 == id }
                 case .bend(let bend):
                     let profile = try bend.profile()
-                    pointer = fx_extrude_polygon(0,profile.points,profile.vertices.count,nil,0,bend.width,&error)
+                    let outline = profile.points
+                    pointer = fx_extrude_polygon(0,outline,outline.count,nil,0,bend.width,&error)
                 case .bearing(let bearing):
                     guard (3...48).contains(bearing.count) else { throw CADFailure.message("Usa entre 3 y 48 bolas.") }
                     pointer = fx_bearing(bearing.bore,bearing.outer,bearing.width,bearing.ball,Int32(bearing.count),&error)
@@ -842,13 +920,20 @@ enum Kernel {
                 case .hardware(let part, let size, let length):
                     pointer = size.make(part,length: length,error: &error)
                 case .loft(let from, let to, let height):
-                    guard from != to, let a = sketches[from]?.section, let b = sketches[to]?.section,
-                          a.plane == b.plane else { throw CADFailure.message("Elige dos perfiles sin huecos en el mismo plano.") }
-                    pointer = fx_loft(a.plane.rawValue,a.points,a.vertices.count,b.points,b.vertices.count,height,&error)
+                    // A loft takes one contour without holes; construction geometry does not count.
+                    func section(_ id: UUID) -> PolygonSketch? {
+                        guard case .polygon(let profile) = sketches[id] else { return sketches[id]?.section }
+                        return profile.support == nil && profile.loops.count == 1 && profile.bores.isEmpty ? profile : nil
+                    }
+                    guard from != to, let a = section(from), let b = section(to), a.plane == b.plane
+                    else { throw CADFailure.message("Elige dos perfiles de un solo contorno y sin huecos en el mismo plano.") }
+                    let first = a.loops[0].points, last = b.loops[0].points
+                    pointer = fx_loft(a.plane.rawValue,first,first.count,last,last.count,height,&error)
                 case .sweep(let id, let radius):
-                    guard case .polygon(let path) = sketches[id], path.support == nil, path.openings.isEmpty
+                    guard case .polygon(let path) = sketches[id], path.support == nil, path.bores.isEmpty
                     else { throw CADFailure.message("Elige un perfil libre sin huecos en un plano principal.") }
-                    pointer = fx_sweep(path.plane.rawValue,path.points,path.vertices.count,radius,&error)
+                    let outline = path.points
+                    pointer = fx_sweep(path.plane.rawValue,outline,outline.count,radius,&error)
                 case .mate(let fixed, let moving, let axis, let gap):
                     guard fixed != moving else { throw CADFailure.message("Elige dos cuerpos distintos.") }
                     let first = try input(fixed), second = try input(moving)
@@ -864,7 +949,13 @@ enum Kernel {
                 case .revolve(let id, let angle):
                     guard case .polygon(let profile) = sketches[id], !profile.isPath, profile.support == nil
                     else { throw CADFailure.message("Selecciona un perfil libre en un plano principal.") }
-                    pointer = fx_revolve(profile.plane.rawValue, profile.points, profile.vertices.count, profile.bores, profile.openings.count, angle, &error)
+                    region = try profile.solid(feature.regions)
+                    if let region {
+                        pointer = region.withLoops { fx_revolve_region(profile.plane.rawValue, $0, $1, region.bores, region.bores.count, angle, &error) }
+                    } else {
+                        let outline = profile.points, holes = profile.bores
+                        pointer = fx_revolve(profile.plane.rawValue, outline, outline.count, holes, holes.count, angle, &error)
+                    }
                 case .mirror(let id, let plane, let offset):
                     pointer = fx_mirror(try input(id),plane.rawValue,offset,&error)
                 case .drill(let id, let pattern):

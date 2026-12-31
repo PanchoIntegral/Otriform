@@ -167,6 +167,7 @@ private struct ChatContext: Encodable {
         let pointsMm: [[Double]]?
         let arcsDegrees: [Double]?
         let holesMm: [[Double]]?
+        let regionCount: Int?
         /// Their ids name the dimensions that set_formula can link, as «c.<id>».
         let constraints: [SketchConstraint]?
         let material: String?
@@ -197,6 +198,13 @@ private struct ChatContext: Encodable {
     let selection: Selection
     /// Why each step without a body stopped.
     let stoppedSteps: [String: String]?
+}
+
+private extension PolygonSketch {
+    /// Nil for a path or an outline that cannot be classified.
+    var regionCount: Int? {
+        isPath ? nil : loops.count + bores.count == 1 ? 1 : try? regionIDs(parents: regionParents()).count
+    }
 }
 
 private func rounded(_ value: Double) -> Double { (value * 1000).rounded() / 1000 }
@@ -242,6 +250,7 @@ extension Workspace {
                              pointsMm: profile?.vertices.map { [rounded($0.position.x), rounded($0.position.y)] },
                              arcsDegrees: profile?.vertices.map { $0.arcDegrees ?? 0 },
                              holesMm: profile?.openings.map { [$0.x, $0.y, $0.z] },
+                             regionCount: profile?.regionCount,
                              constraints: profile?.constraints,
                              material: $0.material?.name, finish: $0.finish?.rawValue)
             },

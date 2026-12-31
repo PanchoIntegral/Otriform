@@ -117,7 +117,7 @@ extension Project {
         var changed = Set(before.keys).subtracting(now)
         for feature in features {
             guard let other = before[feature.id], feature.operation == other.operation, feature.operation.names == other.operation.names,
-                  feature.suppressed == other.suppressed, feature.finish == other.finish, feature.material == other.material, feature.title == other.title else {
+                  feature.suppressed == other.suppressed, feature.regions == other.regions, feature.finish == other.finish, feature.material == other.material, feature.title == other.title else {
                 changed.insert(feature.id)
                 continue
             }
