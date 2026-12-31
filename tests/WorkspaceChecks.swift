@@ -500,15 +500,13 @@ struct WorkspaceChecks {
             SketchVertex(position: [5,0],lockedLength: 5), SketchVertex(position: [10,0],fixed: true)])
         precondition(aligned.diagnose() == SketchDiagnosis(freedom: 1,dependent: [0,1]))
 
-        // Arcs and other relations are declared, never presented as a total.
+        // Arcs and relative rules are solved too: the count is total, never partial.
         let slot = PolygonSketch.slot
-        let partial = slot.diagnose()
-        precondition(partial == SketchDiagnosis(freedom: 4,outside: [1,3]))
-        precondition(partial.lines(for: slot)[0].hasPrefix("Cálculo parcial"))
+        precondition(slot.diagnose() == SketchDiagnosis(freedom: 4))
         for rule in [SegmentRule.rigid,.parallel,.perpendicular,.tangent,.equal] {
             var other = PolygonSketch.regular(4)
             try other.setSegment(1,rule: rule,length: length(other.vector(1)))
-            precondition(other.diagnose() == SketchDiagnosis(freedom: 8,outside: [1]))
+            precondition(other.diagnose() == SketchDiagnosis(freedom: rule == .rigid ? 6 : 7))
         }
         precondition(PolygonSketch().diagnose().freedom == 0)
         let legacy = #"{"plane":0,"vertices":[{"position":[0,0],"rule":"Libre"},{"position":[5,0],"rule":"Libre"},{"position":[0,5],"rule":"Libre"}]}"#

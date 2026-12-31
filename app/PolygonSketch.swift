@@ -65,7 +65,13 @@ struct PolygonSketch: Codable, Equatable {
             openingIDs = newValue.isEmpty ? nil : matched(newValue, to: self)
             opening = newValue.first
             extraOpenings = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
+            pruneConstraints()
         }
+    }
+    /// Moves the openings without renaming them: the same number, in the same order.
+    mutating func place(_ moved: [SIMD3<Double>]) {
+        opening = moved.first
+        extraOpenings = moved.count > 1 ? Array(moved.dropFirst()) : nil
     }
     var bores: [FXBore] { openings.map { FXBore(u: $0.x,v: $0.y,radius: $0.z) } }
     var plane = Plane.xy
@@ -124,8 +130,22 @@ struct PolygonSketch: Codable, Equatable {
         if vertices.count == old.vertices.count {
             for i in vertices.indices where found[i] == nil && free.contains(i) && aligned(i, i) { found[i] = i }
         }
-        for (i, j) in found { vertices[i].id = old.vertices[j].id }
-        if !openings.isEmpty { openingIDs = matched(openings, to: old) }
+        // Constraints written on the new profile follow their geometry to the kept names.
+        var names: [UUID: UUID] = [:]
+        for (i, j) in found {
+            if let new = vertices[i].id, let kept = old.vertices[j].id { names[new] = kept }
+            vertices[i].id = old.vertices[j].id
+        }
+        if !openings.isEmpty {
+            let own = openingIDs ?? []
+            openingIDs = matched(openings, to: old)
+            for (new, kept) in zip(own, openingIDs ?? []) { names[new] = kept }
+        }
+        constraints = constraints?.map { c in
+            var c = c
+            c.refs = c.refs.map { names[$0] ?? $0 }
+            return c
+        }
     }
 
     func next(_ i: Int) -> Int { (i + 1) % vertices.count }
@@ -134,7 +154,7 @@ struct PolygonSketch: Codable, Equatable {
         vertices[next(i)].position - vertices[i].position
     }
 
-    private func constrainedVector(_ i: Int) throws -> SIMD2<Double>? {
+    func constrainedVector(_ i: Int) throws -> SIMD2<Double>? {
         let rule = vertices[i].rule
         let locked = vertices[i].lockedLength
         if let locked {
@@ -163,30 +183,6 @@ struct PolygonSketch: Codable, Equatable {
         return rotated * (sign * (locked ?? length(vector(i))))
     }
 
-    // Iterate on a copy. A conflicting cycle must not leave a half-adjusted profile.
-    mutating func solveRelations() throws {
-        let linked = vertices.indices.filter { vertices[$0].rule.relative || vertices[$0].lockedLength != nil }
-        guard !linked.isEmpty else { return }
-        var candidate = self
-        for _ in 0..<64 {
-            var changed = false
-            for i in linked {
-                guard let target = try candidate.constrainedVector(i),
-                      length(target-candidate.vector(i)) > 1e-8 else { continue }
-                let j = next(i)
-                do {
-                    try candidate.move(j,to: candidate.vertices[i].position+target,keeping: i)
-                } catch {
-                    // A fixed endpoint may require solving the segment from the opposite end.
-                    try candidate.move(i,to: candidate.vertices[j].position-target,keeping: j)
-                }
-                changed = true
-            }
-            if !changed { self = candidate; return }
-        }
-        throw CADFailure.message("No se pudieron cumplir todas las relaciones a la vez. Libera un segmento.")
-    }
-
     mutating func trimCorner(_ i: Int, distance: Double) throws {
         let prev = (i + vertices.count - 1) % vertices.count
         guard !isPath || (i > 0 && i+1 < vertices.count), vertices.count < 128, distance >= 0.001, distance+0.001 < min(length(vector(prev)),length(vector(i))),
@@ -198,11 +194,13 @@ struct PolygonSketch: Codable, Equatable {
         let point = vertices[i].position
         let a = point - normalize(vector(prev)) * distance
         let b = point + normalize(vector(i)) * distance
+        let corner = vertices[i].id
         for j in vertices.indices {
             if let ref = vertices[j].reference, ref >= i { vertices[j].reference = ref + 1 }
         }
         vertices[i].position = b
         vertices.insert(SketchVertex(position: a),at: i)
+        pruneConstraints(lostPoints: Set([corner].compactMap { $0 }))
     }
 
     mutating func extendCorner(_ i: Int) throws {
@@ -221,8 +219,10 @@ struct PolygonSketch: Codable, Equatable {
         guard abs(det) > 1e-10, t >= 0, u >= 0, abs(point.x)<=10000, abs(point.y)<=10000 else {
             throw CADFailure.message("Los lados vecinos no se encuentran al prolongarlos.")
         }
+        let ends = Set([vertices[i].id,vertices[j].id].compactMap { $0 })
         vertices[j].position = point
         vertices.remove(at: i)
+        pruneConstraints(lostPoints: ends)
         repairReferences(afterRemoving: i)
     }
 
@@ -234,6 +234,7 @@ struct PolygonSketch: Codable, Equatable {
                 vertices[j].reference = nil
             } else if ref > i { vertices[j].reference = ref - 1 }
         }
+        pruneConstraints()
     }
 
     func validate() throws {
@@ -248,6 +249,7 @@ struct PolygonSketch: Codable, Equatable {
         } else if !(3...128).contains(vertices.count) {
             throw CADFailure.message("El perfil necesita entre 3 y 128 vértices.")
         }
+        try checkConstraintsHold()
         for i in vertices.indices {
             if let angle = vertices[i].arcDegrees, !(-180...180).contains(angle) {
                 throw CADFailure.message("El arco admite de −180° a 180°.")
@@ -265,6 +267,15 @@ struct PolygonSketch: Codable, Equatable {
 
     // Move each connected group by the same amount along its constrained axis.
     mutating func move(_ i: Int, to point: SIMD2<Double>, keeping anchor: Int? = nil) throws {
+        // Lengths, relative rules and constraints need the solver. Plain rules move as connected groups.
+        if anchor == nil, constraints?.isEmpty == false || vertices.contains(where: { $0.rule.relative || $0.lockedLength != nil }) {
+            guard vertices[i].fixed != true,
+                  constraints?.contains(where: { $0.kind == .fixed && $0.refs.first == vertices[i].id }) != true else {
+                throw CADFailure.message("P\(i+1) está fijo. Libéralo para moverlo.")
+            }
+            try resolve(drag: (i, point))
+            return
+        }
         var result = vertices
         for axis in 0...1 {
             let delta = point[axis] - vertices[i].position[axis]
