@@ -1,5 +1,73 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E2 · commit `fadd915`
+
+**Resultado: devuelta.** Fallan F1 a F3. Además quedan pendientes `checkMetalSheet` (bloqueada) y la interfaz a mano (omitida).
+
+Equipo: Apple M5, macOS 27.2.1. Pantalla bloqueada (`CGSSessionScreenIsLocked`).
+
+| Comando | Resultado |
+|---|---|
+| `cmake` + `ctest` (sección 13) | 2/2 |
+| `swift build` del MCP | Aprobado |
+| `scripts/build-app.sh --test`, con y sin `OTRIFORM_TEST_CODEX=1` | Falla solo en `checkMetalSheet` |
+| Copia de `tests/` sin esa llamada, con `OTRIFORM_TEST_CODEX=1` y las regresiones de QA | Pasa todo (incluido el cliente Codex) salvo las 5 comprobaciones de F1 a F3 |
+| `codesign --verify --deep --strict` | Aprobado |
+| `tests/async_frames.py` (app, helper, pruebas) | 0 fuera de marco |
+
+### Criterios de la sección 5 (tolerancia 0,01 mm³)
+
+| Criterio | Estado |
+|---|---|
+| Rectángulo 100 × 60 = 6000 mm² | Aprobado |
+| Con hueco 40 × 20 = 5200 mm² | Aprobado |
+| Extrusión 10 mm = 52 000 mm³ | Aprobado (un sentido y dos) |
+| Dos regiones separadas, dos cuerpos | Aprobado, también en la ventana: un solo deshacer, rehacer y reapertura |
+| Construcción atravesando el perfil | Aprobado: líneas, punto, círculo y contorno auxiliares no cambian el volumen |
+| Contorno autointersectado | Aprobado: rechazo en el principal y en el segundo |
+| Eliminar una región usada: paso detenido y reparable | **Fallido** en un caso (F1); el caso directo se detiene, se repara y se deshace |
+
+También aprobados: 6 niveles de anidamiento, círculo entre cuadrados, anillos, contacto en vértice, lado o a 0,0005 mm (rechazado) y holgura de 0,002 mm (dos regiones), recortar y extender en el segundo contorno, restricción entre contornos, revolución y corte por región, máximo de 128 vértices.
+
+Documentos anteriores: los 46 de `examples/` y `tests/referencias/` dan los mismos cuerpos, volúmenes y dimensiones (6 decimales) que `main` `d98080e`.
+
+### Fallos, por gravedad
+
+Regresiones en `tests/ContourRegressionChecks.swift`.
+
+**F1 · Alta. El paso de una región borrada acaba construyendo otra.** La región del contorno principal se identifica por una constante, que hereda cualquier contorno que pase a ser principal.
+1. Boceto con dos cuadrados: A (principal, 10 × 10) y B (30 × 10). Extruye A y B por separado.
+2. En el boceto, elimina el contorno A. El paso de A se detiene (correcto).
+3. En B, activa «Auxiliar» y desactívalo.
+4. El paso de A vuelve a funcionar y construye B (3000 mm³ en vez de 1000); el paso de B queda detenido.
+
+Variante: tras el paso 2, «Nuevo contorno» en cualquier sitio; el paso de A lo construye sin avisar.
+
+**F2 · Alta. El asistente puede reescribir un boceto con contornos o construcción y aplicar otra geometría.** Si envía tantos puntos como vértices hay, se reparten por posición entre los contornos anteriores; `keepsContours` no puede fallar entonces.
+1. Cuadrado 40 × 40 con un eje auxiliar (6 vértices).
+2. Pide cambiar el perfil por un hexágono (`create_polygon` con `resultRef` del boceto y 6 puntos).
+3. Se acepta: contorno de 4 puntos (los 4 primeros del hexágono) y un «eje» con los otros 2. La extrusión pasa de 16 000 a otra pieza sin error.
+
+Con un contorno interior, un octógono se convierte en dos cuadriláteros. El contexto del chat tampoco indica qué puntos son de cada contorno.
+
+**F3 · Media. El barrido ignora en silencio los contornos adicionales.**
+1. Perfil libre con dos cuadrados separados.
+2. «Barrido circular». Recorre solo el principal, sin aviso. La transición (loft) sí rechaza este perfil.
+
+### Observaciones (no bloquean)
+
+- El asistente no puede elegir región: `extrude` o `revolve` de un perfil con varias queda detenido.
+- A 128 vértices no se puede pasar un contorno cerrado a auxiliar (necesita un punto más).
+- El menú de transición ofrece perfiles con varios contornos que luego rechaza.
+- El mensaje de autointersección de un segundo contorno no dice cuál es.
+- El inspector reclasifica las regiones en cada redibujado, en el hilo principal (hasta 16 ms).
+- Quitar y volver a crear el contorno principal, o convertirlo ida y vuelta, depende del mismo identificador constante (F1).
+- `README.md` (fila 14.2) sigue dando por pendientes los contornos interiores arbitrarios.
+
+### Omitido
+
+Interfaz a mano (ratón, teclado, VoiceOver) y STEP en aplicación externa: pantalla bloqueada. El editor se revisó solo en código. Asistente con modelo real: usa la cuenta del usuario.
+
 ## Segunda validación · commit `1b1eac0`
 
 **Resultado: aprobada**, con pruebas obligatorias pendientes: `checkMetalSheet` (bloqueada) e interfaz a mano (omitida). Según la sección 13, la entrega no puede declararse cerrada hasta ejecutarlas.

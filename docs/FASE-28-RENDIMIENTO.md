@@ -1,5 +1,17 @@
 # Fase 28 · Rendimiento
 
+## 28-E2 (commit `fadd915`)
+
+Apple M5, macOS 27.2.1, `-O`, pantalla bloqueada. Comparación con `main` `d98080e`: extrusión de un polígono regular con 32 huecos, mediana de 11.
+
+| Vértices | `d98080e` | `fadd915` |
+|---|---|---|
+| 32 | 67 ms | 71 ms |
+| 64 | 84 ms | 91 ms |
+| 128 | 117 ms | 132 ms (+13 %) |
+
+Varios contornos: clasificar regiones tarda 3,5 ms (1 × 128 o 2 × 64 vértices), 6 ms (32 cuadrados) y 16 ms (128 vértices y 32 círculos); extruir esta última región, 68 ms. Marcos asíncronos: 0 fuera (app 122, helper 1012, pruebas 301). No medido: memoria, apertura, giro del visor y fluidez del editor.
+
 ## 28-E1 corregida (commit `1b1eac0`)
 
 Mismo equipo. El cálculo de rango pasa a Gram-Schmidt con pivote: corrige los grados y encarece el diagnóstico.
