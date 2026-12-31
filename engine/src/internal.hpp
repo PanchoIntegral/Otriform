@@ -35,6 +35,7 @@ using Faces = NCollection_IndexedDataMap<TopoDS_Shape, std::vector<FXOrigin>, To
 //   fx_cylinder, fx_hole         Start, End, Wall. Only the wall of a hole tool reaches the body
 //   fx_extrude, fx_ellipse, fx_extrude_polygon, fx_revolve, fx_relief
 //                                Start, End, Side + index of the point where the side begins, Hole + index of the opening
+//   fx_*_region                  Start, End, Side + index of the point among all loops in the order given, Hole + index of the bore
 //   fx_press                     Start, End. Its sides are generated from the pressed face and each neighbour
 //   fx_gear                      Start, End, Side + 6 * tooth + (0 root line, 1 flank, 2 tip, 3 flank, 4 root line, 5 root), Hole
 //   fx_loft                      Start, End, Side + 128 * side of the first profile + side of the last one
@@ -72,7 +73,9 @@ FXShape *cut(const FXShape &base, const TopoDS_Shape &tool, const Faces &faces);
 gp_Dir normal(int plane);
 gp_Pnt point(int plane, double u, double v, double d = 0);
 TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes);
-FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides = {});
+/// One validated region, its wires in the order given: first the loops and then the bores.
+TopoDS_Face regionFace(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes);
+FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides = {}, size_t loops = 1);
 void triangulate(const TopoDS_Shape &shape, double deflection);
 
 void name(Faces &faces, const TopoDS_Shape &face, const FXOrigin &origin); // Ignores what is not a face.
@@ -88,9 +91,10 @@ Faces followed(const Faces &before, BRepBuilderAPI_MakeShape &maker);
 /// Faces made from the faces, edges and vertices of `part` come from the faces of `body` around them.
 void nameGenerated(Faces &faces, BRepBuilderAPI_MakeShape &maker, const TopoDS_Shape &part, const TopoDS_Shape &body, const Faces &before);
 /// Roles of BRepSweep_Prism or BRepSweep_Revol: the Generated of a full revolution omits its flat faces.
-/// `sides` replaces the position of each edge in the outer wire.
+/// The first `loops` wires are contours: their edges are sides, numbered through all of them. The rest are openings.
+/// `sides` replaces that number.
 template<class Sweep>
-Faces swept(Sweep sweep, const TopoDS_Shape &profile, const std::vector<uint32_t> &sides = {});
+Faces swept(Sweep sweep, const TopoDS_Shape &profile, const std::vector<uint32_t> &sides = {}, size_t loops = 1);
 /// Side + stride * i + j for the face made by both edge i of `a` and edge j of `b`.
 void nameGrid(Faces &faces, BRepBuilderAPI_MakeShape &maker, const TopoDS_Wire &a, const TopoDS_Wire &b, uint32_t stride);
 std::vector<FXOrigin> origins(const TopoDS_Shape &shape, const Faces &faces);

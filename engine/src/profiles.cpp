@@ -17,6 +17,11 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <string>
 #include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -58,6 +63,94 @@ TopoDS_Wire profileWire(int plane, const FXPoint *points, size_t count, bool clo
     if (!wire.IsDone()) throw std::runtime_error("No se pudo cerrar el perfil");
     return wire.Wire();
 }
+
+TopoDS_Wire circleWire(int plane, const FXBore &bore, const gp_Dir &axis) {
+    dimension(bore.radius); coordinate(bore.u); coordinate(bore.v);
+    gp_Circ circle(gp_Ax2(point(plane,bore.u,bore.v),axis),bore.radius);
+    return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire();
+}
+
+FXShape *revolved(int plane, const TopoDS_Face &face, double degrees, size_t loops) {
+    Bnd_Box bounds;
+    BRepBndLib::AddOptimal(face,bounds,false,false);
+    double x,y,z,X,Y,Z;
+    bounds.Get(x,y,z,X,Y,Z);
+    if ((plane==2 ? y : x)<-1e-6) throw std::runtime_error("Dibuja el perfil a la derecha del eje V");
+    gp_Ax1 axis(gp::Origin(),plane==0 ? gp::DY() : gp::DZ());
+    BRepPrimAPI_MakeRevol maker(face,axis,degrees*std::numbers::pi/180);
+    return checked(maker.Shape(),swept(maker.Revol(),face,{},loops));
+}
+
+void angle(double degrees) {
+    if (!std::isfinite(degrees) || degrees<0.01 || degrees>360)
+        throw std::runtime_error("El ángulo debe estar entre 0.01 y 360 grados");
+}
+
+/// Loops and then bores, each as a face of its own, with the smallest one that contains it.
+struct Boundaries { std::vector<TopoDS_Face> faces; std::vector<int> parents; };
+
+Boundaries boundaries(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes) {
+    normal(plane);
+    if ((count && !loops) || (holes && !bores) || !(count || holes)) throw std::runtime_error("No hay ningún contorno");
+    if (holes>32) throw std::runtime_error("Máximo de 32 huecos");
+    size_t total = 0;
+    for (size_t i=0; i<count; ++i) {
+        if (!loops[i].points || loops[i].count<3 || loops[i].count>128)
+            throw std::runtime_error("El contorno " + std::to_string(i+1) + " está abierto o incompleto: necesita entre 3 y 128 vértices");
+        total += loops[i].count;
+    }
+    if (total>128) throw std::runtime_error("Máximo de 128 vértices entre todos los contornos");
+
+    Boundaries result;
+    std::vector<gp_Pnt> samples;
+    std::vector<double> areas;
+    std::vector<std::vector<std::pair<TopoDS_Shape,Bnd_Box>>> edges;
+    for (size_t i=0; i<count+holes; ++i) {
+        if (i<count) {
+            result.faces.push_back(polygonFace(plane,loops[i].points,loops[i].count,nullptr,0));
+            samples.push_back(point(plane,loops[i].points[0].u,loops[i].points[0].v));
+        } else {
+            const auto &bore = bores[i-count];
+            result.faces.push_back(BRepBuilderAPI_MakeFace(circleWire(plane,bore,normal(plane)),true).Face());
+            samples.push_back(point(plane,bore.u+bore.radius,bore.v));
+        }
+        GProp_GProps properties;
+        BRepGProp::SurfaceProperties(result.faces[i],properties);
+        areas.push_back(std::abs(properties.Mass()));
+        edges.emplace_back();
+        for (TopExp_Explorer it(result.faces[i],TopAbs_EDGE); it.More(); it.Next()) {
+            Bnd_Box box;
+            BRepBndLib::Add(it.Current(),box);
+            box.Enlarge(0.001);
+            edges[i].push_back({it.Current(),box});
+        }
+    }
+    const auto near = [](const auto &a, const auto &b) {
+        if (a.second.IsOut(b.second)) return false;
+        BRepExtrema_DistShapeShape distance(a.first,b.first);
+        if (!distance.IsDone()) throw std::runtime_error("No se pudieron comparar los contornos");
+        return distance.Value()<0.001;
+    };
+    for (size_t i=0; i<edges.size(); ++i) {
+        // Crossings are rejected by polygonFace; this finds a contour that touches itself.
+        const size_t n = edges[i].size();
+        for (size_t a=0; a<n; ++a) for (size_t b=a+2; b<n; ++b)
+            if (!(a==0 && b==n-1) && near(edges[i][a],edges[i][b]))
+                throw std::runtime_error("El contorno " + std::to_string(i+1) + " se cruza o se toca a sí mismo");
+        for (size_t j=0; j<i; ++j) for (const auto &a : edges[i]) for (const auto &b : edges[j])
+            if (near(a,b)) throw std::runtime_error("Los contornos " + std::to_string(j+1) + " y " + std::to_string(i+1) +
+                                                    " se cruzan, se tocan o coinciden");
+    }
+    for (size_t i=0; i<edges.size(); ++i) {
+        int parent = -1;
+        for (size_t j=0; j<edges.size(); ++j)
+            if (j!=i && (parent<0 || areas[j]<areas[parent]) &&
+                BRepClass_FaceClassifier(result.faces[j],samples[i],1e-7).State()==TopAbs_IN)
+                parent = static_cast<int>(j);
+        result.parents.push_back(parent);
+    }
+    return result;
+}
 }
 
 namespace otriform {
@@ -70,27 +163,44 @@ TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FX
     auto axis = BRepAdaptor_Surface(face.Face()).Plane().Axis().Direction();
     BRepBuilderAPI_MakeFace ring(face.Face());
     for (size_t i=0; i<holes; ++i) {
-        auto bore = bores[i];
-        dimension(bore.radius); coordinate(bore.u); coordinate(bore.v);
         for (size_t j=0; j<i; ++j)
-            if (std::hypot(bores[j].u-bore.u,bores[j].v-bore.v) <= bore.radius+bores[j].radius)
+            if (std::hypot(bores[j].u-bores[i].u,bores[j].v-bores[i].v) <= bores[i].radius+bores[j].radius)
                 throw std::runtime_error("Los huecos no pueden tocarse ni solaparse");
-        auto center = point(plane,bore.u,bore.v);
-        gp_Circ circle(gp_Ax2(center,axis.Reversed()),bore.radius);
-        auto inner = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire();
-        ring.Add(inner);
+        ring.Add(circleWire(plane,bores[i],axis.Reversed()));
     }
     if (!ring.IsDone() || !BRepCheck_Analyzer(ring.Face()).IsValid())
         throw std::runtime_error("El hueco debe quedar dentro del perfil sin tocar el borde");
     return ring.Face();
 }
 
-FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides) {
+TopoDS_Face regionFace(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes) {
+    const auto all = boundaries(plane,loops,count,bores,holes);
+    if (all.parents[0]!=-1) throw std::runtime_error("El primer contorno debe ser el borde exterior de la región");
+    for (size_t i=1; i<all.parents.size(); ++i) {
+        if (all.parents[i]<0) throw std::runtime_error("El contorno " + std::to_string(i+1) + " queda fuera del borde exterior");
+        if (all.parents[i]) throw std::runtime_error("El contorno " + std::to_string(i+1) + " está dentro de un hueco: es otra región");
+    }
+    const auto axis = BRepAdaptor_Surface(all.faces[0]).Plane().Axis().Direction();
+    if (all.faces.size()==1) return all.faces[0];
+    BRepBuilderAPI_MakeFace ring(all.faces[0]);
+    for (size_t i=1; i<all.faces.size(); ++i) {
+        if (i>=count) { ring.Add(circleWire(plane,bores[i-count],axis.Reversed())); continue; }
+        // Each contour face turns with its own wire; a hole has to turn against the boundary.
+        auto wire = BRepTools::OuterWire(all.faces[i]);
+        if (BRepAdaptor_Surface(all.faces[i]).Plane().Axis().Direction().Dot(axis)>0) wire.Reverse();
+        ring.Add(wire);
+    }
+    if (!ring.IsDone() || !BRepCheck_Analyzer(ring.Face()).IsValid())
+        throw std::runtime_error("No se pudo formar la región con estos contornos");
+    return ring.Face();
+}
+
+FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides, size_t loops) {
     dimension(height);
     gp_Vec displacement(normal(plane));
     displacement *= height;
     BRepPrimAPI_MakePrism maker(face, displacement);
-    return checked(maker.Shape(), swept(maker.Prism(), face, sides));
+    return checked(maker.Shape(), swept(maker.Prism(), face, sides, loops));
 }
 } // namespace otriform
 
@@ -144,17 +254,35 @@ FXShape *fx_extrude(int plane, int circle, double u, double v,
 
 FXShape *fx_revolve(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes, double degrees, FXError *error) {
     return guarded(error,[&] {
-        if (!std::isfinite(degrees) || degrees<0.01 || degrees>360)
-            throw std::runtime_error("El ángulo debe estar entre 0.01 y 360 grados");
-        auto face = polygonFace(plane, points, count, bores, holes);
-        Bnd_Box bounds;
-        BRepBndLib::AddOptimal(face,bounds,false,false);
-        double x,y,z,X,Y,Z;
-        bounds.Get(x,y,z,X,Y,Z);
-        if ((plane==2 ? y : x)<-1e-6) throw std::runtime_error("Dibuja el perfil a la derecha del eje V");
-        gp_Ax1 axis(gp::Origin(),plane==0 ? gp::DY() : gp::DZ());
-        BRepPrimAPI_MakeRevol maker(face,axis,degrees*std::numbers::pi/180);
-        return checked(maker.Shape(),swept(maker.Revol(),face));
+        angle(degrees);
+        return revolved(plane,polygonFace(plane, points, count, bores, holes),degrees,1);
+    });
+}
+
+int fx_regions(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, int *parents, FXError *error) {
+    return guarded(error,[&] {
+        if (!parents) throw std::runtime_error("Falta el resultado");
+        const auto all = boundaries(plane,loops,count,bores,holes);
+        std::copy(all.parents.begin(),all.parents.end(),parents);
+        return 1;
+    });
+}
+
+int fx_validate_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, FXError *error) {
+    return guarded(error,[&] {
+        regionFace(plane,loops,count,bores,holes);
+        return 1;
+    });
+}
+
+FXShape *fx_extrude_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double height, FXError *error) {
+    return guarded(error,[&] { return prism(regionFace(plane,loops,count,bores,holes),plane,height,{},count); });
+}
+
+FXShape *fx_revolve_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double degrees, FXError *error) {
+    return guarded(error,[&] {
+        angle(degrees);
+        return revolved(plane,regionFace(plane,loops,count,bores,holes),degrees,count);
     });
 }
 
