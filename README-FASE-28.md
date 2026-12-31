@@ -53,11 +53,11 @@ Los especialistas rotarán según las necesidades de cada entrega. QA nunca ser�
 | ID | Tarea | Agente | Dependencia | Estado |
 |---|---|---|---|---|
 | 28.00 | Auditoría y contratos de arquitectura | ORQ | 27-E1 | 🟢 |
-| 28.01 | Pruebas de referencia del solucionador | QA | 28.00 | 🔵 |
-| 28.02 | Solucionador simultáneo | C | 28.00 | 🔵 |
-| 28.03 | Modelo de restricciones y persistencia | B | 28.00 | 🔵 |
-| 28.04 | Diagnóstico y edición interactiva | K | 28.02–03 | ⬜ |
-| 28.05 | Validación de restricciones | QA | 28.04 | ⬜ |
+| 28.01 | Pruebas de referencia del solucionador | QA | 28.00 | 🟢 |
+| 28.02 | Solucionador simultáneo | C | 28.00 | 🟢 |
+| 28.03 | Modelo de restricciones y persistencia | B | 28.00 | 🟢 |
+| 28.04 | Diagnóstico y edición interactiva | K | 28.02–03 | 🟢 |
+| 28.05 | Validación de restricciones | QA | 28.04 | 🟣 |
 | 28.06 | Geometría de construcción | C | 28.05 | ⬜ |
 | 28.07 | Motor de múltiples contornos | A | 28.05 | ⬜ |
 | 28.08 | Editor de contornos y regiones | K | 28.06–07 | ⬜ |
@@ -784,3 +784,4 @@ El centro de un círculo sirve como punto.
 |---|---|---|---|---|
 | 31/12/2026 | `f0e6160` | 28.00 | Línea base aprobada | 28.01 a 28.03 |
 | 31/12/2026 | `749ad2c` | 28.01 a 28.03 integradas; se conservan reglas antiguas en reescrituras del asistente y el arrastre va al punto más cercano | Motor 2/2 y batería completa salvo `checkMetalSheet` (vista Metal vacía, falla igual en la base: probable pantalla bloqueada). Sin `OTRIFORM_TEST_CODEX` | 28.04 |
+| 31/12/2026 | `1b1eac0` | QA devolvió E1 (F1–F6), corregidos, y la aprobó en la segunda validación (`62c561a`) | Todo salvo `checkMetalSheet` (pantalla bloqueada). Interfaz a mano, teclado y VoiceOver omitidos: **E1 no está cerrada** | 28.06 y 28.07. Observaciones abiertas en `docs/FASE-28-QA.md` |

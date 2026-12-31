@@ -51,7 +51,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 
 | Fase | Agentes principales | Depende de | Estado |
 |---|---|---|---|
-| 28 Sketcher profesional | C, K, B | 27-E1 | ⬜ |
+| 28 Sketcher profesional | C, K, B | 27-E1 | 🟡 [Plan](README-FASE-28.md) |
 | 29 Modelado avanzado de sólidos | A, D, K | 27-E1. Las curvas 3D esperan a la 28 | ⬜ |
 | 30 Ensamblajes profesionales | E, B, M | 27-E2 | ⬜ |
 | 31 Planos de fabricación | F, K, B | 27-E1. La lista de materiales espera a la 30 | ⬜ |
