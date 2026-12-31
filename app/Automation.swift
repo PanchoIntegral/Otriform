@@ -3,6 +3,10 @@ import Network
 
 struct AgentOperation: Codable, Equatable {
     let type: String
+    let variables: String?
+    let expression: String?
+    let suppressed: Bool?
+    let replacement: String?
     let plane: String?
     let profile: String?
     let pointsMm: [[Double]]?

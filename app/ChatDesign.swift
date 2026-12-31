@@ -28,6 +28,7 @@ enum ChatDesign {
     - Los adjuntos son la referencia del diseño. En un plano, usa las cotas escritas y sus unidades. En una foto o un boceto sin cotas, conserva forma y proporciones, supón un tamaño razonable y dilo.
 
     Cómo diseñar
+    - Si un paso tiene stopReason ambiguous o lost, explica el problema, pide la selección en el visor y devuelve operations vacía hasta que el usuario identifique la referencia.
     - Las propuestas se calculan sobre el estado CAD del último mensaje. Lo propuesto y no aplicado no existe. Para corregirlo, envía de nuevo la propuesta completa.
     - Descompón el objeto en volúmenes sencillos y combínalos. Usa un perfil con arcos y extrusión para siluetas, revolve para lo redondo, loft para lo que cambia de sección, sweep para tubos y asas, y patrones para lo que se repite.
     - Deja las piezas móviles o desmontables como cuerpos separados en su posición de montaje, con holgura de 0.2 a 0.4 mm. Une lo que sea una sola pieza.
@@ -157,6 +158,9 @@ private struct ChatContext: Encodable {
         let title: String
         let name: String?
         let parameters: [String: Double]
+        let formulas: [String: String]?
+        let suppressedBy: UUID?
+        let stopReason: String?
         let inputs: [UUID]
         let plane: String?
         let faceNumber: UInt32?
@@ -183,6 +187,9 @@ private struct ChatContext: Encodable {
         let edgeNumber: UInt32?
     }
     var units = "mm"
+    let revision: Int
+    let variables: String?
+    let configurations: PartConfigurations?
     let features: [Item]
     let bodies: [Solid]
     let selection: Selection
@@ -205,6 +212,16 @@ private func extents(_ points: [FXVertex], offset: UInt32, limit: Int) -> [Strin
     })
 }
 
+extension StepStop {
+    var agentReason: String {
+        switch cause {
+        case .ambiguous: "ambiguous"
+        case .lost: "lost"
+        case .dependency: "dependency"
+        }
+    }
+}
+
 extension Workspace {
     var chatContext: String {
         // shortcut: only the first 12 bodies and the selected one list faces and edges, raise it if large assemblies need more
@@ -212,11 +229,13 @@ extension Workspace {
         let components = project.components, originals = project.originals
         let pieces = Dictionary(grouping: bodies, by: { originals[$0.id] }).mapValues(\.count)
         let context = ChatContext(
+            revision: revision, variables: project.variables, configurations: project.configurations,
             features: project.features.map {
                 let view = $0.agentView
                 var profile: PolygonSketch?
                 if case .polygon(let sketch) = $0.operation { profile = sketch }
                 return .init(id: view.id, title: view.title, name: view.name, parameters: view.parameters,
+                             formulas: $0.formulas, suppressedBy: suppressedBy[$0.id], stopReason: stops[$0.id]?.agentReason,
                              inputs: $0.operation.inputs, plane: $0.operation.plane?.title, faceNumber: profile?.support?.face,
                              pointsMm: profile?.vertices.map { [rounded($0.position.x), rounded($0.position.y)] },
                              arcsDegrees: profile?.vertices.map { $0.arcDegrees ?? 0 },

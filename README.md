@@ -8,6 +8,8 @@ CAD mecánico local para macOS en Apple Silicon. SwiftUI y MetalKit presentan el
 
 [Qué funciona, qué falta y qué sigue](README-ESTADO.md) · Resumen del proyecto.
 
+[Propuesta de desarrollo para una IA](README-DESARROLLO-IA.md) · Instrucción de inicio, primera entrega y ruta hasta CATIA V5.
+
 [Plan maestro de integración](README-INTEGRACION.md) · Fases 27 a 35, tablero de progreso, encargos y pruebas.
 
 [Guía anterior de desarrollo con varios agentes](README-AGENTES.md) · Historial de las fases 21 a 26.
@@ -51,7 +53,7 @@ La numeración sigue el plan de implementación de Otriform, que adelantó la pl
 | **24. Superficies** | Vista previa de una superficie B-spline con pesos iguales sobre una red de 2 a 16 puntos por lado, con alturas editables. | Pesos y separación editables, y guardar la superficie o convertirla en sólido. |
 | **25. Análisis** | Material por pieza con densidad y módulo de Young, masa, centro de masa y tracción axial. Barras 1D por elementos finitos con apoyos, cargas nodales, reacciones y referencia analítica. | Mallado y análisis 3D, sección variable y apoyos intermedios. |
 | **26. CAM** | Simulación local del fresado exterior del desarrollo de una chapa: aproximación, bajada, corte y retirada. | Contornos cóncavos, varias pasadas, posprocesador de máquina y validación física. |
-| **27. Motor paramétrico** | El historial conserva las referencias de caras y aristas. Al editar, se vuelven a calcular los pasos afectados y se reutilizan los resultados disponibles. | Suprimir y reordenar pasos, variables, configuraciones e integración con el asistente. |
+| **27. Motor paramétrico** | El historial conserva las referencias de caras y aristas. Permite reordenar y suprimir pasos, usar fórmulas y guardar configuraciones. Solo recalcula los pasos afectados. | Validar la fase completa, incluidas las pruebas manuales. |
 
 ### Orden del trabajo pendiente
 
@@ -116,6 +118,52 @@ Abre la carpeta raíz de Otriform. CMake genera `build/engine/compile_commands.j
 Para repetirlo con boceto, crea un **Rectángulo** o **Círculo**. Define el plano y las dimensiones. Puedes colocar la esquina del rectángulo o el centro del círculo con un clic en la cuadrícula. Desactiva **Ajustar a la cuadrícula** para colocar el punto libremente o escribe sus coordenadas exactas en el inspector. Aplica el boceto y elige **Extruir → Previsualizar** para comprobar el resultado antes de aplicarlo. Usa **Vista → Cuadrícula y ejes** para controlar la referencia 3D.
 
 Abrir y guardar utiliza un documento JSON versionado, con B-Rep incorporado para sólidos importados. El historial se regenera desde el documento al abrirlo.
+
+## Editar el historial
+
+En **Historial**, haz clic derecho sobre un paso. Si forma parte de un grupo, despliega primero el grupo.
+
+- **Suprimir** conserva el paso y deja de calcularlo. Si hay pasos que dependen de él, revisa la lista antes de confirmar. Las demás piezas siguen activas.
+- **Reactivar** recupera el paso y los que dependían de él. Los que suprimiste por separado se mantienen inactivos. Si un paso depende de otro suprimido, usa **Ir a** para localizar el origen.
+- **Subir un paso** y **Bajar un paso** cambian el orden de cálculo. Si intentas colocar una operación antes de su boceto o su pieza base, se conserva el orden anterior y se indica la dependencia.
+
+Usa ⌘Z para deshacer una acción y ⇧⌘Z para rehacerla. El documento se guarda en versión 11 para conservar las configuraciones, las supresiones y las fórmulas. Otriform abre documentos anteriores. Si necesitas seguir usando una versión anterior de la aplicación, conserva una copia del original.
+
+## Variables y ecuaciones
+
+1. Abre **Crear → Variables del documento** antes de empezar una operación. Escribe una definición por línea y pulsa **Aplicar**.
+
+   ```text
+   ancho = 60 mm
+   largo = ancho / 1,5
+   espesor = 10 mm
+   giro = 45°
+   ```
+
+2. En **Crear → Caja**, escribe `ancho`, `largo` y `espesor` en Ancho X, Largo Y y Altura Z. El inspector muestra el resultado de cada fórmula. Pulsa **Aplicar**.
+3. Vuelve al editor de variables y cambia la primera línea a `ancho = 90 mm`. La caja pasa de 60 × 40 × 10 a 90 × 60 × 10 mm. Deshaz el cambio con ⌘Z.
+4. Puedes escribir una expresión directamente en una medida, por ejemplo `ancho / 2 + 3 mm`. Sustituye la expresión por un número y aplica para dejar esa medida fija.
+
+Usa nombres que empiecen con una letra. Se admiten coma y punto decimal, paréntesis, `+ - * /`, `− × ÷`, `pi`, `abs`, `sqrt`, `sin`, `cos` y `tan`. Las funciones trigonométricas usan grados. Los números sin unidad toman la unidad de destino al asignarlos a un campo. Para sumar o restar, ambos términos deben tener la misma unidad. Puedes multiplicar por un número sin unidad y dividir dos medidas iguales en unidad para obtener una proporción.
+
+El editor acepta hasta 128 variables por documento, 512 bytes por expresión y 24 niveles de paréntesis. Si una variable sigue en uso, cambia primero las medidas que la mencionan antes de eliminarla. Si la edición falla, se conserva la última geometría válida.
+
+Las fórmulas se introducen en medidas continuas del inspector, incluidos bocetos simples, extrusiones, perforaciones, patrones, giros y componentes mecánicos. Los recuentos enteros, los perfiles libres y el editor de chapa conservan sus controles numéricos. Para aplicar una fórmula a todas las copias enlazadas, edita la pieza original.
+
+## Configuraciones de pieza
+
+Abre [Placa-configurable.otriform](examples/Placa-configurable.otriform) y entra en **Crear → Configuraciones de pieza**. Pulsa **Activar** junto a **90 mm maciza** y cierra el panel. La placa cambia de ancho y desaparece el agujero. Vuelve a **60 mm perforada** para recuperarlo.
+
+Para crear variantes propias, vincula primero las cotas a variables como en el ejemplo anterior.
+
+1. Abre **Crear → Configuraciones de pieza**, escribe el nombre de la primera variante y pulsa **Nombrar actual**.
+2. Escribe otro nombre y pulsa **Duplicar y activar**. Cierra el panel.
+3. Cambia las medidas en **Crear → Variables del documento** o suprime pasos en **Historial**. Estos cambios solo afectan a la configuración activa.
+4. Guarda el documento. Al abrirlo de nuevo, la última configuración activa se recupera con sus medidas. El título de la ventana, el menú **Exportar** y el nombre de archivo sugerido indican la variante activa.
+
+Las variantes comparten las operaciones, su orden, las fórmulas, los nombres y los materiales. Una cota fija se modifica en todas ellas. Para añadir una fórmula compartida, define sus variables en cada configuración. Para omitir un paso en una sola variante, usa **Suprimir**. Eliminar un paso lo quita de todas.
+
+El documento admite hasta 128 configuraciones. Puedes renombrar la activa y eliminar variantes. Para eliminar la activa debes elegir su reemplazo. La última se conserva. Al cerrar el panel, ⌘Z deshace el último cambio.
 
 ## Intercambio con CATIA V5
 
@@ -223,7 +271,9 @@ Pulsa **Asistente** y conecta tus cuentas en los ajustes del chat. Después, el 
 
 Prueba «Crea una placa de 80 × 50 × 10 mm con cuatro agujeros», responde a las medidas que falten y revisa el resultado en el visor. **Aplicar** añade todas las operaciones y `⌘Z` las deshace juntas. Cada propuesta caduca a los dos minutos y se descarta si cambia la pieza. Solo puede haber una propuesta pendiente, sea del chat o de MCP.
 
-Las conversaciones se guardan en este Mac, en `~/Library/Application Support/Otriform/Chats`, y aparecen en la portada del chat y en el botón del reloj. Ahí puedes buscarlas, retomarlas o eliminarlas. Al cambiar de documento empieza una nueva. Si retomas una con otra pieza abierta, el asistente trabaja sobre la pieza actual. Antes del primer envío a cada proveedor externo, Otriform pide confirmación. Envía los mensajes, las operaciones, las medidas y la selección. No envía el archivo ni su nombre.
+En una placa nueva, prueba «Define ancho = 60 mm y vincula el ancho de la placa a esa variable. Guarda la configuración Normal, crea Grande y cambia el ancho a 90 mm en Grande». Después pide «Activa Normal». La vista previa muestra también los cambios de configuración y los pasos que quedan inactivos al suprimir otro. Si una referencia es ambigua, selecciona la cara o arista en el visor antes de repetir la petición.
+
+Las conversaciones se guardan en este Mac, en `~/Library/Application Support/Otriform/Chats`, y aparecen en la portada del chat y en el botón del reloj. Ahí puedes buscarlas, retomarlas o eliminarlas. Al cambiar de documento empieza una nueva. Si retomas una con otra pieza abierta, el asistente trabaja sobre la pieza actual. Antes del primer envío a cada proveedor externo, Otriform pide confirmación. Envía los mensajes, las operaciones, las medidas, la selección, las variables, las fórmulas y las configuraciones. No envía el archivo ni su nombre.
 
 Para dar una referencia, pulsa **+**, arrastra archivos al chat o pega una imagen con `⌘V`. Admite imágenes, PDF y archivos de texto, hasta diez por mensaje; cada página de un PDF cuenta como una imagen. Otriform reduce las imágenes a 2000 píxeles, les quita los metadatos y pide otra confirmación la primera vez que envía adjuntos a un proveedor. El asistente recibe el contenido y el nombre del archivo, no su ubicación ni acceso a tus carpetas. Los adjuntos se guardan con la conversación. Apple Intelligence no los lee. Los archivos STEP se abren con **Archivo → Importar STEP**.
 
@@ -261,6 +311,13 @@ La sesión autoriza el documento activo durante un máximo de 30 minutos y 200 l
 Con un cliente conectado, prueba «Crea una placa de 80 × 50 × 10 mm con cuatro agujeros pasantes Ø6 mm, con los centros a 10 mm de los bordes». El volumen esperado es 38 869.03 mm³. La prueba con Codex usa las operaciones de `tests/plate.json`. También admite `transform`, con desplazamientos `dxMm`, `dyMm`, `dzMm`, eje `axis` (X, Y o Z), giro `degrees` y opción `copy`. Las operaciones `union`, `intersect` y `subtract` reciben `target` y `tool`.
 
 Para los detalles, consulta `get_document_summary` después de seleccionar en Otriform. Usa `selectedBodyId` como `target`. En `fillet` (`radiusMm`) y `chamfer` (`distanceMm`) indica solo uno entre `edgeNumber`, `faceNumber` o `allEdges: true`. En `shell` indica `faceNumber` y `thicknessMm`. Los números empiezan en 1.
+
+Consulta `list_features` para obtener el estado del historial y usa su revisión como `baseRevision`. Si cambia, vuelve a consultar el documento antes de usar números de cara o arista.
+
+- `set_variables` sustituye la tabla completa de la configuración activa. Incluye las variables que quieras conservar en `variables`, una por línea.
+- `set_formula` vincula una medida del paso `target` mediante `parameter` y `expression`. Una expresión vacía conserva el valor actual y quita el vínculo. Las fórmulas se comparten entre configuraciones.
+- `set_suppressed` suprime el paso `target` con `suppressed: true` y lo reactiva con `false`.
+- `create_configuration` crea y activa una copia, `activate_configuration` cambia de variante y `rename_configuration` renombra la activa. Las tres reciben `name`. Para `delete_configuration`, indica el nombre que vas a eliminar y en `replacement` la variante que se activará si eliminas la actual. Usa una cadena vacía si eliminas otra.
 
 ## Verificación
 

@@ -167,6 +167,9 @@ struct Feature: Codable, Identifiable {
     var batch: Batch?
     /// Path in the component tree, such as «Dron/Motores». Without one, a body belongs where its base did.
     var component: String?
+    /// Only explicit suppression is saved. Older documents omit the field.
+    var suppressed: Bool?
+    var formulas: [String: String]?
     var title: String { name ?? kind }
     var kind: String {
         switch operation {
@@ -203,11 +206,13 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 8 // 8 adds references to faces and edges, which older builds would ignore without a warning
+    static let currentVersion = 11 // Older builds would discard inactive configurations on save.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
     var features: [Feature] = []
+    var variables: String?
+    var configurations: PartConfigurations?
 
     /// Where each feature belongs, in one pass: a base always comes before what is built on it.
     var components: [UUID: String] {
@@ -560,6 +565,8 @@ enum Kernel {
         guard (1...Project.currentVersion).contains(project.schemaVersion), project.units == "mm", project.features.count <= 512 else {
             throw CADFailure.message("Versión, unidades o cantidad de operaciones incompatibles.")
         }
+        try project.configurations?.validate(steps: Set(project.features.map(\.id)))
+        try project.resolveFormulas()
         let graph = StepGraph(project)
         try graph.check(project.features)
         let inQueue = DispatchQueue.getSpecific(key: here) != nil, last = inQueue && !anew ? kept : nil
@@ -590,6 +597,7 @@ enum Kernel {
             do {
                 guard seen.insert(feature.id).inserted else { throw CADFailure.message("Identificador duplicado.") }
                 try feature.material?.validate()
+                if graph.suppressedBy[feature.id] != nil { continue }
                 let roots = feature.operation.inputs.compactMap { id in
                     stops[id].map { if case .dependency(let first) = $0.cause { first } else { id } }
                 }
@@ -905,11 +913,18 @@ enum Kernel {
     /// `shown` is the project being changed. Fails if a step that it does not have stops, or one of those in `needed`.
     static func regenerate(_ project: Project, from shown: Project? = nil, needed: Set<UUID> = []) throws
         -> (project: Project, bodies: [Body], stops: [UUID: StepStop]) {
-        if let shown { try project.checkNumbers(since: shown) }
+        if let shown {
+            try project.checkNumbers(since: shown)
+            try project.checkSharedFormulas(since: shown)
+        }
         let evaluated = try evaluate(project)
         if let shown {
             let old = Set(shown.features.map(\.id))
+            let inactive = project.features.contains { $0.suppressed == true } ? StepGraph(project).suppressedBy : [:]
             for feature in project.features where needed.contains(feature.id) || !old.contains(feature.id) {
+                if feature.suppressed != true, let id = inactive[feature.id], let cause = project.features.first(where: { $0.id == id }) {
+                    throw CADFailure.message("Reactiva «\(cause.title)» antes de usar este paso.")
+                }
                 if let stop = evaluated.stops[feature.id] { throw CADFailure.message("\(feature.title) · \(stop.message)") }
             }
         }

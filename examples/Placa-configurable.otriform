@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 11,
+  "documentId": "2D96FBE4-6DA7-4F77-8E07-9B71BC94E5C0",
+  "units": "mm",
+  "variables": "ancho = 60 mm",
+  "configurations": {
+    "active": "60 mm perforada",
+    "others": [
+      {
+        "name": "90 mm maciza",
+        "variables": "ancho = 90 mm",
+        "suppressed": [
+          "6FE38944-140A-438F-8923-7D540AD2F2B8"
+        ]
+      }
+    ]
+  },
+  "features": [
+    {
+      "id": "19D5E2BB-5A73-4898-9968-5B5828F8148E",
+      "name": "Placa",
+      "material": {
+        "name": "Acero",
+        "density": 7.85
+      },
+      "operation": {
+        "box": {
+          "_0": 60,
+          "_1": 40,
+          "_2": 10
+        }
+      },
+      "formulas": {
+        "width": "ancho"
+      }
+    },
+    {
+      "id": "6FE38944-140A-438F-8923-7D540AD2F2B8",
+      "name": "Perforación central",
+      "operation": {
+        "hole": {
+          "_0": "19D5E2BB-5A73-4898-9968-5B5828F8148E",
+          "_1": 0,
+          "_2": 30,
+          "_3": 20,
+          "_4": 8
+        }
+      },
+      "formulas": {
+        "u": "ancho / 2"
+      }
+    }
+  ]
+}

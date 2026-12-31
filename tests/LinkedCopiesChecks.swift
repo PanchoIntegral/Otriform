@@ -54,6 +54,9 @@ private func checkLinking() throws {
     let around = copy(base.id, degrees: 90, pivot: [-40, -40, 0]), reflected = Feature(operation: .mirror(base.id, .yz, -30))
     let all = [box, base, a, b, c, around, reflected]
     let hole = Feature(operation: .hole(base.id, .xy, 22, 12, 4))
+    var suppressedCopy = c
+    suppressedCopy.suppressed = true
+    try linked([box, base, a, suppressedCopy], hole, equal: 2)
     let project = try linked(all, hole, equal: 6)
     precondition(project.features.count == 8 && project.features.map(\.id) == [box, base, hole, a, b, c, around, reflected].map(\.id))
     precondition(project.components[around.id] == "Dron/Motores")

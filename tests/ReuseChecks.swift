@@ -51,6 +51,23 @@ private func failure(_ action: () throws -> Void) -> String? {
 
 func checkReuse() throws {
     Kernel.forget()
+    var chainProject = try same(Project(features: chain(12))).project
+    let initial = chainProject
+    chainProject.features[5].suppressed = true
+    let inactive = Array(initial.features.dropFirst(5).map(\.id))
+    expect(chainProject.affected(since: initial) == inactive)
+    expect(Set(StepGraph(chainProject).suppressedBy.keys) == Set(inactive))
+    try expect(same(chainProject).made.isEmpty)
+    let restored = try same(initial)
+    expect(restored.made == inactive)
+    let reference = initial.features[9].operation.selection?.edgeReference
+    expect(reference != nil && restored.project.features[9].operation.selection?.edgeReference == reference)
+    let driven = Feature(operation: .box(1, 1, 10), formulas: ["width": "ancho", "length": "ancho / 1,5"])
+    let independent = Feature(operation: .box(10, 10, 10))
+    var parametric = try same(Project(features: [driven, independent], variables: "ancho = 60")).project
+    parametric.variables = "ancho = 90"
+    let resized = try same(parametric)
+    expect(resized.made == [driven.id] && resized.project.features[0].operation == .box(90, 60, 10))
     try checkChain()
     try checkMissingDependency()
     try checkRefused()

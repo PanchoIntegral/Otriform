@@ -222,6 +222,13 @@ private func twinTurn() async throws -> Bench {
     }
     let drilled = 16000 * Double.pi - 8 * sum * .pi / 2 / Double(n) / 3
     try await bench.edit("giro de 180°", turn, [[drilled]], stops: [border.id: .ambiguous]) { $0.operation = .transform(cylinder, Placement(degrees: 180)) }
+    precondition(bench.store.chatContext.contains("ambiguous"))
+    let json = #"[{"type":"fillet","resultRef":"\#(border.id)","target":"\#(bench.store.bodies[0].id)","edgeNumber":4,"radiusMm":1}]"#
+    let repair = try JSONDecoder().decode([AgentOperation].self, from: Data(json.utf8))
+    do {
+        _ = try await bench.store.proposeChat(repair, from: bench.store.chatSnapshot)
+        preconditionFailure("Ambiguous edge chosen without user selection")
+    } catch { precondition(error.localizedDescription.contains("ambigua") && !bench.store.hasProposal) }
     try await bench.edit("de vuelta a 0°", turn, [[rounded]]) { $0.operation = .transform(cylinder, Placement()) }
     return bench
 }

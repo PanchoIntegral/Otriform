@@ -336,8 +336,8 @@ private func checkSharedContext() async throws {
     store.save(to: file)
     try await settle()
     var saved = try JSONDecoder().decode(Project.self, from: Data(contentsOf: file))
-    try expect(saved.schemaVersion == 8 && saved.features.last!.operation == step.operation)
+    try expect(saved.schemaVersion == Project.currentVersion && saved.features.last!.operation == step.operation)
     // A document of a later version is refused, as version 7 does with this one.
-    saved.schemaVersion = 9
+    saved.schemaVersion = Project.currentVersion + 1
     try stops("Versión") { try Kernel.regenerate(saved) }
 }

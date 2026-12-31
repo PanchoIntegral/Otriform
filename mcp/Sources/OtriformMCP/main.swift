@@ -4,7 +4,7 @@ import Network
 
 let server = Server(name: "otriform", version: "0.1.0", instructions: """
     Otriform es un CAD paramétrico. Diseña con propose_design a partir de get_document_summary, cuyo campo state describe \
-    operaciones, cuerpos, caras, aristas y selección. El usuario aprueba cada propuesta en Otriform.
+    operaciones, variables, configuraciones, pasos detenidos, cuerpos, caras, aristas y selección. El usuario aprueba cada propuesta en Otriform.
 
     \(OperationCatalog.guide)
     """)
@@ -55,7 +55,7 @@ func register(_ name: String, _ description: String, _ fields: [String: Value], 
     }
 }
 await register("get_document_summary", "Resume el documento autorizado y proporciona su ID y revisión.", document, optional: true)
-await register("list_features", "Lista las operaciones y sus parámetros en milímetros.", document)
+await register("list_features", "Lista operaciones y parámetros. Consulta state para fórmulas, configuraciones y referencias perdidas.", document)
 await register("get_measurements", "Devuelve dimensiones y volumen calculados por OCCT.", body)
 await register("validate_geometry", "Devuelve la validación del cuerpo calculada por el motor.", body)
 await register("propose_design", "Previsualiza un lote de operaciones CAD en milímetros. Sigue la guía del servidor. Si falla, corrige la causa y envía el lote completo con otro requestId. La aprobación ocurre en Otriform.",

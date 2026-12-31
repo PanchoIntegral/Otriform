@@ -376,7 +376,7 @@ struct PartsSheet: View {
                 Button("Exportar lista CSV…") {
                     let panel = NSSavePanel()
                     panel.allowedContentTypes = [.commaSeparatedText]
-                    panel.nameFieldStringValue = "Componentes.csv"
+                    panel.nameFieldStringValue = "Componentes\(report.project.configurationSuffix).csv"
                     guard panel.runModal() == .OK, let url = panel.url else { return }
                     do { try report.csv(density:rho).write(to:url,options:.atomic) }
                     catch { issue = error.localizedDescription }

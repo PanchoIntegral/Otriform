@@ -127,9 +127,12 @@ extension Project {
         }
         let graph = StepGraph(self)
         var consumers: [UUID: [Feature]] = [:]
-        for feature in features where feature.id != id { for body in graph.consumed[feature.id]! { consumers[body, default: []].append(feature) } }
+        let active = features.filter { graph.suppressedBy[$0.id] == nil }
+        for feature in active where feature.id != id {
+            for body in graph.consumed[feature.id]! { consumers[body, default: []].append(feature) }
+        }
         func path(_ body: UUID) -> [UUID] { Array(sequence(first: body) { old[$0]?.operation.repeated }) }
-        let pieces = features.filter { roots[$0.id] == roots[piece] && consumers[$0.id] == nil }.map(\.id)
+        let pieces = active.filter { roots[$0.id] == roots[piece] && consumers[$0.id] == nil }.map(\.id)
         guard pieces.count > 1, pieces.contains(piece) else { throw CADFailure.message("No hay otras piezas iguales que cambiar.") }
         let paths = pieces.map(path)
         guard let source = path(piece).first(where: { body in paths.allSatisfy { $0.contains(body) } }) else {
@@ -177,7 +180,7 @@ extension Project {
         }
         // Something else already takes the source, so the change needs one of its own.
         var target = source
-        if changed.contains(source) || next.features.contains(where: { $0.operation.moved == source }) {
+        if changed.contains(source) || active.contains(where: { $0.operation.moved == source }) {
             let twin = Feature(operation: .transform(source, Placement(copy: true)))
             next.features.insert(twin, at: next.features.firstIndex { $0.id == source }! + 1)
             target = twin.id

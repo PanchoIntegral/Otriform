@@ -305,6 +305,11 @@ extension Project {
                 throw CADFailure.message("Operación \(number + 1) (\(item.type)): \(error.localizedDescription)")
             }
         }
+        if var list = result.configurations {
+            let remaining = Set(result.features.map(\.id))
+            for i in list.others.indices { list.others[i].suppressed.formIntersection(remaining) }
+            result.configurations = list
+        }
         if let title {
             let old = Set(features.map(\.id)), batch = Batch(title: String(title.prefix(60)))
             for i in result.features.indices where !old.contains(result.features[i].id) { result.features[i].batch = batch }
@@ -315,8 +320,50 @@ extension Project {
     private mutating func apply(_ item: AgentOperation, _ aliases: inout [String: UUID], _ pin: (Operation) throws -> Operation) throws {
         let reader = Reader(item: item, aliases: aliases)
         switch item.type {
+        case "set_variables":
+            let source = try reader.need(item.variables, "variables")
+            _ = try Variables(source)
+            variables = source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : source
+            schemaVersion = Self.currentVersion
+        case "set_formula":
+            let i = try index(of: reader.target(), "target")
+            let key = try reader.need(item.parameter, "parameter")
+            let source = try reader.need(item.expression, "expression").trimmingCharacters(in: .whitespacesAndNewlines)
+            var formulas = features[i].formulas ?? [:]
+            if source.isEmpty {
+                guard let old = formulas.removeValue(forKey: key) else { throw CADFailure.message("Esa medida no tiene fórmula.") }
+                features[i].operation = try features[i].operation.resolving([key: old], in: Variables(variables))
+            } else {
+                formulas[key] = source
+                features[i].operation = try features[i].operation.resolving([key: source], in: Variables(variables))
+            }
+            features[i].formulas = formulas.isEmpty ? nil : formulas
+            schemaVersion = Self.currentVersion
+        case "set_suppressed":
+            let i = try index(of: reader.target(), "target")
+            let suppress = try reader.need(item.suppressed, "suppressed")
+            features[i].suppressed = suppress ? true : nil
+            if !suppress, let origin = StepGraph(self).suppressedBy[features[i].id],
+               let cause = features.first(where: { $0.id == origin }) {
+                throw CADFailure.message("Reactiva antes «\(cause.title)».")
+            }
+            schemaVersion = Self.currentVersion
+        case "create_configuration":
+            self = try configured(.create(reader.need(item.name, "name")))
+        case "rename_configuration":
+            self = try configured(.rename(reader.need(item.name, "name")))
+        case "activate_configuration":
+            self = try configured(.activate(reader.need(item.name, "name")))
+        case "delete_configuration":
+            let replacement = try reader.need(item.replacement, "replacement")
+            self = try configured(.delete(reader.need(item.name, "name"), replacement: replacement.isEmpty ? nil : replacement))
         case "set_parameter":
             let i = try index(of: item.featureId, "featureId")
+            let key: String
+            if case .detail = features[i].operation { key = "size" } else { key = item.parameter ?? "" }
+            guard features[i].formulas?[key] == nil else {
+                throw CADFailure.message("La medida tiene una fórmula. Cambia la variable o desvincúlala con set_formula.")
+            }
             features[i].operation = try reader.parameter(of: features[i].operation)
         case "set_material":
             let i = try index(of: reader.target(), "target")
@@ -331,6 +378,10 @@ extension Project {
         case "update_copies":
             let id = try reader.target()
             _ = try index(of: id, "target")
+            if let feature = features.first(where: { $0.id == id }), feature.formulas != nil,
+               let source = reshaped(by: feature), originals[source] != source {
+                throw CADFailure.message("Aplica la fórmula en la pieza original para cambiar todas las copias.")
+            }
             let result = try updatingCopies(of: id)
             self = result.project
             // Later operations mean the piece the step was on, not the one it moved to.
@@ -348,6 +399,9 @@ extension Project {
                 if let id = UUID(uuidString: alias) {
                     let i = try index(of: id, "resultRef")
                     guard added.count == 1 else { throw CADFailure.message("no puede sustituir a una operación existente.") }
+                    guard features[i].formulas == nil else {
+                        throw CADFailure.message("El paso tiene fórmulas. Edita sus variables o desvincula las medidas antes de sustituirlo.")
+                    }
                     switch (features[i].operation, added[0].operation) {
                     case (.polygon(let old), .polygon(var profile)):
                         profile.keepIDs(of: old)

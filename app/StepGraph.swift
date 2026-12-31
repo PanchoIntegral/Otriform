@@ -22,18 +22,28 @@ struct StepGraph {
     /// Steps that use or take out each one, in order.
     let users: [UUID: [UUID]]
 
+    /// The explicitly suppressed ancestor that keeps each inactive step out of the model.
+    let suppressedBy: [UUID: UUID]
+
     init(_ project: Project) {
         let features = project.features
         let steps = Dictionary(features.map { ($0.id, $0.operation) }, uniquingKeysWith: { $1 })
         var consumed: [UUID: [UUID]] = [:], users: [UUID: [UUID]] = [:]
+        var suppressed: [UUID: UUID] = [:]
         for feature in features {
             let operation = feature.operation
+            if feature.suppressed == true {
+                suppressed[feature.id] = feature.id
+            } else if let cause = operation.inputs.lazy.compactMap({ suppressed[$0] }).first {
+                suppressed[feature.id] = cause
+            }
             let used = operation.copied != nil ? [] : [operation.moved ?? operation.reshaped { steps[$0] }, operation.tool].compactMap { $0 }
             consumed[feature.id] = used
             for id in Set(operation.inputs + used) { users[id, default: []].append(feature.id) }
         }
         place = Dictionary(features.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { $1 })
         inputs = steps.mapValues(\.inputs)
+        suppressedBy = suppressed
         self.consumed = consumed
         self.users = users
     }
@@ -107,7 +117,7 @@ extension Project {
         var changed = Set(before.keys).subtracting(now)
         for feature in features {
             guard let other = before[feature.id], feature.operation == other.operation, feature.operation.names == other.operation.names,
-                  feature.finish == other.finish, feature.material == other.material, feature.title == other.title else {
+                  feature.suppressed == other.suppressed, feature.finish == other.finish, feature.material == other.material, feature.title == other.title else {
                 changed.insert(feature.id)
                 continue
             }

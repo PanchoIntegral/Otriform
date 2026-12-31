@@ -65,6 +65,7 @@ final class Workspace: ObservableObject {
     private var previewRequest: UUID?
     @Published private(set) var pendingAgentPlan: UUID?
     private var candidate: Project?
+    private var candidateSettings: [String] = []
     private var candidateStops: [UUID: StepStop] = [:]
     @Published private(set) var chatPlan: ChatPlan?
     var onChatPlanEnd: ((UUID, ChatPlan.Status) -> Void)?
@@ -102,6 +103,7 @@ final class Workspace: ObservableObject {
         if let plan = pendingAgentPlan { finishPlan(plan, "stale_revision") }
         finishChatPlan(.stale)
         project = candidate
+        suppressedBy = StepGraph(candidate).suppressedBy
         bodies = output
         self.stops = stops
         hidden.formIntersection(output.map(\.id))
@@ -125,6 +127,9 @@ final class Workspace: ObservableObject {
         guard !project.features.contains(where: { $0.id == feature.id }), let piece = project.reshaped(by: feature) else { return nil }
         let count = equalPieces(piece).count
         guard count > 1 else { return nil }
+        if feature.formulas != nil && project.originals[piece] != piece {
+            return (count, "Aplica la fórmula en la pieza original para cambiar todas las copias.")
+        }
         var next = project
         next.features.append(feature)
         do { _ = try next.updatingCopies(of: feature.id) { _ in .zero } } catch { return (count, error.localizedDescription) }
@@ -212,6 +217,74 @@ final class Workspace: ObservableObject {
             if case .transform = feature.operation, added.count > 1 { self.selectionIDs = added.map(\.id) }
             self.dirty = true
             onCommit()
+        }
+    }
+
+    func setVariables(_ source: String, completion: @escaping (String?) -> Void) {
+        var next = project
+        next.variables = source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : source
+        next.schemaVersion = Project.currentVersion
+        applySettings(next, completion: completion)
+    }
+
+    func changeConfiguration(_ change: ConfigurationChange, completion: @escaping (String?) -> Void) {
+        do { try applySettings(project.configured(change), completion: completion) }
+        catch { completion(error.localizedDescription) }
+    }
+
+    private func applySettings(_ next: Project, completion: @escaping (String?) -> Void) {
+        guard !busy, !hasProposal else { completion("Termina la operación en curso."); return }
+        let shown = project, selected = selected
+        let needed = Set(next.features.map(\.id)).subtracting(stops.keys).subtracting(StepGraph(next).suppressedBy.keys)
+        work({ try Kernel.regenerate(next, from: shown, needed: needed) }, failed: {
+            let message = self.issue
+            self.issue = nil
+            completion(message)
+        }) { candidate, output, stops in
+            self.commit(candidate, output, stops)
+            if shown.configurations?.active != candidate.configurations?.active && !output.contains(where: { $0.id == selected }) {
+                // Do not silently select an unrelated export target in a multi-body variant.
+                self.selected = output.count == 1 ? output.first?.id : nil
+            } else {
+                self.selected = selected
+            }
+            completion(nil)
+        }
+    }
+
+    private(set) var suppressedBy: [UUID: UUID] = [:]
+
+    func toggleSuppression(_ id: UUID, confirm: ([Feature]) -> Bool) {
+        guard !busy, !hasProposal, let index = project.features.firstIndex(where: { $0.id == id }) else { return }
+        var next = project
+        if next.features[index].suppressed == true {
+            next.features[index].suppressed = nil
+        } else {
+            guard suppressedBy[id] == nil else { return }
+            next.features[index].suppressed = true
+            let inactive = StepGraph(next).suppressedBy
+            let affected = project.features.filter { $0.id != id && inactive[$0.id] == id && suppressedBy[$0.id] == nil }
+            if !affected.isEmpty && !confirm(affected) { return }
+        }
+        next.schemaVersion = Project.currentVersion
+        changeHistory(next, selecting: id)
+    }
+
+    func moveStep(_ id: UUID, up: Bool) {
+        guard !busy, !hasProposal, let index = project.features.firstIndex(where: { $0.id == id }) else { return }
+        let target = index + (up ? -1 : 1)
+        guard project.features.indices.contains(target) else { return }
+        var next = project
+        next.features.swapAt(index, target)
+        changeHistory(next, selecting: id)
+    }
+
+    private func changeHistory(_ next: Project, selecting id: UUID) {
+        let shown = project
+        clearFeaturePreview()
+        work({ try Kernel.regenerate(next, from: shown) }) { candidate, output, stops in
+            self.commit(candidate, output, stops)
+            self.selected = id
         }
     }
 
@@ -386,7 +459,7 @@ final class Workspace: ObservableObject {
     private func exportDestination(ext: String) -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.init(filenameExtension: ext) ?? .data]
-        panel.nameFieldStringValue = "Pieza.\(ext)"
+        panel.nameFieldStringValue = "Pieza\(project.configurationSuffix).\(ext)"
         return panel.runModal() == .OK ? panel.url : nil
     }
 
@@ -406,29 +479,27 @@ struct EditFields: View {
     let apply: (Feature) -> Void
     let preview: (Feature) -> Void
     let invalidatePreview: () -> Void
-    let canPreview: Bool
+    let variableSource: String?
+    @State private var entries: [String: String]
+    @State private var errors: [String: String] = [:]
+    private let previewAllowed: Bool
+    private var canPreview: Bool { previewAllowed && errors.isEmpty }
     /// A stopped step needs another face or edge first.
-    let canApply: Bool
+    private let applyAllowed: Bool
+    private var canApply: Bool { applyAllowed && errors.isEmpty }
     let reach: (Feature) -> (count: Int, issue: String?)?
     @Binding var soloStep: UUID?
     @State private var operation: Operation
 
-    private func motionField(_ label: String, _ id: UUID, _ motion: Placement,
-                             _ field: WritableKeyPath<Placement, Double>) -> some View {
-        number(label, motion[keyPath: field]) { value in
-            var next = motion
-            next[keyPath: field] = value
-            return .transform(id, next)
-        }
-    }
-
-    init(feature: Feature, bodies: [Body], canPreview: Bool, canApply: Bool,
+    init(feature: Feature, bodies: [Body], variables: String?, canPreview: Bool, canApply: Bool,
          reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
          invalidatePreview: @escaping () -> Void, apply: @escaping (Feature) -> Void) {
         self.feature = feature
         self.bodies = bodies
-        self.canPreview = canPreview
-        self.canApply = canApply
+        variableSource = variables
+        _entries = State(initialValue: feature.formulas ?? [:])
+        previewAllowed = canPreview
+        applyAllowed = canApply
         self.reach = reach
         _soloStep = soloStep
         self.preview = preview
@@ -437,8 +508,34 @@ struct EditFields: View {
         _operation = State(initialValue: feature.operation)
     }
 
-    private func number(_ label: String, _ value: Double, _ change: @escaping (Double) -> Operation) -> some View {
-        TextField(label, value: Binding(get: { value }, set: { operation = change($0) }), format: .number)
+    private func number(_ key: String, _ label: String, _ value: Double) -> some View {
+        let text = Binding<String>(get: {
+            entries[key] ?? value.formatted(.number.grouping(.never).precision(.significantDigits(1...15)))
+        }, set: { input in
+            entries[key] = input
+            invalidatePreview()
+            do {
+                operation = try operation.resolving([key: input], in: Variables(variableSource))
+                errors[key] = nil
+            } catch { errors[key] = error.localizedDescription }
+        })
+        return VStack(alignment: .trailing, spacing: 2) {
+            TextField(label, text: text).help("Número o fórmula. Define variables en Crear → Variables del documento.")
+            if let error = errors[key] {
+                Text(error).font(.caption).foregroundStyle(.red)
+            } else if let input = entries[key], !isLiteral(input) {
+                Text("= " + value.formatted()).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func isLiteral(_ text: String) -> Bool {
+        Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) != nil
+    }
+
+    private func clearEntry(_ key: String) {
+        entries[key] = nil
+        errors[key] = nil
     }
 
     private func planePicker(_ plane: Plane, _ change: @escaping (Plane) -> Operation) -> some View {
@@ -451,7 +548,7 @@ struct EditFields: View {
         Menu("Paso libre para tornillo") {
             ForEach(Metric.allCases, id: \.self) { metric in
                 let size = metric.rawValue, mm = metric.dimensions.hole
-                Button("M\(size) · Ø\(mm.formatted()) mm") { set(mm) }
+                Button("M\(size) · Ø\(mm.formatted()) mm") { clearEntry("diameter"); set(mm) }
             }
         }
     }
@@ -467,26 +564,27 @@ struct EditFields: View {
                 d.plane = plane
                 return .drill(id,d)
             }
-            TextField("Centro U", value: binding.u, format: .number)
-            TextField("Centro V", value: binding.v, format: .number)
-            TextField("Diámetro", value: binding.diameter, format: .number)
+            number("u", "Centro U", pattern.u)
+            number("v", "Centro V", pattern.v)
+            number("diameter", "Diámetro", pattern.diameter)
             clearance { binding.diameter.wrappedValue = $0 }
             Toggle("Avellanar 90°", isOn: Binding(get: { pattern.countersink != nil }, set: { on in
+                clearEntry("outer")
                 binding.countersink.wrappedValue = on ? pattern.diameter * 2 : nil
             }))
             if let outer = pattern.countersink {
-                TextField("Ø exterior", value: Binding(get: { outer }, set: { binding.countersink.wrappedValue = $0 }), format: .number)
+                number("outer", "Ø exterior", outer)
                 Text("Entrada desde el extremo positivo del eje. Usa una superficie superior plana.").font(.caption)
             }
             if pattern.layout == .grid {
                 Stepper("Columnas · \(pattern.columns)", value: binding.columns, in: 1...64)
                 Stepper("Filas · \(pattern.rows)", value: binding.rows, in: 1...64)
-                TextField("Paso U", value: binding.pitchU, format: .number)
-                TextField("Paso V", value: binding.pitchV, format: .number)
+                number("pitchU", "Paso U", pattern.pitchU)
+                number("pitchV", "Paso V", pattern.pitchV)
             } else {
                 Stepper("Cantidad · \(pattern.columns)", value: binding.columns, in: 2...64)
-                TextField("Radio", value: binding.radius, format: .number)
-                TextField("Inicio (°)", value: binding.angle, format: .number)
+                number("radius", "Radio", pattern.radius)
+                number("angle", "Inicio (°)", pattern.angle)
             }
         }
     }
@@ -494,6 +592,8 @@ struct EditFields: View {
     private var edited: Feature {
         var edited = feature
         edited.operation = operation
+        let formulas = entries.filter { !isLiteral($0.value) }
+        edited.formulas = formulas.isEmpty ? nil : formulas
         return edited
     }
 
@@ -501,42 +601,46 @@ struct EditFields: View {
         Form {
             switch operation {
             case .box(let x, let y, let z):
-                number("Ancho X", x) { .box($0, y, z) }
-                number("Largo Y", y) { .box(x, $0, z) }
-                number("Altura Z", z) { .box(x, y, $0) }
+                number("width", "Ancho X", x)
+                number("length", "Largo Y", y)
+                number("height", "Altura Z", z)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .cylinder(let r, let h):
-                number("Radio", r) { .cylinder($0, h) }
-                number("Altura", h) { .cylinder(r, $0) }
+                number("radius", "Radio", r)
+                number("height", "Altura", h)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .ellipse(let plane, let u, let v, let a, let b):
                 planePicker(plane) { .ellipse($0,u,v,a,b) }
-                number("Centro U", u) { .ellipse(plane,$0,v,a,b) }
-                number("Centro V", v) { .ellipse(plane,u,$0,a,b) }
-                number("Semieje U", a) { .ellipse(plane,u,v,$0,b) }
-                number("Semieje V", b) { .ellipse(plane,u,v,a,$0) }
+                number("u", "Centro U", u)
+                number("v", "Centro V", v)
+                number("a", "Semieje U", a)
+                number("b", "Semieje V", b)
                 SketchCanvas(plane: plane, circle: true, u: u, v: v, width: a, length: b, ellipseRadiusV: b) {
+                    clearEntry("u"); clearEntry("v")
                     operation = .ellipse(plane,$0,$1,a,b)
                 }
             case .sketch(let plane, let circle, let u, let v, let w, let l):
                 planePicker(plane) { .sketch($0, circle, u, v, w, l) }
-                number("Posición U", u) { .sketch(plane, circle, $0, v, w, l) }
-                number("Posición V", v) { .sketch(plane, circle, u, $0, w, l) }
-                number(circle ? "Radio" : "Ancho", w) { .sketch(plane, circle, u, v, $0, l) }
-                if !circle { number("Largo", l) { .sketch(plane, circle, u, v, w, $0) } }
+                number("u", "Posición U", u)
+                number("v", "Posición V", v)
+                number(circle ? "radius" : "width", circle ? "Radio" : "Ancho", w)
+                if !circle {
+                    number("length", "Largo", l)
+                }
                 SketchCanvas(plane: plane, circle: circle, u: u, v: v, width: w, length: l) { nextU, nextV in
+                    clearEntry("u"); clearEntry("v")
                     operation = .sketch(plane, circle, nextU, nextV, w, l)
                 }
             case .polygon(let profile):
                 Text("\(profile.planeName) · \(profile.vertices.count) vértices")
             case .extrude(let id, let height), .twoSided(let id, let height, _):
                 if case .twoSided(_, _, let reverse) = operation {
-                    number("Altura", height) { .twoSided(id,$0,reverse) }
-                    number("Lado opuesto", reverse) { .twoSided(id,height,$0) }
-                    Button("Un solo sentido") { operation = .extrude(id,height) }
+                    number("height", "Altura", height)
+                    number("reverse", "Lado opuesto", reverse)
+                    Button("Un solo sentido") { clearEntry("reverse"); operation = .extrude(id, height) }
                 } else {
-                    number("Altura", height) { .extrude(id,$0) }
-                    Button("Ambos sentidos") { operation = .twoSided(id,height,height) }
+                    number("height", "Altura", height)
+                    Button("Ambos sentidos") { operation = .twoSided(id,height, height) }
                 }
                 Button("Previsualizar") { preview(edited) }
                     .disabled(!canPreview)
@@ -546,19 +650,19 @@ struct EditFields: View {
             case .pattern(let base, let tool, let pattern):
                 let binding = Binding(get: { pattern }, set: { operation = .pattern(base, tool, $0) })
                 Stepper("Repeticiones: \(pattern.count)", value: binding.count, in: 2...128)
-                TextField("Giro por repetición (°)", value: binding.step.degrees, format: .number)
-                TextField("Paso X (mm)", value: binding.step.x, format: .number)
-                TextField("Paso Y (mm)", value: binding.step.y, format: .number)
-                TextField("Paso Z (mm)", value: binding.step.z, format: .number)
+                number("angle", "Giro por repetición (°)", pattern.step.degrees)
+                number("x", "Paso X (mm)", pattern.step.x)
+                number("y", "Paso Y (mm)", pattern.step.y)
+                number("z", "Paso Z (mm)", pattern.step.z)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .mirror(let id, let plane, let offset):
                 planePicker(plane) { .mirror(id,$0,offset) }
-                number("Desfase (mm)", offset) { .mirror(id,plane,$0) }
+                number("offset", "Desfase (mm)", offset)
                 Text("Conserva el original y crea una copia reflejada.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
-            case .press(let id, let face, let distance, let reference):
+            case .press(_, let face, let distance, _):
                 Text("Cara \(face) · Positivo añade material, negativo corta.").font(.caption)
-                number("Distancia (mm)",distance) { .press(id,face,$0,reference) }
+                number("distance", "Distancia (mm)", distance)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .bend(let bend):
                 // Reads the live value: a field committing late must not restore a removed bend.
@@ -567,15 +671,15 @@ struct EditFields: View {
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .bearing(let bearing):
                 let parameters = Binding(get: { bearing },set: { operation = .bearing($0) })
-                TextField("Ø interior",value: parameters.bore,format: .number)
-                TextField("Ø exterior",value: parameters.outer,format: .number)
-                TextField("Ancho",value: parameters.width,format: .number)
-                TextField("Ø bola",value: parameters.ball,format: .number)
+                number("bore", "Ø interior", bearing.bore)
+                number("outer", "Ø exterior", bearing.outer)
+                number("width", "Ancho", bearing.width)
+                number("ball", "Ø bola", bearing.ball)
                 Stepper("Bolas · \(bearing.count)",value: parameters.count,in: 3...48)
                 Text("Dos aros y bolas sin jaula. Medidas en mm.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .transmission(let driver,let follower,let angle):
-                number("Orientación (°)",angle) { .transmission(driver,follower,$0) }
+                number("angle", "Orientación (°)", angle)
                 Text("0° sitúa la rueda conducida a la derecha de la motriz. El módulo debe coincidir.").font(.caption)
                 if let a = bodies.first(where: { $0.id == driver })?.motion?.wheel,
                    let b = bodies.first(where: { $0.id == follower || $0.id == feature.id })?.motion?.wheel {
@@ -590,9 +694,9 @@ struct EditFields: View {
                     TextField("Dientes",value: parameters.teeth,format: .number).labelsHidden()
                     Stepper("Dientes",value: parameters.teeth,in: 18...120).labelsHidden()
                 }
-                TextField("Módulo (mm)",value: parameters.module,format: .number)
-                TextField("Espesor",value: parameters.thickness,format: .number)
-                TextField("Ø agujero",value: parameters.bore,format: .number)
+                number("module", "Módulo (mm)", gear.module)
+                number("thickness", "Espesor", gear.thickness)
+                number("bore", "Ø agujero", gear.bore)
                 Text("Ø primitivo \(gear.pitchDiameter.formatted()) mm")
                 Text("Ø exterior \((gear.pitchDiameter+2*gear.module).formatted()) mm")
                 Text("18–120 dientes · Presión de 20°. Usa 0 para omitir el agujero.").font(.caption)
@@ -604,28 +708,29 @@ struct EditFields: View {
                 }.pickerStyle(.segmented)
                 if joint.kind == .hinge {
                     Text("Pivote relativo al centro de la caja envolvente del primer cuerpo (mm).").font(.caption)
-                    TextField("Pivote X",value: values.pivotOffset.x,format: .number)
-                    TextField("Pivote Y",value: values.pivotOffset.y,format: .number)
-                    TextField("Pivote Z",value: values.pivotOffset.z,format: .number)
+                    number("x", "Pivote X", joint.pivotOffset.x)
+                    number("y", "Pivote Y", joint.pivotOffset.y)
+                    number("z", "Pivote Z", joint.pivotOffset.z)
                 }
-                TextField("Mínimo",value: values.lower,format: .number)
-                TextField("Máximo",value: values.upper,format: .number)
-                TextField("Posición (\(joint.unit))",value: values.position,format: .number)
+                number("lower", "Mínimo", joint.lower)
+                number("upper", "Máximo", joint.upper)
+                number("position", "Posición (\(joint.unit))", joint.position)
                 if joint.lower < joint.upper && joint.lower >= -10000 && joint.upper <= 10000 {
                     Slider(value: values.position,in: joint.lower...joint.upper) { editing in
                         if !editing && canPreview { preview(edited) }
                     }.accessibilityLabel("Posición de la articulación")
+                    .disabled(entries["position"] != nil)
                 }
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .hardware(let part, let size, let depth):
-                Picker("Componente", selection: Binding(get: { part }, set: { operation = .hardware($0,size,depth) })) {
+                Picker("Componente", selection: Binding(get: { part }, set: { operation = .hardware($0,size, depth) })) {
                     ForEach(Fastener.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                Picker("Métrica", selection: Binding(get: { size }, set: { operation = .hardware(part,$0,depth) })) {
+                Picker("Métrica", selection: Binding(get: { size }, set: { operation = .hardware(part,$0, depth) })) {
                     ForEach(Metric.allCases, id: \.self) { Text("M\($0.rawValue)").tag($0) }
                 }
                 if part.variableLength {
-                    number("Longitud (mm)",depth) { .hardware(part,size,$0) }
+                    number("length", "Longitud (mm)", depth)
                 }
                 if part != .washer {
                     Text("Paso \(size.dimensions.pitch.formatted()) mm · Rosca derecha de 60°").font(.caption)
@@ -633,22 +738,22 @@ struct EditFields: View {
                 Text("Modelo de referencia. Verifica holguras antes de fabricar.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .mate(let fixed, let moving, let axis, let gap):
-                Picker("Eje", selection: Binding(get: { axis }, set: { operation = .mate(fixed,moving,$0,gap) })) {
+                Picker("Eje", selection: Binding(get: { axis }, set: { operation = .mate(fixed,moving,$0, gap) })) {
                     ForEach(RotationAxis.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
-                number("Separación",gap) { .mate(fixed,moving,axis,$0) }
+                number("gap", "Separación", gap)
                 Text("Centra el segundo cuerpo sobre el extremo positivo del primero según sus cajas envolventes.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
-            case .loft(let from, let to, let height):
-                number("Distancia",height) { .loft(from,to,$0) }
+            case .loft(_, _, let height):
+                number("distance", "Distancia", height)
                 Text("El segundo perfil se desplaza a lo largo de la normal al plano.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
-            case .sweep(let id, let radius):
-                number("Radio (mm)",radius) { .sweep(id,$0) }
+            case .sweep(_, let radius):
+                number("radius", "Radio (mm)", radius)
                 Text("La sección circular recorre el perfil de P1 al último punto, omitiendo el cierre.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
-            case .revolve(let id, let angle):
-                number("Giro (°)", angle) { .revolve(id,$0) }
+            case .revolve(_, let angle):
+                number("angle", "Giro (°)", angle)
                 Text("Eje V del boceto. El perfil debe estar en U ≥ 0.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .relief(let id, let depth, let cut):
@@ -656,27 +761,27 @@ struct EditFields: View {
                     Text("Cortar").tag(true)
                     Text("Añadir").tag(false)
                 }.pickerStyle(.segmented)
-                number("Profundidad", depth) { .relief(id,$0,cut) }
+                number("depth", "Profundidad", depth)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .hole(let id, let plane, let u, let v, let diameter):
                 planePicker(plane) { .hole(id, $0, u, v, diameter) }
-                number("Centro U", u) { .hole(id, plane, $0, v, diameter) }
-                number("Centro V", v) { .hole(id, plane, u, $0, diameter) }
-                number("Diámetro", diameter) { .hole(id, plane, u, v, $0) }
+                number("u", "Centro U", u)
+                number("v", "Centro V", v)
+                number("diameter", "Diámetro", diameter)
                 clearance { operation = .hole(id,plane,u,v,$0) }
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
-            case .detail(let id, let detail, let size):
+            case .detail(_, let detail, let size):
                 Text(detail.scope).foregroundStyle(.secondary)
-                number(detail.kind.dimension + " (mm)", size) { .detail(id, detail, $0) }
+                number("size", detail.kind.dimension + " (mm)", size)
                 if detail.kind == .shell {
                     Text("Se elimina la cara elegida y las paredes crecen hacia dentro.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .transform(let id, let motion):
-                motionField("X (mm)", id, motion, \.x)
-                motionField("Y (mm)", id, motion, \.y)
-                motionField("Z (mm)", id, motion, \.z)
+                number("x", "X (mm)", motion.x)
+                number("y", "Y (mm)", motion.y)
+                number("z", "Z (mm)", motion.z)
                 Picker("Eje", selection: Binding(get: { motion.axis }, set: { axis in
                     var next = motion
                     next.axis = axis
@@ -684,7 +789,7 @@ struct EditFields: View {
                 })) {
                     ForEach(RotationAxis.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
-                motionField("Giro (°)", id, motion, \.degrees)
+                number("angle", "Giro (°)", motion.degrees)
                 Text(motion.pivot.map { "Giro alrededor de (\($0.x.formatted()), \($0.y.formatted()), \($0.z.formatted())) antes del desplazamiento." }
                      ?? "Giro alrededor del centro de cada cuerpo antes del desplazamiento.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -822,9 +927,19 @@ struct StepLabel: View {
     let stop: StepStop?
     /// Title of the step this one waits for.
     let origin: String?
+    var suppression: String? = nil
 
     var body: some View {
-        if let stop {
+        if let suppression {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    Text(suppression).font(.caption)
+                }
+            } icon: { Image(systemName: "pause.circle") }
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+        } else if let stop {
             let state = origin.map { "Espera a «\($0)»" } ?? "Detenido"
             Label {
                 VStack(alignment: .leading, spacing: 1) {
@@ -923,6 +1038,8 @@ struct WorkspaceView: View {
     @State private var showChat = false
     @State private var partsReport: PartsReport?
     @State private var drawing = false
+    @State private var editingVariables = false
+    @State private var editingConfigurations = false
     @State private var simulating = false
     @State private var exploding = false
     @State private var milling = false
@@ -1052,7 +1169,8 @@ struct WorkspaceView: View {
     private var hidden: Set<UUID> { store.hidden.subtracting(repairing.map { [$0.id] } ?? []) }
     private var visible: [DisplayedBody] { shown.filter { !hidden.contains($0.id) } }
 
-    private var selection: Feature? { store.project.features.first { $0.id == store.selected } }
+    private var selectedStep: Feature? { store.project.features.first { $0.id == store.selected } }
+    private var selection: Feature? { selectedStep.flatMap { store.suppressedBy[$0.id] == nil ? $0 : nil } }
     private var bodySelection: Body? { store.bodies.first { $0.id == store.selected } }
     private var isSketch: Bool {
         switch selection?.operation {
@@ -1060,6 +1178,30 @@ struct WorkspaceView: View {
         case .sketch, .ellipse: true
         default: false
         }
+    }
+
+    @ViewBuilder private func historyActions(_ feature: Feature) -> some View {
+        let id = feature.id
+        if let origin = store.suppressedBy[id], origin != id {
+            Button("Ir a «\(title(of: origin))»") { reveal(origin) }
+        } else {
+            Button(feature.suppressed == true ? "Reactivar" : "Suprimir") {
+                store.toggleSuppression(id) { affected in
+                    let alert = NSAlert()
+                    alert.messageText = "¿Suprimir «\(feature.title)»?"
+                    alert.informativeText = "También se desactivarán estos pasos dependientes:\n" +
+                        affected.map { "• " + $0.title }.joined(separator: "\n")
+                    alert.addButton(withTitle: "Cancelar")
+                    alert.addButton(withTitle: "Suprimir")
+                    return alert.runModal() == .alertSecondButtonReturn
+                }
+            }
+        }
+        Divider()
+        Button("Subir un paso") { store.moveStep(id, up: true) }
+            .disabled(store.project.features.first?.id == id)
+        Button("Bajar un paso") { store.moveStep(id, up: false) }
+            .disabled(store.project.features.last?.id == id)
     }
 
     private var workspace: some View {
@@ -1080,9 +1222,15 @@ struct WorkspaceView: View {
                                         .selectionDisabled()
                                     case .step(let feature, let grouped):
                                         let stop = store.stops[feature.id]
+                                        let cause = store.suppressedBy[feature.id]
                                         StepLabel(title: title(of: feature.id),
                                                   icon: store.bodies.contains { $0.id == feature.id } ? "cube" : "square.stack",
-                                                  stop: stop, origin: stop?.origin.map(title))
+                                                  stop: stop, origin: stop?.origin.map(title),
+                                                  suppression: cause.map { $0 == feature.id ? "Suprimido" : "Depende de «\(title(of: $0))»" })
+                                        .contextMenu {
+                                            historyActions(feature)
+                                                .disabled(store.busy || store.hasProposal || draft != nil)
+                                        }
                                         .help(stop?.message ?? feature.kind)
                                         .padding(.leading, grouped ? 14 : 0)
                                         .tag(feature.id)
@@ -1240,12 +1388,14 @@ struct WorkspaceView: View {
         }
         .frame(minWidth: 790, minHeight: 460)
         .navigationTitle((store.location?.deletingPathExtension().lastPathComponent ?? "Pieza sin título")
-                         + (store.dirty ? " •" : ""))
+                         + store.project.configurationSuffix + (store.dirty ? " •" : ""))
         .sheet(item:$partsReport) { report in PartsSheet(report:report) }
+        .sheet(isPresented: $editingConfigurations) { ConfigurationEditor(store: store) }
+        .sheet(isPresented: $editingVariables) { VariableEditor(store: store) }
         .sheet(isPresented: $drawing) {
             if let body = bodySelection {
                 DrawingSheet(project: store.project, part: body,
-                             title: store.location?.deletingPathExtension().lastPathComponent ?? "Pieza sin título")
+                             title: (store.location?.deletingPathExtension().lastPathComponent ?? "Pieza sin título") + store.project.configurationSuffix)
             }
         }
         .metalSheet(isPresented: $simulating) {
@@ -1293,6 +1443,10 @@ struct WorkspaceView: View {
                     Text("\(store.selectionIDs.count) cuerpos seleccionados").font(.headline)
                     Text("Usa Transformar o Combinar. Para restar, selecciona primero el cuerpo base.")
                         .foregroundStyle(.secondary)
+                } else if draft == nil, let feature = selectedStep, let origin = store.suppressedBy[feature.id] {
+                    Text(feature.title).font(.headline)
+                    Label(origin == feature.id ? "Paso suprimido" : "Inactivo por «\(title(of: origin))»", systemImage: "pause.circle")
+                    historyActions(feature).disabled(store.hasProposal)
                 } else if let feature = draft ?? selection {
                     Text(feature.title).font(.headline)
                     if draft == nil, let body = bodySelection, case let count = store.equalPieces(body.id).count, count > 1 {
@@ -1311,7 +1465,7 @@ struct WorkspaceView: View {
                                   goToOrigin: { if let id = stop.origin { reveal(id) } },
                                   remove: { remove(feature) })
                     }
-                    EditFields(feature: feature, bodies: store.bodies,
+                    EditFields(feature: feature, bodies: store.bodies, variables: store.project.variables,
                                canPreview: !store.hasProposal && (stop == nil || chosen != nil), canApply: stop == nil || chosen != nil, reach: store.reach, soloStep: $store.soloStep,
                                preview: store.previewFeature,
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) }) { edited in
@@ -1390,6 +1544,11 @@ struct WorkspaceView: View {
             }
             .accessibilityValue(showChat ? "Visible" : "Oculto")
             Menu("Crear", systemImage: "plus") {
+                Button("Configuraciones de pieza…", systemImage: "square.stack.3d.up") { editingConfigurations = true }
+                    .disabled(store.hasProposal || draft != nil)
+                Button("Variables del documento…", systemImage: "function") { editingVariables = true }
+                    .disabled(store.hasProposal || draft != nil)
+                Divider()
                 Button("Chapa plegada…") { draft = Feature(operation:.bend(SheetBend())) }
                 Menu("Componentes mecánicos") {
                     Button("Rodamiento de bolas…") { draft = Feature(operation: .bearing(Bearing())) }
@@ -1512,6 +1671,10 @@ struct WorkspaceView: View {
                 }
             }
             Menu("Exportar", systemImage: "square.and.arrow.up") {
+                if let name = store.project.configurations?.active {
+                    Text("Configuración activa · \(name)")
+                    Divider()
+                }
                 Button("STL…") { if confirmStops() { store.export(stl: true, deflection: deflection) } }
                 Button("CATIA V5 · CATPart…") { if confirmStops() { store.exportCATPart() } }
                 Button("STEP…") { if confirmStops() { store.export(stl: false) } }
@@ -1521,7 +1684,7 @@ struct WorkspaceView: View {
                         guard confirmStops() else { return }
                         let panel = NSSavePanel()
                         panel.allowedContentTypes = [UTType(filenameExtension:"dxf") ?? .data]
-                        panel.nameFieldStringValue = "Desarrollo.dxf"
+                        panel.nameFieldStringValue = "Desarrollo\(store.project.configurationSuffix).dxf"
                         guard panel.runModal() == .OK, let url = panel.url else { return }
                         do { try bend.flatDXF().write(to:url,options:.atomic) }
                         catch { store.issue = error.localizedDescription }
@@ -1558,7 +1721,7 @@ struct WorkspaceView: View {
     @ViewBuilder private var sketchCommands: some View {
         if let selection, let section = selection.operation.section {
             let matches = store.project.features.enumerated().filter {
-                $0.element.id != selection.id && $0.element.operation.section?.plane == section.plane
+                store.suppressedBy[$0.element.id] == nil && $0.element.id != selection.id && $0.element.operation.section?.plane == section.plane
             }
             Menu("Transición · Loft") {
                 ForEach(Array(matches), id: \.element.id) { index, target in
@@ -1690,11 +1853,22 @@ extension Workspace {
     private func clearProposal() {
         candidate = nil
         candidateStops = [:]
+        candidateSettings = []
         if preview != nil { preview = nil; meshRevision += 1 }
     }
 
     private func evaluate(_ operations: [AgentOperation], title: String? = nil) async -> Result<(Project, [Body], [UUID: StepStop]), Error> {
         let start = project
+        for item in operations {
+            guard let id = item.resultRef.flatMap(UUID.init), stops[id]?.cause == .ambiguous else { continue }
+            guard let target = item.target.flatMap(UUID.init), target == selected,
+                  let original = start.features.first(where: { $0.id == id })?.operation.selection,
+                  original.body == target,
+                  (original.edge == 0 ? face.map({ $0 + 1 }) == item.faceNumber && face != nil
+                                      : edge == item.edgeNumber && edge != nil) else {
+                return .failure(CADFailure.message("Referencia ambigua. Pide al usuario que seleccione la cara o arista en el visor."))
+            }
+        }
         // What worked has to go on working, and what is changed has to end up working. Anything else can wait for its repair.
         let needed = Set(start.features.map(\.id)).subtracting(stops.keys).union(operations.compactMap {
             $0.type == "set_parameter" ? $0.featureId : $0.resultRef.flatMap(UUID.init)
@@ -1705,7 +1879,8 @@ extension Workspace {
             Kernel.queue.async {
                 continuation.resume(returning: Result {
                     let draft = try start.applying(operations, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "Propuesta")
-                    return try Kernel.regenerate(draft, from: start, needed: needed)
+                    let required = needed.subtracting(StepGraph(draft).suppressedBy.keys)
+                    return try Kernel.regenerate(draft, from: start, needed: required)
                 })
             }
         }
@@ -1719,11 +1894,45 @@ extension Workspace {
         dirty = true
     }
 
+    private func settingChanges(_ operations: [AgentOperation], in draft: Project) -> [String] {
+        var lines: [String] = []
+        func title(_ target: String?) -> String {
+            guard let target, let id = UUID(uuidString: target) else { return target ?? "" }
+            return draft.features.first { $0.id == id }?.title ?? project.features.first { $0.id == id }?.title ?? target
+        }
+        for item in operations {
+            switch item.type {
+            case "set_variables": lines.append("Sustituir variables · " + (item.variables == "" ? "Vaciar tabla" : item.variables ?? ""))
+            case "set_formula":
+                let value = item.expression?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                lines.append("\(title(item.target)) · \(item.parameter ?? "") · " + (value.isEmpty ? "Quitar fórmula" : value))
+            case "create_configuration": lines.append("Crear configuración · " + (item.name ?? ""))
+            case "activate_configuration": lines.append("Activar configuración · " + (item.name ?? ""))
+            case "rename_configuration": lines.append("Renombrar configuración activa · " + (item.name ?? ""))
+            case "delete_configuration":
+                lines.append("Eliminar configuración · " + (item.name ?? ""))
+                if let name = item.replacement, !name.isEmpty { lines.append("Activar · " + name) }
+            case "set_suppressed":
+                lines.append((item.suppressed == true ? "Suprimir · " : "Reactivar · ") + title(item.target))
+            default: break
+            }
+        }
+        let inactive = StepGraph(draft).suppressedBy
+        for feature in draft.features where inactive[feature.id] != suppressedBy[feature.id] {
+            if let origin = inactive[feature.id], origin != feature.id {
+                lines.append("\(feature.title) · Inactivo por «\(title(origin.uuidString))»")
+            } else if inactive[feature.id] == nil, let previous = suppressedBy[feature.id], previous != feature.id {
+                lines.append("Reactivar dependiente · " + feature.title)
+            }
+        }
+        return lines
+    }
+
     private var proposalChanges: [String] {
         guard let candidate else { return [] }
         let kept = Set(candidate.features.map(\.id))
         let removed = project.features.filter { !kept.contains($0.id) }.map { "Eliminar · \($0.title)" }
-        return removed + candidate.features.filter { feature in
+        let changes = candidate.features.filter { feature in
             guard let old = project.features.first(where: { $0.id == feature.id }) else { return true }
             var operation = feature.operation
             // The same face or edge may just have another number now.
@@ -1739,6 +1948,7 @@ extension Workspace {
             return ([feature.title] + (feature.name == nil ? [] : [feature.kind]) + (values.isEmpty ? [] : [values.joined(separator: ", ")])
                     + [feature.material?.name, feature.finish?.rawValue, feature.component].compactMap { $0 }).joined(separator: " · ")
         }
+        return candidateSettings + removed + changes
     }
 
     var chatSnapshot: ChatSnapshot {
@@ -1763,6 +1973,7 @@ extension Workspace {
         clearFeaturePreview()
         candidate = draft
         candidateStops = stops
+        candidateSettings = settingChanges(operations, in: draft)
         preview = output
         meshRevision += 1
         chatPlan = plan
@@ -1852,7 +2063,7 @@ extension Workspace {
                               selectedBodyId: bodies.first { $0.id == selected }?.id,
                               faceNumber: face.map { $0 + 1 }, edgeNumber: edge, state: chatContext)
         case "list_features":
-            return AgentReply(features: project.features.map(\.agentView))
+            return AgentReply(revision: revision, features: project.features.map(\.agentView), state: chatContext)
         case "get_measurements", "validate_geometry":
             guard let body = bodies.first(where: { $0.id == request.bodyId }) else {
                 return AgentReply(error: "INVALID_ARGUMENT")
@@ -1903,6 +2114,7 @@ extension Workspace {
                     preview = output
                     candidate = draft
                     candidateStops = stops
+                    candidateSettings = settingChanges(operations, in: draft)
                     meshRevision += 1
                 } catch {
                     return AgentReply(error: "INVALID_GEOMETRY · \(error.localizedDescription)")

@@ -125,6 +125,9 @@ private func checkChatSchema() throws {
                 case "tool": value[name] = other.id.uuidString
                 case "featureId": value[name] = (type == "remove_feature" ? sketch : body).id.uuidString
                 case "parameter": value[name] = "height"
+                case "variables": value[name] = "ancho=60"
+                case "expression": value[name] = "10 mm"
+                case "replacement": value[name] = "Base"
                 case "resultRef": value[name] = "r"
                 case "pointsMm": value[name] = [[0, 0], [10, 0], [0, 10]]
                 case "arcsDegrees", "holesMm": value[name] = [Double]()
@@ -140,15 +143,21 @@ private func checkChatSchema() throws {
                 }
             }
             let operation = try JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: value))
-            let result = try (type == "update_copies" ? Project(features: [body, copy, hole]) : project).applying([operation])
-            let added = type.hasPrefix("set_") || type == "update_copies" || type == "rename" ? 0 : ["remove_feature", "delete_body"].contains(type) ? -1
+            var start = type == "update_copies" ? Project(features: [body, copy, hole]) : project
+            if type == "rename_configuration" { start = try start.configured(.create("Base")) }
+            if type == "activate_configuration" || type == "delete_configuration" {
+                start = try start.configured(.create("x")).configured(.create("Base"))
+                if type == "delete_configuration" { start = try start.configured(.activate("x")) }
+            }
+            let result = try start.applying([operation])
+            let added = type.hasPrefix("set_") || type.hasSuffix("_configuration") || type == "update_copies" || type == "rename" ? 0 : ["remove_feature", "delete_body"].contains(type) ? -1
                 : ["create_sphere", "create_cone", "create_torus", "emboss", "engrave"].contains(type) ? 2 : 1
             precondition(result.features.count == 3 + added, type)
             precondition(OperationCatalog.guide.contains(type) || type.hasPrefix("create_") || type == "intersect", "\(type) has no guide")
             covered.insert(type)
         }
     }
-    precondition(covered.count == 45, "\(covered.count) \(covered)")
+    precondition(covered.count == 52, "\(covered.count) \(covered)")
 }
 
 /// Names, batches and what the history lists of them.
@@ -314,12 +323,64 @@ private func checkAttachments(_ provider: ScriptedProvider, _ defaults: UserDefa
 }
 
 @MainActor
+private func checkParametricChat() async throws {
+    let store = Workspace()
+    let start = store.chatSnapshot
+    let create = try operations(#"""
+    [{"type":"set_variables","variables":"ancho=60 mm"},
+     {"type":"create_box","name":"Placa","resultRef":"p","widthMm":1,"lengthMm":40,"heightMm":10},
+     {"type":"set_formula","target":"p","parameter":"width","expression":"ancho"},
+     {"type":"create_configuration","name":"Normal"},
+     {"type":"create_configuration","name":"Grande"},
+     {"type":"set_variables","variables":"ancho=90 mm"}]
+    """#)
+    let preview = try await store.proposeChat(create, from: start)
+    precondition(store.preview?.first?.dimensions.x == 90 && store.project.variables == nil)
+    precondition(preview.changes.contains { $0.contains("Grande") })
+    store.resolveChat(preview.plan.id, approve: false)
+    precondition(store.chatSnapshot == start && store.project.features.isEmpty)
+    let plan = try await store.proposeChat(create, from: start)
+    store.resolveChat(plan.plan.id, approve: true)
+    let id = store.project.features[0].id
+    precondition(store.bodies[0].dimensions.x == 90 && store.chatContext.contains("formulas") && store.chatContext.contains("Grande"))
+    let edit = try operations(#"""
+    [{"type":"rename_configuration","name":"Larga"},
+     {"type":"activate_configuration","name":"Normal"},
+     {"type":"set_suppressed","target":"\#(id)","suppressed":true}]
+    """#)
+    let pending = try await store.proposeChat(edit, from: store.chatSnapshot)
+    precondition(store.preview?.isEmpty == true && store.bodies.count == 1 && pending.changes.contains { $0.contains("Suprimir") })
+    store.resolveChat(pending.plan.id, approve: true)
+    precondition(store.bodies.isEmpty && store.chatContext.contains("suppressedBy"))
+    let restore = try operations(#"""
+    [{"type":"set_suppressed","target":"\#(id)","suppressed":false},
+     {"type":"delete_configuration","name":"Larga","replacement":""}]
+    """#)
+    let restored = try await store.proposeChat(restore, from: store.chatSnapshot)
+    store.resolveChat(restored.plan.id, approve: true)
+    precondition(store.bodies[0].dimensions.x == 60 && store.project.configurations?.others.isEmpty == true)
+    let current = store.chatSnapshot
+    for bad in [#"[{"type":"set_variables","variables":"ancho=1/0"}]"#,
+                #"[{"type":"set_parameter","featureId":"\#(id)","parameter":"width","valueMm":5}]"#,
+                #"[{"type":"create_configuration","name":"Otra"},{"type":"set_variables","variables":""},{"type":"activate_configuration","name":"Normal"}]"#,
+                #"[{"type":"delete_configuration","name":"Normal","replacement":""}]"#] {
+        do { _ = try await store.proposeChat(operations(bad), from: current); preconditionFailure("Invalid edit") }
+        catch { precondition(store.chatSnapshot == current && !store.hasProposal) }
+    }
+    let numbered = try operations(#"[{"type":"press_face","target":"\#(id)","faceNumber":6,"distanceMm":2,"resultRef":"a","name":"Cara"}]"#)
+    do { _ = try await store.proposeChat(numbered, from: start); preconditionFailure("Stale face accepted") }
+    catch { precondition(error.localizedDescription.contains("cambió")) }
+    print("Parametric chat: settings, preview, approval, rejection, stale faces and context passed.")
+}
+
+@MainActor
 func checkChat() async throws {
     try checkChatParsing()
     try checkChatStream()
     try checkChatHistory()
     checkComponents()
     try checkChatSchema()
+    try await checkParametricChat()
 
     let suite = "otriform.chat.checks." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
