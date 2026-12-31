@@ -635,6 +635,7 @@ struct WorkspaceChecks {
             return
         }
         if try answeredAnew() { return }
+        try await checkConstraintDocuments()
         if try runRegenerationBenchmark() { return }
         if try await runLongEdits() { return }
         let grid = SketchGrid(size: CGSize(width: 200, height: 100), u: 0, v: 0, width: 20, height: 10)

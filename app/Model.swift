@@ -157,6 +157,77 @@ struct Batch: Codable, Hashable {
     let title: String
 }
 
+extension PolygonSketch {
+    static let maxConstraints = 512
+
+    /// What a document may say in its constraints, whoever wrote it. Whether they can be met is the solver's business.
+    func checkConstraints() throws {
+        guard let constraints, !constraints.isEmpty else { return }
+        guard constraints.count <= Self.maxConstraints else {
+            throw CADFailure.message("Máximo \(Self.maxConstraints) restricciones por boceto.")
+        }
+        let corners = vertices.compactMap(\.id), holes = openingIDs ?? []
+        let circles = Set(holes), points = circles.union(corners)
+        guard points.count == corners.count + holes.count else { throw CADFailure.message("El boceto repite identificadores.") }
+        let sides = Set(vertices.prefix(vertices.count - (isPath ? 1 : 0)).compactMap(\.id))
+        let arcs = Set(vertices.filter { ($0.arcDegrees ?? 0) != 0 }.compactMap(\.id)).intersection(sides)
+        let round = circles.union(arcs)
+        var names = Set<UUID>()
+        for constraint in constraints {
+            guard names.insert(constraint.id).inserted else { throw CADFailure.message("Restricción repetida.") }
+            let refs = constraint.refs
+            func takes(_ roles: Set<UUID>...) -> Bool { refs.count == roles.count && zip(refs, roles).allSatisfy { $1.contains($0) } }
+            let found: Bool
+            var range: ClosedRange<Double>?
+            switch constraint.kind {
+            case .coincident, .horizontal, .vertical: found = takes(points, points)
+            case .distance: (found, range) = (takes(points, points), 0.001...30000)
+            case .parallel, .perpendicular: found = takes(sides, sides)
+            case .angle: (found, range) = (takes(sides, sides), -180...180)
+            case .tangent: found = takes(sides, sides.union(circles))
+            case .equal: found = takes(sides, sides) || takes(circles, circles)
+            case .concentric: found = takes(round, round)
+            case .symmetric: found = takes(points, points, sides)
+            case .radius: (found, range) = (takes(round), 0.001...10000)
+            case .diameter: (found, range) = (takes(round), 0.002...20000)
+            case .fixed: found = takes(points)
+            case .rigid: found = takes(sides)
+            }
+            // The axis of a symmetry may start at one of its points.
+            let distinct = constraint.kind == .symmetric ? Array(refs.prefix(2)) : refs
+            guard found, Set(distinct).count == distinct.count else {
+                throw CADFailure.message("La restricción «\(constraint.kind.rawValue)» usa referencias que no existen o no le sirven.")
+            }
+            if let range {
+                guard let value = constraint.value, range.contains(value) else {
+                    throw CADFailure.message("Cota «\(constraint.kind.rawValue)» ausente o fuera de rango.")
+                }
+            } else if constraint.value != nil {
+                throw CADFailure.message("La restricción «\(constraint.kind.rawValue)» no admite cota.")
+            }
+        }
+    }
+
+    /// For a profile written again from scratch, after `keepIDs`: the constraints stay, or the new profile is refused.
+    mutating func keepConstraints(of old: PolygonSketch) throws {
+        guard old.constraints?.isEmpty == false else { return }
+        constraints = old.constraints
+        var solved = self
+        do {
+            try checkConstraints()
+            try solved.solveRelations()
+        } catch {
+            throw CADFailure.message("El perfil nuevo no puede conservar las restricciones del boceto: \(error.localizedDescription) Mantén los puntos, arcos y huecos que usan, o pide al usuario que las quite.")
+        }
+        // The assistant reads coordinates with three decimals, so a small correction is not a contradiction.
+        guard zip(vertices, solved.vertices).allSatisfy({ length($0.position - $1.position) <= 0.01 }),
+              zip(openings, solved.openings).allSatisfy({ length($0 - $1) <= 0.01 }) else {
+            throw CADFailure.message("Las medidas nuevas contradicen las restricciones del boceto. Cambia la variable de la cota o pide al usuario que la quite.")
+        }
+        self = solved
+    }
+}
+
 struct Feature: Codable, Identifiable {
     var id = UUID()
     var operation: Operation
@@ -206,7 +277,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 11 // Older builds would discard inactive configurations on save.
+    static let currentVersion = 12 // Older builds would discard sketch constraints on save.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -592,6 +663,8 @@ enum Kernel {
             if case .polygon(var profile) = project.features[position].operation {
                 profile.identify(in: project.features[position].id)
                 project.features[position].operation = .polygon(profile)
+                do { try profile.checkConstraints() }
+                catch { throw CADFailure.message("\(project.features[position].title) · \(error.localizedDescription)") }
             }
             var feature = project.features[position]
             do {

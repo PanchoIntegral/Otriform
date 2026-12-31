@@ -179,7 +179,9 @@ extension Project {
 extension Operation {
     // Keys are part of the document format and independent of the inspector's translated labels.
     func resolving(_ formulas: [String: String], in variables: Variables) throws -> Operation {
-        guard formulas.count <= 16 else { throw CADFailure.message("Demasiadas fórmulas en un paso.") }
+        // A sketch has one formula per dimension, and there can be many.
+        let limit = if case .polygon = self { PolygonSketch.maxConstraints } else { 16 }
+        guard formulas.count <= limit else { throw CADFailure.message("Demasiadas fórmulas en un paso.") }
         var remaining = formulas
         func field(_ key: String, _ original: Double, _ unit: Measure.Unit = .length) throws -> Double {
             guard let source = remaining.removeValue(forKey: key) else { return original }
@@ -255,6 +257,20 @@ extension Operation {
             joint.pivotOffset.y = try field("y", joint.pivotOffset.y)
             joint.pivotOffset.z = try field("z", joint.pivotOffset.z)
             result = .joint(fixed, moving, joint)
+        case .polygon(var sketch):
+            var changed = false
+            for i in (sketch.constraints ?? []).indices {
+                let constraint = sketch.constraints![i]
+                guard let old = constraint.value else { continue }
+                let new = try field("c.\(constraint.id.uuidString)", old, constraint.kind == .angle ? .angle : .length)
+                if new != old { (sketch.constraints![i].value, changed) = (new, true) }
+            }
+            // Only then: opening a document must not move its geometry.
+            if changed {
+                try sketch.checkConstraints()
+                try sketch.solveRelations()
+            }
+            result = .polygon(sketch)
         default: result = self
         }
         guard remaining.isEmpty else { throw CADFailure.message("Una fórmula apunta a una medida inexistente.") }
