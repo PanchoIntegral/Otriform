@@ -1,5 +1,9 @@
 # Fase 28 · Rendimiento
 
+## 28-E2 corregida (`684f208`)
+
+Sin cambios apreciables: clasificar 128 vértices y 32 círculos, 16 ms; extruir esa región, 68 ms. Marcos asíncronos: 0 fuera (app 122, helper 1012, pruebas 302).
+
 ## 28-E2 (commit `fadd915`)
 
 Apple M5, macOS 27.2.1, `-O`, pantalla bloqueada. Comparación con `main` `d98080e`: extrusión de un polígono regular con 32 huecos, mediana de 11.

@@ -1,5 +1,36 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E2, segunda validación · `684f208` y `6985ee6`
+
+**Resultado: aprobada**, con una prueba obligatoria pendiente: la interfaz a mano (omitida). Según la sección 13, la entrega no puede declararse cerrada hasta ejecutarla.
+
+Equipo: Apple M5, macOS 27.2.1. Pantalla desbloqueada.
+
+| Comando | Resultado |
+|---|---|
+| `cmake` + `ctest`, `swift build` del MCP | Aprobado |
+| `OTRIFORM_TEST_CODEX=1 scripts/build-app.sh --test` | Aprobado completo, **incluido `checkMetalSheet`** |
+| `codesign --verify --deep --strict` (app y copia del zip) | Aprobado |
+| `tests/async_frames.py` (app, helper, pruebas) | 0 fuera de marco |
+| Documentos anteriores (46) | Mismos cuerpos, volúmenes y dimensiones que `d98080e` |
+
+| Fallo | Estado | Comprobación |
+|---|---|---|
+| F1 región borrada que construía otra | Corregido | Las dos variantes y borrado punto a punto; `mainName` se conserva al guardar y reabrir; ida y vuelta a auxiliar mantiene el nombre |
+| F2 reescritura del asistente | Corregido | Hexágono y octógono se rechazan; los mismos puntos y un perfil simple renombrado se aceptan sin cambiar nombres |
+| F3 barrido con varios contornos | Corregido | Paso detenido con mensaje; trayectoria con línea guía y contorno restante siguen barriendo |
+
+Las expectativas de QA no se relajaron: la corrección no tocó `tests/ContourRegressionChecks.swift` y solo añadió comprobaciones a `ConstructionChecks.swift`. Esta validación añade las de guardado, nombres, reescrituras legítimas y barrido.
+
+### Observaciones nuevas (no bloquean)
+
+- Con círculos de construcción y sin contornos adicionales, el asistente tampoco puede cambiar el número de puntos, aunque no haya ambigüedad.
+- Las observaciones de la primera validación siguen, salvo la fila 14.2 de `README.md`, ya actualizada.
+
+### Interfaz a mano: omitida
+
+Se abrió `build/Otriform.app` con una carpeta de usuario temporal. En segundo plano no se pueden usar el panel «Abrir» ni el menú desplegable «Boceto», y la solicitud de control de pantalla completa caducó sin respuesta. Quedan sin probar, de E1 y E2: restringir, contornos, regiones, teclado y VoiceOver; también el STEP en una aplicación externa y el asistente con un modelo real.
+
 ## 28-E2 · commit `fadd915`
 
 **Resultado: devuelta.** Fallan F1 a F3. Además quedan pendientes `checkMetalSheet` (bloqueada) y la interfaz a mano (omitida).

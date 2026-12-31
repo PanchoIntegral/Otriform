@@ -136,6 +136,51 @@ func checkContourRegressions() async throws {
     let swept = try Kernel.regenerate(Project(features: [course, Feature(operation: .sweep(course.id, 1))]))
     expect(swept.1.isEmpty, "F3: el barrido de un perfil con 2 contornos usa solo el principal sin avisar")
 
+    // Second validation: the new main name survives saving, and a deleted region stays deleted after reopening.
+    var renamed = sketch(rectangle(0, 0, 10, 10))
+    renamed.removeContour(PolygonSketch.mainContour)
+    try renamed.addContour(rectangle(0, 0, 20, 10))
+    let saved = try JSONDecoder().decode(PolygonSketch.self, from: JSONEncoder().encode(renamed))
+    expect(saved.mainID == renamed.mainID && saved.mainID != PolygonSketch.mainContour, "El nombre del principal no se guarda")
+    let kept = try extrusions(saved, [[saved.mainID], [PolygonSketch.mainContour], nil])
+    expect(kept.bodies.count == 2 && kept.stops[kept.steps[1].id]?.cause == .lost, "Región nueva o borrada mal resuelta al reabrir")
+
+    // Toggling the main contour to auxiliary and back gives it its name again.
+    var toggled = sketch(rectangle(0, 0, 10, 10))
+    try toggled.addContour(rectangle(20, 0, 30, 10))
+    let before = toggled.regionChoices
+    try toggled.setConstruction(before[0], true)
+    try toggled.setConstruction(before[0], false)
+    expect(toggled.regionChoices == before, "Ida y vuelta del principal: cambia el nombre")
+
+    // Rewrites that must keep working: same points on a sketch with contours, any points on a plain renamed one.
+    for (old, points) in [(windowed, rectangle(0, 0, 40, 40) + rectangle(10, 10, 10, 10)),
+                          (renamed, rectangle(0, 0, 30, 15))] {
+        let outline = Feature(operation: .polygon(old))
+        let base = try Kernel.regenerate(Project(features: [outline, Feature(operation: .extrude(outline.id, 10))])).0
+        let fields: [String: Any] = ["type": "create_polygon", "resultRef": outline.id.uuidString, "plane": "XY",
+                                     "pointsMm": points.map { [$0.x, $0.y] }]
+        let item = try JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: fields))
+        let next = try? base.applying([item])
+        if let next, case .polygon(let result) = next.features[0].operation {
+            expect(result.mainID == old.mainID && result.regionChoices == old.regionChoices, "La reescritura cambia los nombres")
+        } else {
+            expect(false, "Se rechaza una reescritura legítima")
+        }
+    }
+
+    // A sweep still takes a path with a guide line, and a profile whose only contour is not the first one drawn.
+    var guided = PolygonSketch(openPath: true, vertices: ([[0, 0], [30, 0], [30, 20]] as [SIMD2<Double>]).map { SketchVertex(position: $0) })
+    try guided.addLine([0, 10], [30, 10])
+    var only = sketch(rectangle(0, 0, 40, 40))
+    try only.addContour(rectangle(100, 0, 40, 40))
+    only.removeContour(PolygonSketch.mainContour)
+    for (name, profile) in [("trayectoria con guía", guided), ("contorno restante", only)] {
+        let route = Feature(operation: .polygon(profile))
+        let result = try Kernel.regenerate(Project(features: [route, Feature(operation: .sweep(route.id, 1))]))
+        expect(result.1.count == 1, "Barrido de \(name): \(result.2.values.map(\.message))")
+    }
+
     guard failures.isEmpty else { throw CADFailure.message("Regresiones 28.10:\n- " + failures.joined(separator: "\n- ")) }
     print("QA 28.10 regressions passed.")
 }
