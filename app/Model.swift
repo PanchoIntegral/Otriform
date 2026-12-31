@@ -353,7 +353,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 13 // Older builds would discard contours, construction geometry and regions on save.
+    static let currentVersion = 14 // Older builds would discard projections on save, or move what they hold.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -706,6 +706,141 @@ enum Kernel {
         return volume
     }
 
+    /// The curves of one face or edge of `shape` on the plane of the sketch.
+    private static func curves(_ shape: Shape, _ source: ProjectionSource, of sketch: PolygonSketch, _ shapes: [UUID: Shape]) throws -> ProjectedCurves {
+        var frame = FXFrame(), out = FXProjection(), error = FXError()
+        if let support = sketch.support {
+            guard let base = shapes[support.body] else { throw CADFailure.message("Falta el soporte del boceto.") }
+            guard fx_frame(base.pointer, support.face, &frame, &error) != 0 else { throw failure(&error) }
+        }
+        let (face, edge): (UInt32, UInt32) = switch source {
+        case .face(let number): (number, 0)
+        case .edge(let number): (0, number)
+        }
+        let done = withUnsafePointer(to: frame) {
+            fx_project(shape.pointer, face, edge, sketch.plane.rawValue, sketch.support == nil ? nil : $0, &out, &error)
+        }
+        guard done != 0 else { throw failure(&error) }
+        defer { fx_free_projection(out) }
+        func rounded(_ value: Double) -> Double { (value * 1e9).rounded() / 1e9 }
+        let points = out.points
+        let chains = UnsafeBufferPointer(start: out.chains, count: out.chainCount).map { chain in
+            let own = Array(UnsafeBufferPointer(start: points! + chain.start, count: chain.count))
+            var result = ProjectedCurves.Chain(points: [], arcs: [])
+            for (i, p) in own.enumerated() {
+                let a = SIMD2(p.u, p.v), side = chain.closed != 0 || i+1 < own.count
+                var degrees = side ? atan(p.bulge) * 720 / .pi : 0
+                result.points.append(SIMD2(rounded(a.x), rounded(a.y)))
+                // A side of a sketch takes up to 180 degrees: a longer arc is split in two.
+                if abs(degrees) > 180 + 1e-6 {
+                    let next = own[(i+1) % own.count], chord = SIMD2(next.u, next.v) - a, angle = degrees * .pi / 180
+                    let center = a + chord/2 + SIMD2(-chord.y, chord.x) * (0.5 / tan(angle/2))
+                    let arm = a - center, c = cos(angle/2), s = sin(angle/2)
+                    let middle = center + SIMD2(arm.x*c - arm.y*s, arm.x*s + arm.y*c)
+                    degrees /= 2
+                    result.arcs.append(rounded(degrees))
+                    result.points.append(SIMD2(rounded(middle.x), rounded(middle.y)))
+                }
+                result.arcs.append(abs(degrees) < 1e-9 ? nil : rounded(degrees))
+            }
+            if chain.closed != 0, let first = result.points.first {
+                result.points.append(first)
+                result.arcs.append(nil)
+            }
+            return result
+        }
+        let circles = UnsafeBufferPointer(start: out.circles, count: out.circleCount).map { SIMD3(rounded($0.u), rounded($0.v), rounded($0.radius)) }
+        return ProjectedCurves(chains: chains, circles: circles)
+    }
+
+    /// Where the geometry of a projection is now.
+    private static func target(_ sketch: PolygonSketch, _ projection: SketchProjection, _ shapes: [UUID: Shape]) throws -> PolygonSketch {
+        func stop(_ cause: StepStop.Cause, _ what: String) -> StepStop { StepStop(cause: cause, message: what + " Reasigna o desvincula la proyección.") }
+        do {
+            guard let shape = shapes[projection.body] else { throw stop(.lost, "Ya no está el cuerpo proyectado.") }
+            let topology = try shape.topology.get()
+            let what = projection.edge == nil ? "cara" : "arista"
+            let source: ProjectionSource
+            switch projection.edge.map(topology.resolve) ?? projection.face.map(topology.resolve) ?? .lost {
+            case .found(let number): source = projection.edge == nil ? .face(number) : .edge(number)
+            case .lost: throw stop(.lost, "Ya no existe la \(what) proyectada.")
+            case .ambiguous: throw stop(.ambiguous, "No se puede saber cuál es ahora la \(what) proyectada.")
+            }
+            guard let result = try sketch.replacing(projection.entities, with: curves(shape, source, of: sketch, shapes)) else {
+                throw stop(.lost, "La \(what) proyectada ya no tiene la misma forma.")
+            }
+            return result
+        } catch let error as StepStop {
+            throw error
+        } catch {
+            throw stop(.lost, "No se pudo proyectar: \(error.localizedDescription)")
+        }
+    }
+
+    /// Follows every projection to where its body is now. Throws a `StepStop`, and then the sketch stays as it was.
+    private static func reproject(_ sketch: inout PolygonSketch, _ shapes: [UUID: Shape]) throws {
+        var next = sketch
+        for projection in sketch.projections ?? [] { next = try target(next, projection, shapes) }
+        var result = sketch
+        do { try result.follow(next) }
+        catch { throw StepStop(cause: .lost, message: "Con lo proyectado ahora no se cumplen las restricciones. \(error.localizedDescription)") }
+        sketch = result
+    }
+
+    /// For `Project.projecting`.
+    static func projecting(_ project: Project, _ source: ProjectionSource, of body: UUID, into sketch: PolygonSketch,
+                           at feature: UUID, replacing: UUID?) throws -> PolygonSketch {
+        let shapes = try evaluate(project).shapes
+        try project.checkSource(body, of: feature)
+        guard let shape = shapes[body] else { throw CADFailure.message("Ese paso no tiene cuerpo ahora.") }
+        var result = sketch
+        result.identify(in: feature)
+        let topology = try shape.topology.get()
+        var entry = SketchProjection(body: body)
+        switch source {
+        case .edge(let number): entry.edge = try topology.reference(edge: number)
+        case .face(let number): entry.face = try topology.reference(face: number)
+        }
+        let curves = try curves(shape, source, of: result, shapes)
+        guard let replacing else {
+            guard (result.projections?.count ?? 0) < PolygonSketch.maxProjections else {
+                throw CADFailure.message("Máximo \(PolygonSketch.maxProjections) proyecciones por boceto.")
+            }
+            entry.entities = try result.write(curves)
+            result.projections = (result.projections ?? []) + [entry]
+            return result
+        }
+        guard let i = result.projections?.firstIndex(where: { $0.id == replacing }) else {
+            throw CADFailure.message("La proyección ya no existe.")
+        }
+        entry.id = replacing
+        entry.entities = result.projections![i].entities
+        if let target = result.replacing(entry.entities, with: curves) {
+            result.projections![i] = entry
+            try result.follow(target)
+        } else {
+            // Another kind of geometry: it takes new names, and what was written about the old ones goes.
+            let old = entry.entities
+            result.projections![i].entities = []
+            for id in old { result.removeContour(id) }
+            entry.entities = try result.write(curves)
+            result.projections![i] = entry
+            try result.solveRelations()
+        }
+        return result
+    }
+
+    /// For `Project.projectionProblems`.
+    static func projectionProblems(_ project: Project, _ sketch: PolygonSketch) throws -> [UUID: StepStop] {
+        let shapes = try evaluate(project).shapes
+        var result: [UUID: StepStop] = [:]
+        for projection in sketch.projections ?? [] {
+            do { _ = try target(sketch, projection, shapes) }
+            catch let stop as StepStop { result[projection.id] = stop }
+        }
+        return result
+    }
+
     /// Also gives back the project with a reference for every face and edge, and the numbers they have now.
     ///
     /// A step that stops stays as it was, reference included, so it goes on by itself once its face or edge is back.
@@ -743,7 +878,7 @@ enum Kernel {
             if case .polygon(var profile) = project.features[position].operation {
                 profile.identify(in: project.features[position].id)
                 project.features[position].operation = .polygon(profile)
-                do { try profile.checkConstraints() }
+                do { try profile.checkConstraints(); try profile.checkProjections() }
                 catch { throw CADFailure.message("\(project.features[position].title) · \(error.localizedDescription)") }
             }
             var feature = project.features[position]
@@ -758,7 +893,7 @@ enum Kernel {
                     throw StepStop.waiting(for: first)
                 }
                 // Otherwise the stopped step could not be repaired any more.
-                if let user = (feature.operation.inputs + graph.consumed[feature.id]!).lazy.compactMap({ held[$0] }).first {
+                if let user = (feature.operation.worked + graph.consumed[feature.id]!).lazy.compactMap({ held[$0] }).first {
                     throw CADFailure.message("Ese cuerpo es el que usa «\(user.title)», que está detenido. Repara o elimina antes ese paso.")
                 }
                 var error = FXError()
@@ -820,7 +955,12 @@ enum Kernel {
                     }
                     sketches[feature.id] = feature.operation
                     continue
-                case .polygon(let profile):
+                case .polygon(var profile):
+                    if profile.projections != nil {
+                        try reproject(&profile, shapes)
+                        feature.operation = .polygon(profile)
+                        project.features[position] = feature
+                    }
                     try profile.validate()
                     if let support = profile.support {
                         var frame = FXFrame()

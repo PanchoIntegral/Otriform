@@ -101,7 +101,8 @@ struct PolygonSketch: Codable, Equatable {
             let current = openings
             let ids = written.isEmpty ? [] : matched(written, to: self)
             // A circle with Punto fijo keeps its center and radius whatever is written.
-            for (i, id) in ids.enumerated() where isFixed(id) {
+            let linked = readOnlyIDs
+            for (i, id) in ids.enumerated() where isFixed(id) || linked.contains(id) {
                 if let old = openingIDs?.firstIndex(of: id) { written[i] = current[old] }
             }
             openingIDs = ids.isEmpty ? nil : ids
@@ -112,6 +113,7 @@ struct PolygonSketch: Codable, Equatable {
     }
     /// Removes that very opening: two equal ones cannot be told apart through `openings`.
     mutating func removeOpening(_ i: Int) {
+        if let id = openingIDs?[i], readOnlyIDs.contains(id) { return }
         var list = openings
         list.remove(at: i)
         openingIDs?.remove(at: i)
@@ -295,12 +297,14 @@ struct PolygonSketch: Codable, Equatable {
     /// which goes away when it closes again.
     mutating func setConstruction(_ id: UUID, _ on: Bool) throws {
         if openingIDs?.contains(id) == true {
+            guard !readOnlyIDs.contains(id) else { throw Self.linked }
             let others = (constructionOpenings ?? []).filter { $0 != id }
             let list = others + (on ? [id] : [])
             constructionOpenings = list.isEmpty ? nil : list
             return
         }
         guard let r = range(of: id) else { throw CADFailure.message("El contorno no existe.") }
+        try requireUnlinked([r.lowerBound])
         let first = r.lowerBound, last = r.upperBound-1
         guard (vertices[first].construction == true) != on else { return }
         if on {
@@ -363,7 +367,7 @@ struct PolygonSketch: Codable, Equatable {
     /// Removes a whole contour or a circle.
     mutating func removeContour(_ id: UUID) {
         if let h = openingIDs?.firstIndex(of: id) { return removeOpening(h) }
-        guard let r = range(of: id) else { return }
+        guard let r = range(of: id), !isProjected(vertex: r.lowerBound) else { return }
         if vertices[r.lowerBound].contour == nil { mainName = UUID() }
         for i in r.reversed() {
             vertices.remove(at: i)
@@ -478,6 +482,7 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     mutating func trimCorner(_ i: Int, distance: Double) throws {
+        try requireUnlinked([i])
         let prev = previous(i)
         guard hasSide(prev), hasSide(i), vertices.count < 128, distance >= 0.001, distance+0.001 < min(length(vector(prev)),length(vector(i))),
               vertices[prev].arcDegrees == nil, vertices[i].arcDegrees == nil,
@@ -496,6 +501,7 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     mutating func extendCorner(_ i: Int) throws {
+        try requireUnlinked([i])
         let prev = previous(i)
         let j = next(i)
         guard contourRange(i).count > 3, [prev,i,j].allSatisfy({ hasSide($0) && vertices[$0].arcDegrees == nil && vertices[$0].rule != .rigid && vertices[$0].lockedLength == nil && vertices[$0].fixed != true }),
@@ -517,6 +523,12 @@ struct PolygonSketch: Codable, Equatable {
         vertices.remove(at: i)
         pruneConstraints(lostPoints: ends)
         repairReferences(afterRemoving: i)
+    }
+
+    private static let linked = CADFailure.message("La geometría proyectada es de solo lectura. Desvincúlala para editarla.")
+
+    private func requireUnlinked(_ points: [Int]) throws {
+        guard !points.contains(where: isProjected) else { throw Self.linked }
     }
 
     private func isFixed(_ id: UUID?) -> Bool {
@@ -552,7 +564,7 @@ struct PolygonSketch: Codable, Equatable {
     mutating func appendVertex(_ position: SIMD2<Double>, to contour: UUID? = nil) {
         let contour = contour ?? mainID
         let r = range(of: contour)
-        guard r != nil || contour == mainID else { return }
+        guard r != nil || contour == mainID, r.map({ isProjected(vertex: $0.lowerBound) }) != true else { return }
         var lost: Set<UUID> = []
         if let last = r.map({ $0.upperBound-1 }) {
             vertices[last].lockedLength = nil
@@ -568,6 +580,7 @@ struct PolygonSketch: Codable, Equatable {
 
     /// The side before the point merges with the removed one: neither keeps its rules.
     mutating func removeVertex(_ i: Int) {
+        guard !isProjected(vertex: i) else { return }
         let previous = previous(i)
         let merged = vertices[previous].id
         vertices[previous].lockedLength = nil
@@ -638,6 +651,7 @@ struct PolygonSketch: Codable, Equatable {
 
     // Move each connected group by the same amount along its constrained axis.
     mutating func move(_ i: Int, to point: SIMD2<Double>, keeping anchor: Int? = nil) throws {
+        try requireUnlinked([i])
         // Lengths, relative rules and constraints need the solver. Plain rules move as connected groups.
         if anchor == nil, constraints?.isEmpty == false || vertices.contains(where: { $0.rule.relative || $0.lockedLength != nil }) {
             guard vertices[i].fixed != true,
@@ -672,6 +686,7 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     mutating func orient(_ i: Int, degrees: Double) throws {
+        try requireUnlinked([i])
         guard degrees.isFinite else { throw CADFailure.message("Ángulo no válido.") }
         let angle = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
         let target = vertices[i].position + SIMD2(cos(angle),sin(angle)) * length(vector(i))
@@ -683,6 +698,7 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     mutating func setSegment(_ i: Int, rule: SegmentRule, length mm: Double) throws {
+        try requireUnlinked([i])
         guard mm.isFinite, (0.001...30000).contains(mm) else { throw CADFailure.message("Longitud no válida.") }
         let d = vector(i)
         guard length(d) > 0 else { throw CADFailure.message("Separa los vértices coincidentes.") }

@@ -29,7 +29,7 @@ func checkConstraintDocuments() async throws {
     // Version 11 opens as it was.
     var old = project(sketch)
     old.schemaVersion = 11
-    precondition(Project.currentVersion == 13)
+    precondition(Project.currentVersion == 14)
     let opened = try Kernel.regenerate(JSONDecoder().decode(Project.self, from: JSONEncoder().encode(old))).0
     precondition(profile(opened) == sketch && profile(opened).vertices.map(\.id) == p && profile(opened).openingIDs == [hole])
     precondition(profile(opened).constraints == nil && opened.features.map(\.id) == old.features.map(\.id))
@@ -116,12 +116,12 @@ func checkConstraintDocuments() async throws {
     }
     // The model may write the id of a dimension in lowercase.
     let linked = try apply(["type": "set_formula", "target": step, "parameter": key.lowercased(), "expression": "40"])
-    precondition(linked.features[0].formulas == [key: "40"] && linked.schemaVersion == 13)
+    precondition(linked.features[0].formulas == [key: "40"] && linked.schemaVersion == 14)
     var twins = sketch
     twins.openings = [[20, 10, 3], [20, 10, 3]]
     let survivor = twins.openingIDs![1]
     twins.constraints = [SketchConstraint(kind: .radius, refs: [twins.openingIDs![0]], value: 3)]
     twins.removeOpening(0)
     precondition(twins.openingIDs == [survivor] && twins.constraints?.isEmpty != false)
-    print("Constraint documents: version 13, validation, formulas and proposals passed.")
+    print("Constraint documents: version 14, validation, formulas and proposals passed.")
 }
