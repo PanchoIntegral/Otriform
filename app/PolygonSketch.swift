@@ -72,6 +72,10 @@ struct PolygonSketch: Codable, Equatable {
     var constructionOpenings: [UUID]?
     /// Names the region bounded by the main contour, which has no contour id.
     static let mainContour = UUID(uuid: (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0))
+    /// Nil is `mainContour`, as in older documents. A region name never passes to another contour, so a main
+    /// contour that goes away takes its name with it and the next one gets another.
+    var mainName: UUID?
+    var mainID: UUID { mainName ?? Self.mainContour }
     var openPath: Bool?
     var isPath: Bool { openPath == true }
     var support: SketchSupport?
@@ -183,7 +187,7 @@ struct PolygonSketch: Codable, Equatable {
 
     // MARK: Contours
 
-    func contourID(_ i: Int) -> UUID { vertices[i].contour ?? Self.mainContour }
+    func contourID(_ i: Int) -> UUID { vertices[i].contour ?? mainID }
 
     /// The vertices of the contour of vertex `i`.
     func contourRange(_ i: Int) -> Range<Int> {
@@ -239,8 +243,8 @@ struct PolygonSketch: Codable, Equatable {
         guard construction || !isPath else { throw CADFailure.message("Una trayectoria tiene un solo recorrido.") }
         try requireRoom(vertices: positions.count)
         try positions.forEach(checkPosition)
-        let main = !construction && range(of: Self.mainContour) == nil
-        let id = main ? Self.mainContour : UUID()
+        let main = !construction && !vertices.contains { $0.contour == nil }
+        let id = main ? mainID : UUID()
         for (k, p) in positions.enumerated() {
             insert(SketchVertex(position: p, contour: main ? nil : id, construction: construction ? true : nil),
                    at: main ? k : vertices.count)
@@ -301,9 +305,10 @@ struct PolygonSketch: Codable, Equatable {
                 insert(end, at: r.upperBound)
                 constraints = (constraints ?? []) + [SketchConstraint(kind: .coincident, refs: [vertices[first].id!, end.id!])]
             }
-            let name = id == Self.mainContour ? UUID() : id
+            // The auxiliary contour keeps its name; the next main one gets another.
+            if vertices[first].contour == nil { mainName = UUID() }
             for i in first..<(first + r.count + (r.count >= 3 ? 1 : 0)) {
-                vertices[i].contour = name
+                vertices[i].contour = id
                 vertices[i].construction = true
             }
             // shortcut: a tangency across the closing corner is dropped; keep it if anyone misses it.
@@ -327,7 +332,9 @@ struct PolygonSketch: Codable, Equatable {
                     }
                 }
             }
-            if range(of: Self.mainContour) == nil {
+            // Without a main contour this one takes its place, under its own name.
+            if !vertices.contains(where: { $0.contour == nil }) {
+                mainName = id == Self.mainContour ? nil : id
                 for i in first..<end { vertices[i].contour = nil }
                 let order = Array(first..<end) + Array(0..<first) + Array(end..<vertices.count)
                 let moved = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
@@ -345,6 +352,7 @@ struct PolygonSketch: Codable, Equatable {
     mutating func removeContour(_ id: UUID) {
         if let h = openingIDs?.firstIndex(of: id) { return removeOpening(h) }
         guard let r = range(of: id) else { return }
+        if vertices[r.lowerBound].contour == nil { mainName = UUID() }
         for i in r.reversed() {
             vertices.remove(at: i)
             repairReferences(afterRemoving: i)
@@ -375,8 +383,10 @@ struct PolygonSketch: Codable, Equatable {
     /// For a profile that was written again from scratch, as the assistant does. A side goes on being the same one when it
     /// begins at the same point, or has the same place among as many, and in both cases runs in about the same direction.
     mutating func keepIDs(of old: PolygonSketch) {
-        // A flat rewrite with as many points keeps the contours and the construction geometry.
-        if vertices.count == old.vertices.count, vertices.allSatisfy({ $0.contour == nil && $0.construction == nil }) {
+        mainName = old.mainName
+        // A flat rewrite says which contour each point belongs to only if it leaves every one of them where it was.
+        if vertices.count == old.vertices.count, vertices.allSatisfy({ $0.contour == nil && $0.construction == nil }),
+           zip(vertices, old.vertices).allSatisfy({ length($0.position - $1.position) <= 0.001 }) {
             for i in vertices.indices {
                 vertices[i].contour = old.vertices[i].contour
                 vertices[i].construction = old.vertices[i].construction
@@ -527,9 +537,10 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     /// The new point splits the closing side, so what was written about that side goes.
-    mutating func appendVertex(_ position: SIMD2<Double>, to contour: UUID = mainContour) {
+    mutating func appendVertex(_ position: SIMD2<Double>, to contour: UUID? = nil) {
+        let contour = contour ?? mainID
         let r = range(of: contour)
-        guard r != nil || contour == Self.mainContour else { return }
+        guard r != nil || contour == mainID else { return }
         var lost: Set<UUID> = []
         if let last = r.map({ $0.upperBound-1 }) {
             vertices[last].lockedLength = nil
@@ -551,6 +562,7 @@ struct PolygonSketch: Codable, Equatable {
         vertices[previous].reference = nil
         vertices[previous].rule = .free
         vertices[previous].arcDegrees = nil
+        if vertices[i].contour == nil && contourRange(i).count == 1 { mainName = UUID() }
         vertices.remove(at: i)
         pruneConstraints(lostSides: Set([merged].compactMap { $0 }))
         repairReferences(afterRemoving: i)
@@ -576,7 +588,7 @@ struct PolygonSketch: Codable, Equatable {
         guard Set(ranges.map { contourID($0.lowerBound) }).count == ranges.count,
               ranges.allSatisfy({ r in
                   let first = vertices[r.lowerBound]
-                  return first.contour != Self.mainContour && (first.contour != nil || r.lowerBound == 0 && first.construction != true)
+                  return first.contour != mainID && (first.contour != nil || r.lowerBound == 0 && first.construction != true)
                       && vertices[r].allSatisfy { ($0.construction == true) == (first.construction == true) }
               }) else {
             throw CADFailure.message("Los contornos del boceto no son válidos.")

@@ -238,7 +238,7 @@ struct PolygonEditor: View {
     /// The contour that new vertices go to: the one of the chosen point, unless it is auxiliary.
     private var target: UUID {
         guard sketch.vertices.indices.contains(selected), sketch.vertices[selected].construction != true
-        else { return PolygonSketch.mainContour }
+        else { return sketch.mainID }
         return sketch.contourID(selected)
     }
 

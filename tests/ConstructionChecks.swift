@@ -95,6 +95,14 @@ func checkConstruction() throws {
     try open.addContour(square(5),construction: true)
     precondition(throwing { try open.trimCorner(0,distance: 1) })
 
+    // Erasing the main contour point by point and drawing again gives it another name.
+    var redrawn = PolygonSketch(vertices: square(5).map { SketchVertex(position: $0) })
+    precondition(redrawn.mainID == PolygonSketch.mainContour)
+    for i in (0..<4).reversed() { redrawn.removeVertex(i) }
+    for p in square(5) { redrawn.appendVertex(p) }
+    precondition(redrawn.points.count == 4 && redrawn.loops[0].id != PolygonSketch.mainContour)
+    try redrawn.validate()
+
     // A rewrite keeps the names of construction points and the construction circles.
     var rewritten = PolygonSketch(vertices: sketch.vertices.map { SketchVertex(position: $0.position) })
     rewritten.openings = sketch.openings

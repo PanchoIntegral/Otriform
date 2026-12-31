@@ -260,7 +260,7 @@ extension PolygonSketch {
     /// Otherwise the nesting. Throws what is wrong with a closed outline.
     func nesting() throws -> [Int]? {
         var error = FXError()
-        let outline = points, holes = bores, main = loops.map(\.id) == [Self.mainContour]
+        let outline = points, holes = bores, main = loops.map(\.id) == [mainID]
         if main, fx_validate_polygon(plane.rawValue, outline, outline.count, holes, holes.count, &error) != 0 { return nil }
         if !main { return try regionParents() }
         if let parents = try? regionParents(), parents.dropFirst().contains(where: { $0 != 0 }) { return parents }
@@ -271,7 +271,7 @@ extension PolygonSketch {
     func solid(_ chosen: [UUID]?) throws -> SketchRegion? {
         let gone = StepStop(cause: .lost, message: "La región elegida ya no existe en el perfil. Elige otra.")
         guard let parents = try nesting() else {
-            guard chosen == nil || chosen == [Self.mainContour] else { throw gone }
+            guard chosen == nil || chosen == [mainID] else { throw gone }
             return nil
         }
         let ids = try regionIDs(parents: parents)
@@ -932,7 +932,10 @@ enum Kernel {
                 case .sweep(let id, let radius):
                     guard case .polygon(let path) = sketches[id], path.support == nil, path.bores.isEmpty
                     else { throw CADFailure.message("Elige un perfil libre sin huecos en un plano principal.") }
-                    let outline = path.points
+                    guard path.isPath || path.loops.count == 1 else {
+                        throw StepStop(cause: .ambiguous, message: "El barrido recorre un solo contorno y el perfil tiene \(path.loops.count). Usa otro perfil o deja uno solo.")
+                    }
+                    let outline = path.isPath ? path.points : path.loops[0].points
                     pointer = fx_sweep(path.plane.rawValue,outline,outline.count,radius,&error)
                 case .mate(let fixed, let moving, let axis, let gap):
                     guard fixed != moving else { throw CADFailure.message("Elige dos cuerpos distintos.") }

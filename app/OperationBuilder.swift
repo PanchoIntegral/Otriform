@@ -407,7 +407,7 @@ extension Project {
                     case (.polygon(let old), .polygon(var profile)):
                         profile.keepIDs(of: old)
                         guard profile.keepsContours(of: old) else {
-                            throw CADFailure.message("El perfil nuevo eliminaría contornos o geometría de construcción del boceto. Envía los mismos puntos, en el mismo orden y número, y conserva sus círculos, o pide al usuario que lo edite.")
+                            throw CADFailure.message("No se puede saber qué puntos del perfil nuevo pertenecen a cada uno de los contornos o a la geometría de construcción del boceto. Envía los mismos puntos, sin moverlos y en el mismo orden, y conserva sus círculos, o pide al usuario que lo edite.")
                         }
                         try profile.keepConstraints(of: old)
                         added[0].operation = .polygon(profile)
