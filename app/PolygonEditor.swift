@@ -17,12 +17,22 @@ struct PolygonEditor: View {
     @State private var dragging: Int?
     @State private var history: [PolygonSketch] = []
     @State private var rejected: PolygonSketch?
-    @State private var diagnosis: [String] = []
+    @State private var diagnosis: SketchDiagnosis?
+    @State private var diagnosisTicket = 0
+    @State private var constraining = false
+    @State private var picks: [SketchPick] = []
+    /// Where the dragged point is asked to go next, while another position is being solved.
+    @State private var dragTarget: (vertex: Int, to: SIMD2<Double>)?
+    @State private var solving = false
+    @State private var released = true
+    @State private var edition = 0
 
     init(store: Workspace, feature: Feature, profile: PolygonSketch, triangles: [SIMD2<Double>] = []) {
         self.triangles = triangles
         self.store = store
         self.feature = feature
+        var profile = profile
+        profile.identify(in: feature.id) // Constraints need every point and opening named.
         _sketch = State(initialValue: profile)
         _span = State(initialValue: Self.extent(profile, triangles))
     }
@@ -32,7 +42,8 @@ struct PolygonEditor: View {
         return max(1, radius * 1.15)
     }
 
-    private func change(record: Bool = true, _ update: (inout PolygonSketch) throws -> Void) {
+    private func change(_ update: (inout PolygonSketch) throws -> Void) {
+        endDrag()
         var next = sketch
         do {
             try update(&next)
@@ -41,7 +52,7 @@ struct PolygonEditor: View {
             rejected = nil
             store.issue = nil
             guard next != sketch else { return }
-            if record { history = Array(history.suffix(49)) + [sketch] }
+            history = Array(history.suffix(49)) + [sketch]
             sketch = next
         } catch {
             warning = error.localizedDescription
@@ -49,16 +60,76 @@ struct PolygonEditor: View {
         }
     }
 
+    // A failed solve of 128 vertices takes some 75 ms: drags are solved away from the main thread,
+    // one at a time and only for the latest position.
+    private func solveDrag() {
+        guard !solving, let goal = dragTarget else { return }
+        dragTarget = nil
+        solving = true
+        let base = sketch, asked = edition
+        DispatchQueue.global(qos: .userInteractive).async {
+            let result = Result {
+                var next = base
+                try next.move(goal.vertex, to: goal.to)
+                try next.solveRelations()
+                return next
+            }
+            DispatchQueue.main.async {
+                solving = false
+                if asked == edition {
+                    switch result {
+                    case .success(let next): (sketch, warning, rejected, store.issue) = (next, nil, nil, nil)
+                    case .failure(let error): warning = error.localizedDescription
+                    }
+                    if released && dragTarget == nil { endDrag() }
+                }
+                solveDrag()
+            }
+        }
+    }
+
+    /// One undo step for a whole drag. Whatever is still being solved for it is discarded.
+    private func endDrag() {
+        edition += 1
+        dragTarget = nil
+        if let dragStart, dragStart != sketch { history = Array(history.suffix(49)) + [dragStart] }
+        dragStart = nil
+    }
+
     // Off the main thread and only once the sketch rests, so dragging 128 vertices stays fluid.
-    private func diagnose() async {
-        diagnosis = []
-        let subject = rejected ?? sketch
-        guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
-        let result = await Task.detached { subject.diagnose() }.value
-        guard !Task.isCancelled else { return }
-        let unsettled = rejected != nil && result.freedom != nil
-        diagnosis = (unsettled ? ["Las reglas calculadas son compatibles, pero el ajuste no terminó."] : [])
-            + result.lines(for: subject)
+    // Without async functions: the sketch holds SIMD3 (see README-INTEGRACION.md, Swift 6.4).
+    private func diagnose(_ subject: PolygonSketch) {
+        diagnosisTicket += 1
+        let ticket = diagnosisTicket
+        diagnosis = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard ticket == diagnosisTicket else { return }
+            DispatchQueue.global().async {
+                let result = subject.diagnose()
+                DispatchQueue.main.async {
+                    guard ticket == diagnosisTicket else { return }
+                    diagnosis = result
+                    AccessibilityNotification.Announcement(SketchStatus(result, discarded: rejected != nil).text).post()
+                }
+            }
+        }
+    }
+
+    private var status: some View {
+        let status = SketchStatus(diagnosis, discarded: rejected != nil)
+        return VStack(alignment: .leading, spacing: 4) {
+            if sketch.vertices.isEmpty {
+                Text("Sin geometría").foregroundStyle(.secondary)
+            } else {
+                Label(status.text, systemImage: status.icon).font(.headline).foregroundStyle(status.color)
+                if let diagnosis, status.state != .defined && status.state != .under {
+                    let unsettled = rejected != nil && diagnosis.freedom != nil
+                    ForEach(unsettled ? ["Las reglas calculadas son compatibles, pero el ajuste no terminó."]
+                            : Array(diagnosis.lines(for: rejected ?? sketch).dropFirst(status.state == .redundant ? 1 : 0)), id: \.self) { Text($0).font(.callout) }
+                }
+                Text("Diagnóstico local. Puede variar con tramos alineados.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     var body: some View {
@@ -91,45 +162,19 @@ struct PolygonEditor: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 drawing
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Vértices · \(sketch.vertices.count)").font(.headline)
-                        if sketch.vertices.indices.contains(selected) {
-                            controls(selected).id(selected)
-                        } else {
-                            Text("Haz clic en la cuadrícula para colocar el primer punto.").foregroundStyle(.secondary)
-                        }
-                        Divider()
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(rejected == nil ? "Restricciones" : "Cambio descartado").font(.headline)
-                            ForEach(diagnosis.isEmpty ? ["Calculando…"] : diagnosis, id: \.self) { Text($0).font(.callout) }
-                            Text("Diagnóstico local. Puede variar con tramos alineados.").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Divider()
-                        Button("Añadir hueco",systemImage: "plus.circle") {
-                            change { $0.openings.append([0,0,2]) }
-                        }.disabled(sketch.openings.count >= 32 || sketch.isPath)
-                        ForEach(Array(sketch.openings.enumerated()),id: \.offset) { index, opening in
-                            HStack {
-                                Text("Hueco \(index+1)").bold()
-                                Spacer()
-                                Button("Eliminar",systemImage: "trash") {
-                                    change { $0.openings.remove(at:index) }
-                                }.labelStyle(.iconOnly)
-                            }
-                            ForEach(0..<3, id: \.self) { axis in
-                                LabeledContent(["Centro U","Centro V","Radio (mm)"][axis]) {
-                                    TextField("Hueco", value: Binding(get: { opening[axis] }, set: { value in
-                                        guard sketch.openings.indices.contains(index) else { return }
-                                        change { $0.openings[index][axis] = value }
-                                    }), format: .number).labelsHidden()
-                                }
-                            }
-                        }
-                        Text(sketch.isPath ? "Traza el recorrido del barrido desde P1 hasta el último punto." : "Cada clic añade un vértice. Arrastra un punto para moverlo. La línea discontinua indica el cierre automático.")
-                            .font(.callout).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    status
+                    Picker("Panel", selection: $constraining) {
+                        Text("Dibujar").tag(false)
+                        Text("Restringir").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden()
+                    ScrollView {
+                        if constraining {
+                            ConstraintPanel(sketch: sketch, shown: rejected ?? sketch, diagnosis: diagnosis,
+                                            formulas: feature.formulas ?? [:], picks: $picks) { change($0) }
+                        } else { geometry }
                     }
-                }.frame(width: 230)
+                }.frame(width: 250)
             }
             if let error = warning ?? store.issue {
                 Text(error).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
@@ -137,6 +182,7 @@ struct PolygonEditor: View {
             Divider()
             HStack {
                 Button("Deshacer", systemImage: "arrow.uturn.backward") {
+                    endDrag()
                     if let previous = history.popLast() {
                         sketch = previous
                         selected = max(0, previous.vertices.count - 1)
@@ -153,15 +199,54 @@ struct PolygonEditor: View {
                 Button("Aplicar boceto") {
                     var result = feature
                     result.operation = .polygon(sketch)
+                    result.formulas = feature.formulas(keeping: sketch)
                     store.issue = nil
                     warning = nil
                     store.apply(result) { dismiss() }
-                }.buttonStyle(.borderedProminent).disabled(sketch.vertices.count < (sketch.isPath ? 2 : 3))
+                }.buttonStyle(.borderedProminent).disabled(solving || sketch.vertices.count < (sketch.isPath ? 2 : 3))
             }
         }
         .padding(20).frame(minWidth: 810, idealWidth: 940, minHeight: 530, idealHeight: 620)
         .disabled(store.busy).interactiveDismissDisabled()
-        .task(id: rejected ?? sketch) { await diagnose() }
+        .onChange(of: rejected ?? sketch, initial: true) { _, subject in diagnose(subject) }
+        .onChange(of: sketch) { _, next in
+            let existing = Set(next.pickable)
+            picks.removeAll { !existing.contains($0) }
+        }
+    }
+
+    private var geometry: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Vértices · \(sketch.vertices.count)").font(.headline)
+            if sketch.vertices.indices.contains(selected) {
+                controls(selected).id(selected)
+            } else {
+                Text("Haz clic en la cuadrícula para colocar el primer punto.").foregroundStyle(.secondary)
+            }
+            Divider()
+            Button("Añadir hueco",systemImage: "plus.circle") {
+                change { $0.openings.append([0,0,2]) }
+            }.disabled(sketch.openings.count >= 32 || sketch.isPath)
+            ForEach(Array(sketch.openings.enumerated()),id: \.offset) { index, opening in
+                HStack {
+                    Text("Hueco \(index+1)").bold()
+                    Spacer()
+                    Button("Eliminar",systemImage: "trash") {
+                        change { $0.openings.remove(at:index) }
+                    }.labelStyle(.iconOnly)
+                }
+                ForEach(0..<3, id: \.self) { axis in
+                    LabeledContent(["Centro U","Centro V","Radio (mm)"][axis]) {
+                        TextField("Hueco", value: Binding(get: { opening[axis] }, set: { value in
+                            guard sketch.openings.indices.contains(index) else { return }
+                            change { $0.openings[index][axis] = value }
+                        }), format: .number).labelsHidden()
+                    }
+                }
+            }
+            Text(sketch.isPath ? "Traza el recorrido del barrido desde P1 hasta el último punto." : "Cada clic añade un vértice. Arrastra un punto para moverlo. La línea discontinua indica el cierre automático.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
     }
 
     private func coordinate(_ i: Int, axis: Int) -> Binding<Double> {
@@ -278,11 +363,17 @@ struct PolygonEditor: View {
                     let r = opening.z * grid.scale
                     let hole = Path(ellipseIn: CGRect(x: center.x-r,y: center.y-r,width: 2*r,height: 2*r))
                     context.stroke(hole, with: .color(.orange), lineWidth: 2)
+                    if constraining {
+                        context.fill(Path(ellipseIn: CGRect(x: center.x-4,y: center.y-4,width: 8,height: 8)), with: .color(.orange))
+                    }
                 }
+                if constraining { highlight(&context, grid) }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 if dragging == nil {
+                    endDrag()
+                    released = false
                     dragging = points.indices.first { hypot(points[$0].x - drag.startLocation.x,
                                                            points[$0].y - drag.startLocation.y) < 10 } ?? -1
                     if let i = dragging, i >= 0 {
@@ -290,13 +381,21 @@ struct PolygonEditor: View {
                         dragStart = sketch
                     }
                 }
-                guard let i = dragging, i >= 0, drag.translation != .zero else { return }
+                guard let i = dragging, i >= 0, drag.translation != .zero,
+                      !constraining || hypot(drag.translation.width, drag.translation.height) >= 4 else { return }
                 let (u,v) = grid.position(at: drag.location, step: snap ? step : 0)
-                change(record: false) { try $0.move(i, to: SIMD2(u,v)) }
+                dragTarget = (i, SIMD2(u,v))
+                solveDrag()
             }.onEnded { drag in
-                defer { dragging = nil; dragStart = nil }
-                if let dragStart, dragStart != sketch {
-                    history = Array(history.suffix(49)) + [dragStart]
+                defer { dragging = nil }
+                released = true
+                if !solving && dragTarget == nil { endDrag() }
+                if constraining {
+                    let (u,v) = grid.position(at: drag.location, step: 0)
+                    guard hypot(drag.translation.width, drag.translation.height) < 4,
+                          let pick = sketch.pick(near: SIMD2(u,v), tolerance: 9 / grid.scale) else { return }
+                    if let at = picks.firstIndex(of: pick) { picks.remove(at: at) } else { picks.append(pick) }
+                    return
                 }
                 guard dragging == -1 else { return }
                 guard points.count < 128 else { warning = "Máximo de 128 vértices."; return }
@@ -317,8 +416,29 @@ struct PolygonEditor: View {
                 Text("\(sketch.planeName)   ·   \(step.formatted()) mm").font(.caption.monospacedDigit())
                     .padding(6).background(.regularMaterial).allowsHitTesting(false)
             }
-            .accessibilityLabel("Perfil en \(sketch.planeName), \(points.count) vértices")
+            .accessibilityLabel("Perfil en \(sketch.planeName), \(points.count) vértices. \(SketchStatus(diagnosis, discarded: rejected != nil).text)")
         }.background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).clipped()
+    }
+
+    private func highlight(_ context: inout GraphicsContext, _ grid: SketchGrid) {
+        func point(_ p: SIMD2<Double>) -> CGPoint { grid.point(u: p.x, v: p.y) }
+        for pick in picks {
+            var path = Path()
+            if pick.element == .point, let p = sketch.position(pick.id) {
+                path.addEllipse(in: CGRect(x: point(p).x-9, y: point(p).y-9, width: 18, height: 18))
+            } else if let h = sketch.openingIDs?.firstIndex(of: pick.id), sketch.openings.indices.contains(h) {
+                let hole = sketch.openings[h], c = point([hole.x, hole.y]), r = hole.z * grid.scale
+                path.addEllipse(in: CGRect(x: c.x-r, y: c.y-r, width: 2*r, height: 2*r))
+            } else if let i = sketch.vertices.firstIndex(where: { $0.id == pick.id }) {
+                path.move(to: point(sketch.vertices[i].position))
+                if let arc = sketch.arc(on: i) {
+                    let c = point(arc.center), from = sketch.vertices[i].position - arc.center
+                    path.addRelativeArc(center: c, radius: arc.radius * grid.scale,
+                                        startAngle: .radians(-atan2(from.y, from.x)), delta: .radians(-arc.sweep))
+                } else { path.addLine(to: point(sketch.vertices[sketch.next(i)].position)) }
+            }
+            context.stroke(path, with: .color(.pink), lineWidth: 5)
+        }
     }
 
     private func render(_ context: inout GraphicsContext, _ points: [CGPoint]) {

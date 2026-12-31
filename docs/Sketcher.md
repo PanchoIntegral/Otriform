@@ -1,0 +1,31 @@
+# Restricciones del boceto
+
+En el editor de bocetos, elige **Restringir**.
+
+1. Haz clic en puntos, segmentos, arcos o huecos para elegirlos (otro clic los quita). También puedes usar el menú **Elegir elementos**, con teclado o VoiceOver.
+2. En **Añadir restricción** se activan las que admite la selección. El orden de elección importa en el ángulo (del primer segmento al segundo).
+3. Las cotas (distancia, ángulo, radio y diámetro) nacen con la medida actual. Edita el valor en la lista y pulsa Intro. Una cota ligada a una fórmula muestra la fórmula y no se edita a mano.
+4. Borra una restricción con su papelera. **Deshacer** también las recupera.
+
+| Restricción | Selección |
+|---|---|
+| Coincidencia, horizontal, vertical, distancia | 2 puntos (vale el centro de un hueco) |
+| Paralelismo, perpendicularidad, ángulo | 2 segmentos |
+| Tangencia | 2 segmentos consecutivos, o segmento y hueco |
+| Igualdad | 2 segmentos o 2 huecos |
+| Concentricidad | 2 huecos o arcos |
+| Simetría | 2 puntos y el segmento eje |
+| Radio, diámetro | hueco o arco |
+| Punto fijo | punto o hueco |
+| Rigidez | segmento |
+
+## Estado del boceto
+
+| Indicador | Significado |
+|---|---|
+| Azul, círculo discontinuo | Subdefinido: quedan grados de libertad |
+| Verde, candado | Completamente definido |
+| Naranja, advertencia | Hay una restricción redundante; aparece marcada en la lista |
+| Rojo, error | Incompatible: el cambio se descarta y la lista marca las restricciones en conflicto |
+
+Al borrar un punto o un hueco desaparecen sus restricciones y sus fórmulas.
