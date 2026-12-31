@@ -712,6 +712,7 @@ struct WorkspaceChecks {
         try checkConstraints()
         checkSketchSolver()
         try checkSketchPanel()
+        try checkConstruction()
         try checkSheet()
         try await checkTransmission()
         try await checkMechanisms()

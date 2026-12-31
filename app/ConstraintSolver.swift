@@ -82,7 +82,7 @@ private struct System {
 
 extension PolygonSketch {
     func segmentName(_ i: Int) -> String { "P\(i+1) → P\(next(i)+1)" }
-    private var segmentCount: Int { isPath || vertices.count < 3 ? max(0,vertices.count-1) : vertices.count }
+    private var segments: [Int] { vertices.indices.filter(hasSide) }
     private func arc(_ i: Int) -> Double { (vertices[i].arcDegrees ?? 0) * .pi/180 }
     private func vertex(_ id: UUID) -> Int? { vertices.firstIndex { $0.id == id } }
     private func hole(_ id: UUID) -> Int? {
@@ -111,7 +111,7 @@ extension PolygonSketch {
             throw invalid
         }
         func side(_ k: Int) throws -> (index: Int, variables: [Int], vector: ([Double]) -> SIMD2<Double>) {
-            guard let i = vertex(c.refs[k]), i < segmentCount else { throw invalid }
+            guard let i = vertex(c.refs[k]), hasSide(i) else { throw invalid }
             let a = 2*i, b = 2*next(i)
             return (i, [a,a+1,b,b+1], { point($0,b)-point($0,a) })
         }
@@ -207,7 +207,7 @@ extension PolygonSketch {
 
     /// The segment a relative rule copies, which `constrainedVector` has already checked.
     private func referenceSegment(_ i: Int) -> Int {
-        let previous = (i + vertices.count - 1) % vertices.count
+        let previous = previous(i)
         return vertices[i].rule == .tangent ? previous : (vertices[i].reference ?? previous)
     }
 
@@ -242,7 +242,7 @@ extension PolygonSketch {
         for i in vertices.indices where vertices[i].fixed == true {
             for k in [2*i,2*i+1] { s.rows.append(Row(variables: [k]) { $0[k]-start[k] }) }
         }
-        for i in 0..<segmentCount {
+        for i in segments {
             let a = 2*i, b = 2*next(i), rule = vertices[i].rule
             let d: ([Double]) -> SIMD2<Double> = { point($0,b)-point($0,a) }
             func add(_ extra: [Int] = [], _ residual: @escaping ([Double]) -> Double) {
@@ -468,7 +468,7 @@ extension PolygonSketch {
         // that others copy stay where they are.
         let wanted = drag.map { [2*$0.vertex, 2*$0.vertex+1] } ?? []
         var held: Set<Int> = []
-        for i in 0..<segmentCount where vertices[i].rule.relative {
+        for i in segments where vertices[i].rule.relative {
             let r = referenceSegment(i)
             for j in [r,next(r)] where j != drag?.vertex { held.formUnion([2*j,2*j+1]) }
         }
@@ -513,7 +513,7 @@ extension PolygonSketch {
         guard candidate.openings.allSatisfy({ (0.001...10000).contains($0.z) }) else {
             throw CADFailure.message("Radio del hueco fuera de rango.")
         }
-        guard (0..<segmentCount).allSatisfy({ length(candidate.vector($0)) >= 0.001 || length(vector($0)) < 0.001 }) else {
+        guard segments.allSatisfy({ length(candidate.vector($0)) >= 0.001 || length(vector($0)) < 0.001 }) else {
             throw CADFailure.message("Las restricciones reducirían un segmento a cero. Libera alguna.")
         }
         self = candidate

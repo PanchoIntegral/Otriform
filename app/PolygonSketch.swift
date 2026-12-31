@@ -56,6 +56,16 @@ struct SketchConstraint: Codable, Equatable, Identifiable {
     var value: Double? // mm or degrees
 }
 
+/// One region as the engine takes it: `loops[0]` is the boundary and the rest are holes; without loops, `bores[0]` is the boundary.
+/// `vertexIDs` follows the points of all loops, as the side roles do, and `boreIDs` follows `bores`.
+struct SketchRegion {
+    let id: UUID
+    let loops: [[FXPoint]]
+    let vertexIDs: [UUID?]
+    let bores: [FXBore]
+    let boreIDs: [UUID]
+}
+
 struct PolygonSketch: Codable, Equatable {
     var constraints: [SketchConstraint]?
     /// Openings that are construction circles.
@@ -79,6 +89,7 @@ struct PolygonSketch: Codable, Equatable {
                 if let old = openingIDs?.firstIndex(of: id) { written[i] = current[old] }
             }
             openingIDs = ids.isEmpty ? nil : ids
+            constructionOpenings = constructionOpenings?.filter(ids.contains)
             place(written)
             pruneConstraints()
         }
@@ -88,6 +99,7 @@ struct PolygonSketch: Codable, Equatable {
         var list = openings
         list.remove(at: i)
         openingIDs?.remove(at: i)
+        constructionOpenings = constructionOpenings?.filter { openingIDs?.contains($0) == true }
         if list.isEmpty { openingIDs = nil }
         place(list)
         pruneConstraints()
@@ -97,7 +109,15 @@ struct PolygonSketch: Codable, Equatable {
         opening = moved.first
         extraOpenings = moved.count > 1 ? Array(moved.dropFirst()) : nil
     }
-    var bores: [FXBore] { openings.map { FXBore(u: $0.x,v: $0.y,radius: $0.z) } }
+    /// Openings that make holes; `boreIDs` names them in the same order.
+    private var solidOpenings: [Int] {
+        openings.indices.filter { i in
+            guard let ids = openingIDs, ids.indices.contains(i) else { return true }
+            return constructionOpenings?.contains(ids[i]) != true
+        }
+    }
+    var bores: [FXBore] { solidOpenings.map { openings[$0] }.map { FXBore(u: $0.x,v: $0.y,radius: $0.z) } }
+    var boreIDs: [UUID] { solidOpenings.compactMap { i in openingIDs.flatMap { $0.indices.contains(i) ? $0[i] : nil } } }
     var plane = Plane.xy
     var planeName: String { support.map { "Cara \($0.face)" } ?? plane.title }
 
@@ -118,7 +138,218 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     var vertices: [SketchVertex] = []
-    var points: [FXPoint] { vertices.map { FXPoint(u: $0.position.x, v: $0.position.y, bulge: tan(($0.arcDegrees ?? 0) * .pi / 720)) } }
+    /// The main contour alone, for the engine functions that take one.
+    var points: [FXPoint] { vertices.filter { $0.contour == nil && $0.construction != true }.map(Self.enginePoint) }
+    private static func enginePoint(_ v: SketchVertex) -> FXPoint {
+        FXPoint(u: v.position.x, v: v.position.y, bulge: tan((v.arcDegrees ?? 0) * .pi / 720))
+    }
+
+    /// The closed contours that make solids, the main one first. A path has none.
+    var loops: [(id: UUID, points: [FXPoint], vertexIDs: [UUID?])] {
+        guard !isPath else { return [] }
+        return contourRanges.filter { vertices[$0.lowerBound].construction != true }.map { r in
+            (contourID(r.lowerBound), vertices[r].map(Self.enginePoint), vertices[r].map(\.id))
+        }
+    }
+
+    /// `parents` is what `fx_regions` answers for `loops` and then `bores`. Even depth is a region, its direct children its holes.
+    func regionIDs(parents: [Int]) throws -> [UUID] {
+        let names = loops.map(\.id) + boreIDs
+        guard parents.count == names.count, names.count == loops.count + bores.count,
+              parents.allSatisfy({ $0 >= -1 && $0 < names.count }) else {
+            throw CADFailure.message("Las regiones no corresponden a este boceto.")
+        }
+        return names.indices.filter { i in
+            var depth = 0, j = parents[i]
+            while j >= 0 && depth <= names.count { depth += 1; j = parents[j] }
+            return depth % 2 == 0
+        }.map { names[$0] }
+    }
+
+    func region(_ id: UUID, parents: [Int]) throws -> SketchRegion {
+        guard try regionIDs(parents: parents).contains(id) else { throw CADFailure.message("La región elegida ya no existe.") }
+        let loops = self.loops, bores = self.bores, boreIDs = self.boreIDs
+        let i = (loops.map(\.id) + boreIDs).firstIndex(of: id)!
+        let own = [i] + parents.indices.filter { parents[$0] == i }
+        let outer = own.filter { $0 < loops.count }.map { loops[$0] }
+        let round = own.filter { $0 >= loops.count }.map { $0 - loops.count }
+        // The engine reads the first loop as the boundary, so a circle cannot have polygon holes.
+        guard i < loops.count || outer.isEmpty else {
+            throw CADFailure.message("Una región circular solo admite huecos circulares.")
+        }
+        return SketchRegion(id: id, loops: outer.map(\.points), vertexIDs: outer.flatMap(\.vertexIDs),
+                            bores: round.map { bores[$0] }, boreIDs: round.map { boreIDs[$0] })
+    }
+
+    // MARK: Contours
+
+    func contourID(_ i: Int) -> UUID { vertices[i].contour ?? Self.mainContour }
+
+    /// The vertices of the contour of vertex `i`.
+    func contourRange(_ i: Int) -> Range<Int> {
+        let c = vertices[i].contour
+        var a = i, b = i+1
+        while a > 0 && vertices[a-1].contour == c { a -= 1 }
+        while b < vertices.count && vertices[b].contour == c { b += 1 }
+        return a..<b
+    }
+
+    private var contourRanges: [Range<Int>] {
+        var result: [Range<Int>] = []
+        while (result.last?.upperBound ?? 0) < vertices.count { result.append(contourRange(result.last?.upperBound ?? 0)) }
+        return result
+    }
+
+    private func range(of contour: UUID) -> Range<Int>? {
+        vertices.indices.first { contourID($0) == contour }.map(contourRange)
+    }
+
+    private func isOpen(_ i: Int) -> Bool { vertices[i].construction == true || isPath && vertices[i].contour == nil }
+
+    /// Whether a side begins at vertex `i`. Construction contours and paths are open, and so is a contour of two points.
+    func hasSide(_ i: Int) -> Bool {
+        let r = contourRange(i)
+        return i+1 < r.upperBound || !isOpen(i) && r.count >= 3
+    }
+
+    func previous(_ i: Int) -> Int {
+        let r = contourRange(i)
+        return i > r.lowerBound ? i-1 : r.upperBound-1
+    }
+
+    private mutating func insert(_ vertex: SketchVertex, at i: Int) {
+        for j in vertices.indices {
+            if let ref = vertices[j].reference, ref >= i { vertices[j].reference = ref + 1 }
+        }
+        vertices.insert(vertex, at: i)
+    }
+
+    private func requireRoom(vertices added: Int) throws {
+        guard vertices.count + added <= 128 else { throw CADFailure.message("Máximo de 128 vértices.") }
+    }
+
+    private func checkPosition(_ p: SIMD2<Double>) throws {
+        guard abs(p.x) <= 10000, abs(p.y) <= 10000 else { throw CADFailure.message("Coordenadas fuera de rango.") }
+    }
+
+    /// A normal contour becomes the main one if there is none; a construction one stays open. Returns the contour id.
+    @discardableResult
+    mutating func addContour(_ positions: [SIMD2<Double>], construction: Bool = false) throws -> UUID {
+        guard !positions.isEmpty else { throw CADFailure.message("El contorno necesita puntos.") }
+        guard construction || !isPath else { throw CADFailure.message("Una trayectoria tiene un solo recorrido.") }
+        try requireRoom(vertices: positions.count)
+        try positions.forEach(checkPosition)
+        let main = !construction && range(of: Self.mainContour) == nil
+        let id = main ? Self.mainContour : UUID()
+        for (k, p) in positions.enumerated() {
+            insert(SketchVertex(position: p, contour: main ? nil : id, construction: construction ? true : nil),
+                   at: main ? k : vertices.count)
+        }
+        return id
+    }
+
+    /// Returns the name of the point.
+    @discardableResult
+    mutating func addPoint(_ position: SIMD2<Double>) throws -> UUID {
+        try addContour([position], construction: true)
+        return vertices[vertices.count-1].id!
+    }
+
+    /// A construction line or axis. Returns the name of its segment, which is also that of its first point.
+    @discardableResult
+    mutating func addLine(_ a: SIMD2<Double>, _ b: SIMD2<Double>) throws -> UUID {
+        guard length(b-a) >= 0.001 else { throw CADFailure.message("Separa los vértices coincidentes.") }
+        try addContour([a,b], construction: true)
+        return vertices[vertices.count-2].id!
+    }
+
+    /// Returns the name of the circle.
+    @discardableResult
+    mutating func addCircle(_ center: SIMD2<Double>, radius: Double, construction: Bool = false) throws -> UUID {
+        try checkPosition(center)
+        guard openings.count < 32 else { throw CADFailure.message("Máximo de 32 círculos.") }
+        guard (0.001...10000).contains(radius) else { throw CADFailure.message("Radio del hueco fuera de rango.") }
+        openings.append([center.x, center.y, radius])
+        let id = openingIDs![openings.count-1]
+        if construction { constructionOpenings = (constructionOpenings ?? []) + [id] }
+        return id
+    }
+
+    /// `id` is a contour or a circle. A closed contour keeps its closing side as a repeated point held by a coincidence,
+    /// which goes away when it closes again.
+    mutating func setConstruction(_ id: UUID, _ on: Bool) throws {
+        if openingIDs?.contains(id) == true {
+            let others = (constructionOpenings ?? []).filter { $0 != id }
+            let list = others + (on ? [id] : [])
+            constructionOpenings = list.isEmpty ? nil : list
+            return
+        }
+        guard let r = range(of: id) else { throw CADFailure.message("El contorno no existe.") }
+        let first = r.lowerBound, last = r.upperBound-1
+        guard (vertices[first].construction == true) != on else { return }
+        if on {
+            guard !(isPath && vertices[first].contour == nil) else {
+                throw CADFailure.message("La trayectoria no puede ser geometría auxiliar.")
+            }
+            if r.count >= 3 {
+                try requireRoom(vertices: 1)
+                // The first point loses the side before it.
+                if vertices[first].rule == .tangent { vertices[first].rule = .free }
+                else if vertices[first].rule.usesReference && vertices[first].reference == nil { vertices[first].reference = last }
+                if vertices[first].id == nil { vertices[first].id = UUID() }
+                let end = SketchVertex(position: vertices[first].position, contour: vertices[first].contour)
+                insert(end, at: r.upperBound)
+                constraints = (constraints ?? []) + [SketchConstraint(kind: .coincident, refs: [vertices[first].id!, end.id!])]
+            }
+            let name = id == Self.mainContour ? UUID() : id
+            for i in first..<(first + r.count + (r.count >= 3 ? 1 : 0)) {
+                vertices[i].contour = name
+                vertices[i].construction = true
+            }
+            // shortcut: a tangency across the closing corner is dropped; keep it if anyone misses it.
+            pruneConstraints()
+        } else {
+            let closed = r.count > 1 && length(vertices[last].position - vertices[first].position) < 0.001
+            guard r.count - (closed ? 1 : 0) >= 3 else { throw CADFailure.message("Un contorno normal necesita 3 puntos.") }
+            var end = r.upperBound
+            for i in r { vertices[i].construction = nil } // Closed before repairing: the closing side exists again.
+            if closed {
+                let gone = vertices[last].id, kept = vertices[first].id
+                if vertices[last].fixed == true { vertices[first].fixed = true }
+                vertices.remove(at: last)
+                end -= 1
+                repairReferences(afterRemoving: last, prune: false)
+                if let gone, let kept {
+                    constraints = constraints?.map { c in
+                        var c = c
+                        c.refs = c.refs.map { $0 == gone ? kept : $0 }
+                        return c
+                    }
+                }
+            }
+            if range(of: Self.mainContour) == nil {
+                for i in first..<end { vertices[i].contour = nil }
+                let order = Array(first..<end) + Array(0..<first) + Array(end..<vertices.count)
+                let moved = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+                vertices = order.map { i in
+                    var v = vertices[i]
+                    v.reference = v.reference.flatMap { moved[$0] }
+                    return v
+                }
+            }
+            pruneConstraints()
+        }
+    }
+
+    /// Removes a whole contour or a circle.
+    mutating func removeContour(_ id: UUID) {
+        if let h = openingIDs?.firstIndex(of: id) { return removeOpening(h) }
+        guard let r = range(of: id) else { return }
+        for i in r.reversed() {
+            vertices.remove(at: i)
+            repairReferences(afterRemoving: i)
+        }
+    }
 
     /// An opening equal to an old one keeps its name, and the others do so by position when there are as many as before.
     private func matched(_ new: [SIMD3<Double>], to old: PolygonSketch) -> [UUID] {
@@ -144,7 +375,18 @@ struct PolygonSketch: Codable, Equatable {
     /// For a profile that was written again from scratch, as the assistant does. A side goes on being the same one when it
     /// begins at the same point, or has the same place among as many, and in both cases runs in about the same direction.
     mutating func keepIDs(of old: PolygonSketch) {
-        func aligned(_ i: Int, _ j: Int) -> Bool { dot(normalize(vector(i)), normalize(old.vector(j))) > 0.7 }
+        // A flat rewrite with as many points keeps the contours and the construction geometry.
+        if vertices.count == old.vertices.count, vertices.allSatisfy({ $0.contour == nil && $0.construction == nil }) {
+            for i in vertices.indices {
+                vertices[i].contour = old.vertices[i].contour
+                vertices[i].construction = old.vertices[i].construction
+            }
+        }
+        // The end of an open contour has no direction to compare.
+        func aligned(_ i: Int, _ j: Int) -> Bool {
+            guard hasSide(i) && old.hasSide(j) else { return hasSide(i) == old.hasSide(j) }
+            return dot(normalize(vector(i)), normalize(old.vector(j))) > 0.7
+        }
         var free = Set(old.vertices.indices), found: [Int: Int] = [:]
         for i in vertices.indices {
             guard let j = free.sorted().first(where: { old.vertices[$0].position == vertices[i].position && aligned(i, $0) }) else { continue }
@@ -164,6 +406,9 @@ struct PolygonSketch: Codable, Equatable {
             let own = openingIDs ?? []
             openingIDs = matched(openings, to: old)
             for (new, kept) in zip(own, openingIDs ?? []) { names[new] = kept }
+            let auxiliary = Set((old.constructionOpenings ?? []) + (constructionOpenings ?? []).compactMap { names[$0] })
+            let kept = (openingIDs ?? []).filter(auxiliary.contains)
+            constructionOpenings = kept.isEmpty ? nil : kept
         }
         constraints = constraints?.map { c in
             var c = c
@@ -172,7 +417,10 @@ struct PolygonSketch: Codable, Equatable {
         }
     }
 
-    func next(_ i: Int) -> Int { (i + 1) % vertices.count }
+    func next(_ i: Int) -> Int {
+        let r = contourRange(i)
+        return i+1 < r.upperBound ? i+1 : r.lowerBound
+    }
 
     func vector(_ i: Int) -> SIMD2<Double> {
         vertices[next(i)].position - vertices[i].position
@@ -189,9 +437,9 @@ struct PolygonSketch: Codable, Equatable {
         guard rule.relative else {
             return locked.map { normalize(vector(i)) * $0 }
         }
-        let previous = (i + vertices.count - 1) % vertices.count
+        let previous = previous(i)
         let ref = rule == .tangent ? previous : (vertices[i].reference ?? previous)
-        guard vertices.indices.contains(ref), ref != i, !isPath || ref < vertices.count-1, length(vector(ref)) >= 0.001,
+        guard vertices.indices.contains(ref), ref != i, hasSide(ref), length(vector(ref)) >= 0.001,
               length(vector(i)) >= 0.001 else { throw CADFailure.message("Selecciona un segmento de referencia válido.") }
         if rule == .equal { return normalize(vector(i)) * length(vector(ref)) }
         let direction = normalize(vector(ref))
@@ -208,8 +456,8 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     mutating func trimCorner(_ i: Int, distance: Double) throws {
-        let prev = (i + vertices.count - 1) % vertices.count
-        guard !isPath || (i > 0 && i+1 < vertices.count), vertices.count < 128, distance >= 0.001, distance+0.001 < min(length(vector(prev)),length(vector(i))),
+        let prev = previous(i)
+        guard hasSide(prev), hasSide(i), vertices.count < 128, distance >= 0.001, distance+0.001 < min(length(vector(prev)),length(vector(i))),
               vertices[prev].arcDegrees == nil, vertices[i].arcDegrees == nil,
               vertices[prev].rule != .rigid, vertices[i].rule != .rigid, vertices[i].fixed != true,
               vertices[prev].lockedLength == nil, vertices[i].lockedLength == nil else {
@@ -220,18 +468,15 @@ struct PolygonSketch: Codable, Equatable {
         let a = point - normalize(vector(prev)) * distance
         let b = point + normalize(vector(i)) * distance
         let corner = vertices[i].id
-        for j in vertices.indices {
-            if let ref = vertices[j].reference, ref >= i { vertices[j].reference = ref + 1 }
-        }
         vertices[i].position = b
-        vertices.insert(SketchVertex(position: a),at: i)
+        insert(SketchVertex(position: a, contour: vertices[i].contour, construction: vertices[i].construction), at: i)
         pruneConstraints(lostPoints: Set([corner].compactMap { $0 }))
     }
 
     mutating func extendCorner(_ i: Int) throws {
-        let prev = (i + vertices.count - 1) % vertices.count
+        let prev = previous(i)
         let j = next(i)
-        guard !isPath || (i > 0 && i+2 < vertices.count), vertices.count > 3, [prev,i,j].allSatisfy({ vertices[$0].arcDegrees == nil && vertices[$0].rule != .rigid && vertices[$0].lockedLength == nil && vertices[$0].fixed != true }),
+        guard contourRange(i).count > 3, [prev,i,j].allSatisfy({ hasSide($0) && vertices[$0].arcDegrees == nil && vertices[$0].rule != .rigid && vertices[$0].lockedLength == nil && vertices[$0].fixed != true }),
               !vertices.contains(where: { $0.reference == i }) else {
             throw CADFailure.message("Elige una recta sin referencias entre otras dos rectas libres.")
         }
@@ -282,22 +527,25 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     /// The new point splits the closing side, so what was written about that side goes.
-    mutating func appendVertex(_ position: SIMD2<Double>) {
+    mutating func appendVertex(_ position: SIMD2<Double>, to contour: UUID = mainContour) {
+        let r = range(of: contour)
+        guard r != nil || contour == Self.mainContour else { return }
         var lost: Set<UUID> = []
-        if let last = vertices.indices.last {
+        if let last = r.map({ $0.upperBound-1 }) {
             vertices[last].lockedLength = nil
             vertices[last].reference = nil
             vertices[last].rule = .free
             vertices[last].arcDegrees = nil
-            if !isPath, let id = vertices[last].id { lost = [id] }
+            if !isOpen(last), let id = vertices[last].id { lost = [id] }
         }
-        vertices.append(SketchVertex(position: position))
+        let same = r.map { vertices[$0.lowerBound] }
+        insert(SketchVertex(position: position, contour: same?.contour, construction: same?.construction), at: r?.upperBound ?? 0)
         pruneConstraints(lostSides: lost)
     }
 
     /// The side before the point merges with the removed one: neither keeps its rules.
     mutating func removeVertex(_ i: Int) {
-        let previous = (i + vertices.count - 1) % vertices.count
+        let previous = previous(i)
         let merged = vertices[previous].id
         vertices[previous].lockedLength = nil
         vertices[previous].reference = nil
@@ -308,31 +556,48 @@ struct PolygonSketch: Codable, Equatable {
         repairReferences(afterRemoving: i)
     }
 
-    mutating func repairReferences(afterRemoving i: Int) {
+    mutating func repairReferences(afterRemoving i: Int, prune: Bool = true) {
         for j in vertices.indices {
             guard let ref = vertices[j].reference else { continue }
-            if ref == i {
+            let moved = ref > i ? ref - 1 : ref
+            if ref == i || !vertices.indices.contains(moved) || !hasSide(moved) {
                 vertices[j].rule = .free
                 vertices[j].reference = nil
-            } else if ref > i { vertices[j].reference = ref - 1 }
+            } else { vertices[j].reference = moved }
         }
-        pruneConstraints()
+        if prune { pruneConstraints() }
     }
 
     func validate() throws {
         if openings.count > 32 || openings.contains(where: { !(0.001...10000).contains($0.z) }) {
             throw CADFailure.message("Radio del hueco fuera de rango.")
         }
+        let ranges = contourRanges
+        guard Set(ranges.map { contourID($0.lowerBound) }).count == ranges.count,
+              ranges.allSatisfy({ r in
+                  let first = vertices[r.lowerBound]
+                  return first.contour != Self.mainContour && (first.contour != nil || r.lowerBound == 0 && first.construction != true)
+                      && vertices[r].allSatisfy { ($0.construction == true) == (first.construction == true) }
+              }) else {
+            throw CADFailure.message("Los contornos del boceto no son válidos.")
+        }
+        let normal = ranges.filter { vertices[$0.lowerBound].construction != true }
         if isPath {
-            guard (2...128).contains(vertices.count), openings.isEmpty, support == nil,
-                  vertices.last?.rule == .free, vertices.last?.arcDegrees == nil, vertices.last?.lockedLength == nil else {
+            guard normal.count == 1, vertices.first?.contour == nil, (2...128).contains(normal[0].count), vertices.count <= 128,
+                  bores.isEmpty, support == nil else {
                 throw CADFailure.message("La trayectoria requiere de 2 a 128 puntos en un plano principal sin huecos.")
             }
-        } else if !(3...128).contains(vertices.count) {
+        } else if vertices.count > 128 || normal.isEmpty && bores.isEmpty || normal.contains(where: { $0.count < 3 }) {
             throw CADFailure.message("El perfil necesita entre 3 y 128 vértices.")
         }
+        for r in ranges where isOpen(r.lowerBound) {
+            let end = vertices[r.upperBound-1]
+            guard end.rule == .free, end.arcDegrees == nil, end.lockedLength == nil else {
+                throw CADFailure.message("El último punto de un recorrido abierto no tiene segmento.")
+            }
+        }
         try checkConstraintsHold()
-        for i in vertices.indices {
+        for i in vertices.indices where hasSide(i) {
             if let angle = vertices[i].arcDegrees, !(-180...180).contains(angle) {
                 throw CADFailure.message("El arco admite de −180° a 180°.")
             }
@@ -371,9 +636,9 @@ struct PolygonSketch: Codable, Equatable {
                 }
                 guard j != anchor else { throw CADFailure.message("Otra restricción impide cambiar esta cota.") }
                 result[j].position[axis] += delta
-                let previous = (j + vertices.count - 1) % vertices.count
-                if vertices[j].rule.links(axis) { stack.append(next(j)) }
-                if previous != anchor && vertices[previous].rule.links(axis) { stack.append(previous) }
+                let previous = previous(j)
+                if vertices[j].rule.links(axis) && hasSide(j) { stack.append(next(j)) }
+                if previous != anchor && vertices[previous].rule.links(axis) && hasSide(previous) { stack.append(previous) }
             }
         }
         guard result.allSatisfy({ abs($0.position.x) <= 10000 && abs($0.position.y) <= 10000 }) else {
@@ -410,9 +675,9 @@ struct PolygonSketch: Codable, Equatable {
         }
         if rule.usesReference {
             if vertices[i].reference == nil {
-                let count = vertices.count - (isPath ? 1 : 0)
-                guard count > 1 else { throw CADFailure.message("Añade otro segmento como referencia.") }
-                vertices[i].reference = (i + count - (rule == .parallel && count > 3 ? 2 : 1)) % count
+                let sides = contourRange(i).filter(hasSide)
+                guard sides.count > 1, let at = sides.firstIndex(of: i) else { throw CADFailure.message("Añade otro segmento como referencia.") }
+                vertices[i].reference = sides[(at + sides.count - (rule == .parallel && sides.count > 3 ? 2 : 1)) % sides.count]
             }
         } else { vertices[i].reference = nil }
         if vertices[i].lockedLength != nil {
