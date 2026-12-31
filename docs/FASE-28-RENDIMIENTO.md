@@ -1,6 +1,22 @@
 # Fase 28 · Rendimiento
 
-## 28-E1 (commit `24c2363`)
+## 28-E1 corregida (commit `1b1eac0`)
+
+Mismo equipo. El cálculo de rango pasa a Gram-Schmidt con pivote: corrige los grados y encarece el diagnóstico.
+
+| Caso (diagnóstico) | Base `f0e6160` | `24c2363` | `1b1eac0` |
+|---|---|---|---|
+| 32 vértices, longitudes fijas | 0,013 ms | 0,023 ms | 0,097 ms |
+| 64 | 0,042 ms | 0,089 ms | 0,64 ms |
+| 128 | 0,150 ms | 0,229 ms | 5,1 ms |
+| 128 vértices, 384 a 512 distancias | | 2 a 9 ms (grados mal) | 21 a 77 ms |
+| 128 vértices, 32 huecos, 512 restricciones | | 7,4 ms (grados mal) | 137 ms |
+
+La regresión supera de sobra el 20 %. El caso habitual queda muy por debajo de 100 ms; el límite de 512 lo supera (fuera del hilo principal). Arrastre sin cambios (128: 1,06 ms). En el límite, cambiar una cota o resolver algo incompatible sigue en unos 217 ms en el hilo principal.
+
+Suite: 32 / 64 / 128 vértices diagnostican en 0,12 / 0,74 / 5,3 ms. Marcos asíncronos: 0 fuera (app 122 medidas, helper 1012, pruebas 300).
+
+## 28-E1 primera entrega (commit `24c2363`)
 
 Equipo: Apple M5, 16 GB, macOS 27.2.1, Swift 6.4, compilación `-O`. Pantalla bloqueada durante las mediciones.
 

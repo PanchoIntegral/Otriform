@@ -1,6 +1,39 @@
 # Fase 28 · Aceptación y regresiones
 
-## 28-E1 · tarea 28.05 · commit `24c2363`
+## Segunda validación · commit `1b1eac0`
+
+**Resultado: aprobada**, con pruebas obligatorias pendientes: `checkMetalSheet` (bloqueada) e interfaz a mano (omitida). Según la sección 13, la entrega no puede declararse cerrada hasta ejecutarlas.
+
+Pantalla bloqueada de nuevo.
+
+| Comando | Resultado |
+|---|---|
+| `cmake` + `ctest`, `swift build` del MCP | Aprobado |
+| `OTRIFORM_TEST_CODEX=1 scripts/build-app.sh --test` | Falla solo en `checkMetalSheet` |
+| Igual, sin esa llamada | Aprobado completo, con las regresiones de QA y el cliente Codex |
+| `codesign` (app y zip) | Aprobado |
+| `tests/async_frames.py` (app, helper, pruebas) | 0 fuera de marco |
+
+| Fallo | Estado | Comprobación |
+|---|---|---|
+| F1 Rigidez y Punto fijo frente a Cuerda y Dirección | Corregido | Regresión y sonda: se rechaza |
+| F2 Hueco fijo | Corregido (ver observación 2) | El ajuste conserva centro y radio; el editor lanza el error (revisado en código, no en pantalla) |
+| F3 Eliminar punto | Corregido | `removeVertex` y `appendVertex` con regresión |
+| F4 Grados de libertad | Corregido | Cuerpos rígidos de 8 a 128 lados, radios 0,05 a 9000, con cuerdas, tiras mínimas, duplicadas y 512 restricciones: 3 y 1 |
+| F5 Recortar | Corregido | Regresión y sonda; extender revisado en código |
+| F6 Simetría degenerada | Corregido | El panel ya no la ofrece |
+
+Las expectativas de QA no se relajaron: el cambio en `tests/` solo añade comprobaciones.
+
+### Observaciones nuevas (no bloquean)
+
+1. **Rigidez rechaza cambios que sí tienen solución.** Rectángulo con Rigidez en P2→P3; cambiar Cuerda de P1→P2 a 55 se rechaza, aunque bastaría trasladar P2→P3. La regla antigua «Rígido» lo hace. Se conserva el estado válido.
+2. **Hueco fijo, caso límite.** Dos huecos de igual radio y V, A con Punto fijo: escribir en el Centro U de A el de B se acepta y borra la restricción. La geometría superpuesta se rechaza al aplicar, pero A ya queda libre para moverlo otra vez.
+3. **Perfiles casi rectos.** Tira triangulada de 1000 mm: correcta con flecha relativa ≥ 1e-4 (128 lados) y ≥ 1e-5 (8 y 32). Con 1e-6 marca redundancias y grados de más; el algoritmo anterior acertaba más en ese extremo. Con 128 y 1e-5, fijar un punto da 2 en vez de 1. El error es hacia «quedan grados», no hacia el candado verde.
+4. Recortar la esquina P2 borra sin aviso una distancia diagonal P2-P4 (el punto deja de existir).
+5. Siguen las observaciones de MCP, catálogo, mensajes de segmento nulo y bloqueo con 512 restricciones. El tablero de `README-FASE-28.md` sigue sin actualizar.
+
+## Primera validación · commit `24c2363`
 
 **Resultado: devuelta.**
 
