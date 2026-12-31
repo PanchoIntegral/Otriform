@@ -276,6 +276,18 @@ extension PolygonSketch {
         return s
     }
 
+    /// Variables of projected geometry, which no rule may move.
+    private var locked: Set<Int> {
+        let owned = readOnlyIDs
+        guard !owned.isEmpty else { return [] }
+        var result: Set<Int> = []
+        for (i, vertex) in vertices.enumerated() where vertex.id.map(owned.contains) == true { result.formUnion([2*i, 2*i+1]) }
+        for (h, id) in (openingIDs ?? []).enumerated() where owned.contains(id) {
+            result.formUnion((0..<3).map { 2*vertices.count + 3*h + $0 })
+        }
+        return result
+    }
+
     // Central differences: every row reads a handful of variables.
     private func jacobian(_ rows: [Row], at q: [Double]) -> [[(Int,Double)]] {
         var probe = q
@@ -338,10 +350,11 @@ extension PolygonSketch {
     }
 
     // Aligned points can hide a solution, so retry from slightly displaced positions.
-    private func search(_ start: [Double], _ rows: [Row]) -> Fit {
-        var best = settle(start, rows)
+    private func search(_ start: [Double], _ rows: [Row], frozen: Set<Int>) -> Fit {
+        var best = settle(start, rows, frozen: frozen)
         for attempt in 1...3 where !solved(best.residuals) {
-            let other = settle(start.enumerated().map { $1 + 0.1*sin(Double($0+1)*12.9898*Double(attempt)) }, rows)
+            let moved = start.enumerated().map { frozen.contains($0) ? $1 : $1 + 0.1*sin(Double($0+1)*12.9898*Double(attempt)) }
+            let other = settle(moved, rows, frozen: frozen)
             if error(other.residuals) < error(best.residuals) { best = other }
         }
         return best
@@ -356,7 +369,8 @@ extension PolygonSketch {
         }
         let n = system.start.count, rows = system.rows
         guard n > 0 else { return SketchDiagnosis(freedom: 0) }
-        let best = search(system.start, rows)
+        let locked = self.locked
+        let best = search(system.start, rows, frozen: locked)
         guard solved(best.residuals) else {
             guard best.stalled else { return SketchDiagnosis(freedom: nil, converged: false) }
             // At the least-squares minimum only the rules pulling against each other keep a residual.
@@ -366,9 +380,12 @@ extension PolygonSketch {
                                    incompatible: named(against))
         }
 
-        let (rank, dependent) = rankOfRules(jacobian(rows, at: best.q), variables: n)
-        let spare = dependent.sorted().map { rows[$0] }
-        return SketchDiagnosis(freedom: n-rank, dependent: Set(spare.compactMap(\.segment)).sorted(),
+        // A rule between projected geometry only has nothing to move: it holds, and it does not count as spare.
+        let free = rows.filter { !$0.variables.allSatisfy(locked.contains) }
+        let terms = jacobian(free, at: best.q).map { $0.filter { !locked.contains($0.0) } }
+        let (rank, dependent) = rankOfRules(terms, variables: n)
+        let spare = dependent.sorted().map { free[$0] }
+        return SketchDiagnosis(freedom: n-locked.count-rank, dependent: Set(spare.compactMap(\.segment)).sorted(),
                                redundant: named(spare))
     }
 
@@ -466,6 +483,7 @@ extension PolygonSketch {
 
         // Preferences, dropped one by one: the dragged point stays where asked, and the segments
         // that others copy stay where they are.
+        let locked = self.locked
         let wanted = drag.map { [2*$0.vertex, 2*$0.vertex+1] } ?? []
         var held: Set<Int> = []
         for i in segments where vertices[i].rule.relative {
@@ -474,7 +492,7 @@ extension PolygonSketch {
         }
         var best: Fit?
         for list in [wanted+held.sorted(), wanted] where !list.isEmpty {
-            let fit = settle(from, rows, frozen: Set(list))
+            let fit = settle(from, rows, frozen: locked.union(list))
             if solved(fit.residuals) { best = fit; break }
         }
         // Out of reach: a weak pull finds the closest place the rules allow, and then they alone are met.
@@ -483,10 +501,10 @@ extension PolygonSketch {
                 let goal = from[k]
                 return Row(variables: [k]) { ($0[k]-goal) * 1e-3 }
             }
-            let fit = settle(settle(from, rows+pull).q, rows)
+            let fit = settle(settle(from, rows+pull, frozen: locked).q, rows, frozen: locked)
             if solved(fit.residuals) { best = fit }
         }
-        let fit = best ?? search(from, rows)
+        let fit = best ?? search(from, rows, frozen: locked)
         guard solved(fit.residuals) else {
             throw CADFailure.message(fit.stalled
                 ? "No se pudieron cumplir todas las restricciones a la vez. Libera alguna."

@@ -6,7 +6,7 @@ import Foundation
 /// and its operation with fresh numbers. All of this decides it:
 /// - The step itself: operation, finish, material and title, which goes into messages. Also the names of the points and openings
 ///   of a profile, which give names to the faces and do not count when comparing two profiles.
-/// - Its `inputs`, with all of their result: a sketch, the support of a face, both wheels or parts of an assembly, and the
+/// - Its `inputs`, with all of their result: a sketch, the support of a face, the bodies a sketch projects, both wheels or parts of an assembly, and the
 ///   finish, material, orientation and stop that pass from a body to the next.
 /// - Which body it takes out of the design, as in `consumed`. The steps that use that body later fail then, even if this one stopped.
 /// - The order of the steps, only through the two above. The place in the list on its own changes nothing.

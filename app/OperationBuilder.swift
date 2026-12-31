@@ -264,7 +264,7 @@ private extension Project {
 
     /// Later operations go on from what `feature` was built on.
     mutating func remove(_ feature: Feature) throws {
-        let base = feature.operation.inputs.first
+        let base = feature.operation.worked.first
         for i in features.indices where features[i].operation.inputs.contains(feature.id) {
             guard let base else { throw CADFailure.message("otra operación depende de \(feature.title).") }
             features[i].operation = try features[i].operation.replacing(feature.id, with: base)
@@ -280,7 +280,8 @@ private extension Project {
             throw CADFailure.message("otra operación depende de \(feature.title).")
         }
         features.removeAll { $0.id == id }
-        for input in feature.operation.inputs where features.contains(where: { $0.id == input })
+        // A projected body is there for itself, not for the sketch.
+        for input in feature.operation.worked where features.contains(where: { $0.id == input })
             && !features.contains(where: { $0.operation.inputs.contains(input) }) {
             try removeTree(input)
         }
@@ -409,6 +410,7 @@ extension Project {
                         guard profile.keepsContours(of: old) else {
                             throw CADFailure.message("No se puede saber qué puntos del perfil nuevo pertenecen a cada uno de los contornos o a la geometría de construcción del boceto. Envía los mismos puntos, sin moverlos y en el mismo orden, y conserva sus círculos, o pide al usuario que lo edite.")
                         }
+                        try profile.keepProjections(of: old)
                         try profile.keepConstraints(of: old)
                         added[0].operation = .polygon(profile)
                     case (.polygon(let old), _) where old.constraints?.isEmpty == false:
@@ -416,7 +418,7 @@ extension Project {
                     case (.drill(_, let old), .drill(let body, var pattern)):
                         pattern.quarters = old.quarters
                         added[0].operation = .drill(body, pattern)
-                    case (.polygon(let old), _) where old.hasContoursOrConstruction:
+                    case (.polygon(let old), _) where old.hasContoursOrConstruction || old.projections != nil:
                         throw CADFailure.message("El boceto tiene contornos o geometría de construcción y esta operación los eliminaría. Envía un perfil que los conserve.")
                     default: break
                     }

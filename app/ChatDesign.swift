@@ -138,7 +138,10 @@ extension Operation {
              .transform(let a, _), .detail(let a, _, _): [a]
         case .loft(let a, let b, _), .transmission(let a, let b, _), .joint(let a, let b, _), .mate(let a, let b, _, _),
              .pattern(let a, let b, _), .fuse(let a, let b), .common(let a, let b), .cut(let a, let b): [a, b]
-        case .polygon(let profile): profile.support.map { [$0.body] } ?? []
+        case .polygon(let profile):
+            (profile.support.map { [$0.body] } ?? []) + projected.reduce(into: []) {
+                if $1 != profile.support?.body && !$0.contains($1) { $0.append($1) }
+            }
         case .box, .cylinder, .sketch, .ellipse, .bend, .gear, .bearing, .hardware, .imported: []
         }
     }

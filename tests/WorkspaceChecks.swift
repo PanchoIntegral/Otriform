@@ -714,6 +714,7 @@ struct WorkspaceChecks {
         try checkSketchPanel()
         try checkRegionPanel()
         try checkConstruction()
+        try checkProjections()
         try checkRegions()
         try checkSheet()
         try await checkTransmission()
