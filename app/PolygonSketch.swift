@@ -38,7 +38,21 @@ struct SketchSupport: Codable, Equatable {
     var reference: FaceReference?
 }
 
+/// A rule between parts of a sketch, solved together with all the others.
+/// `refs` name vertices (a point, or the side that begins there) and openings (circles). See README-FASE-28.md.
+struct SketchConstraint: Codable, Equatable, Identifiable {
+    enum Kind: String, Codable, CaseIterable {
+        case coincident, horizontal, vertical, parallel, perpendicular, tangent, equal, concentric, symmetric
+        case distance, angle, radius, diameter, fixed, rigid
+    }
+    var id = UUID()
+    var kind: Kind
+    var refs: [UUID]
+    var value: Double? // mm or degrees
+}
+
 struct PolygonSketch: Codable, Equatable {
+    var constraints: [SketchConstraint]?
     var openPath: Bool?
     var isPath: Bool { openPath == true }
     var support: SketchSupport?
