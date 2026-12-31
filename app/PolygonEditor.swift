@@ -1,6 +1,11 @@
 import SwiftUI
 import simd
 
+private enum DrawTool: String, CaseIterable {
+    case vertex = "Añadir vértices", contour = "Nuevo contorno", point = "Punto auxiliar"
+    case line = "Línea o eje auxiliar", circle = "Círculo auxiliar"
+}
+
 struct PolygonEditor: View {
     @ObservedObject var store: Workspace
     let feature: Feature
@@ -26,6 +31,12 @@ struct PolygonEditor: View {
     @State private var solving = false
     @State private var released = true
     @State private var edition = 0
+    @State private var tool = DrawTool.vertex
+    /// The first end of the auxiliary line being drawn.
+    @State private var lineStart: SIMD2<Double>?
+    @State private var newU = 0.0
+    @State private var newV = 0.0
+    @State private var radius = 5.0
 
     init(store: Workspace, feature: Feature, profile: PolygonSketch, triangles: [SIMD2<Double>] = []) {
         self.triangles = triangles
@@ -118,7 +129,7 @@ struct PolygonEditor: View {
     private var status: some View {
         let status = SketchStatus(diagnosis, discarded: rejected != nil)
         return VStack(alignment: .leading, spacing: 4) {
-            if sketch.vertices.isEmpty {
+            if sketch.vertices.isEmpty && sketch.openings.isEmpty {
                 Text("Sin geometría").foregroundStyle(.secondary)
             } else {
                 Label(status.text, systemImage: status.icon).font(.headline).foregroundStyle(status.color)
@@ -185,6 +196,7 @@ struct PolygonEditor: View {
                     endDrag()
                     if let previous = history.popLast() {
                         sketch = previous
+                        lineStart = nil
                         selected = max(0, previous.vertices.count - 1)
                         store.issue = nil
                         warning = nil
@@ -203,7 +215,7 @@ struct PolygonEditor: View {
                     store.issue = nil
                     warning = nil
                     store.apply(result) { dismiss() }
-                }.buttonStyle(.borderedProminent).disabled(solving || sketch.vertices.count < (sketch.isPath ? 2 : 3))
+                }.buttonStyle(.borderedProminent).disabled(solving || !complete)
             }
         }
         .padding(20).frame(minWidth: 810, idealWidth: 940, minHeight: 530, idealHeight: 620)
@@ -213,15 +225,86 @@ struct PolygonEditor: View {
             let existing = Set(next.pickable)
             picks.removeAll { !existing.contains($0) }
         }
+        .onChange(of: tool) { _, _ in lineStart = nil }
+        .onChange(of: constraining) { _, _ in lineStart = nil }
+    }
+
+    private var complete: Bool {
+        let solid = sketch.contours.filter { sketch.vertices[$0.lowerBound].construction != true }
+        if sketch.isPath { return solid.first.map { $0.count >= 2 } ?? false }
+        return solid.allSatisfy { $0.count >= 3 } && (!solid.isEmpty || !sketch.bores.isEmpty)
+    }
+
+    /// The contour that new vertices go to: the one of the chosen point, unless it is auxiliary.
+    private var target: UUID {
+        guard sketch.vertices.indices.contains(selected), sketch.vertices[selected].construction != true
+        else { return PolygonSketch.mainContour }
+        return sketch.contourID(selected)
+    }
+
+    private var targetName: String {
+        sketch.contours.first { sketch.contourID($0.lowerBound) == target }.map(sketch.contourName)
+            ?? (sketch.isPath ? "Trayectoria" : "Contorno principal")
+    }
+
+    /// What a click on the drawing does, also reachable by typing the coordinates.
+    private func place(_ p: SIMD2<Double>) {
+        guard abs(p.x) <= 10000, abs(p.y) <= 10000 else { warning = "Coordenadas fuera de rango."; return }
+        if tool == .line && lineStart == nil { lineStart = p; return }
+        let old = Set(sketch.vertices.map(\.id)), target = target
+        change {
+            switch tool {
+            case .vertex:
+                guard $0.vertices.count < 128 else { throw CADFailure.message("Máximo de 128 vértices.") }
+                $0.appendVertex(p, to: target)
+            case .contour: try $0.addContour([p])
+            case .point: try $0.addPoint(p)
+            case .line: try $0.addLine(lineStart ?? p, p)
+            case .circle: try $0.addCircle(p, radius: radius, construction: true)
+            }
+        }
+        guard warning == nil else { return }
+        lineStart = nil
+        if let new = sketch.vertices.firstIndex(where: { !old.contains($0.id) }) {
+            selected = new
+            if tool == .contour { tool = .vertex }
+        }
+    }
+
+    /// Converting and deleting reorder the vertices: the chosen point stays chosen.
+    private func keepingSelection(_ update: (inout PolygonSketch) throws -> Void) {
+        let id = sketch.vertices.indices.contains(selected) ? sketch.vertices[selected].id : nil
+        change(update)
+        selected = sketch.vertices.firstIndex { $0.id == id } ?? max(0, min(selected, sketch.vertices.count - 1))
     }
 
     private var geometry: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Picker("Herramienta", selection: $tool) {
+                ForEach(DrawTool.allCases.filter { !sketch.isPath || $0 != .contour }, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            if tool == .vertex { Text("Se añaden a: \(targetName)").font(.caption) }
+            if tool == .circle {
+                LabeledContent("Radio (mm)") { TextField("Radio del círculo nuevo", value: $radius, format: .number).labelsHidden() }
+            }
+            HStack {
+                TextField("U del nuevo punto", value: $newU, format: .number)
+                TextField("V del nuevo punto", value: $newV, format: .number)
+                Button(tool == .line ? (lineStart == nil ? "Inicio" : "Fin") : "Añadir") { place(SIMD2(newU, newV)) }
+                    .accessibilityLabel(tool.rawValue + (tool == .line ? (lineStart == nil ? ", primer extremo" : ", segundo extremo") : "")
+                                        + " en las coordenadas escritas")
+            }.labelsHidden()
+            Divider()
             Text("Vértices · \(sketch.vertices.count)").font(.headline)
             if sketch.vertices.indices.contains(selected) {
                 controls(selected).id(selected)
             } else {
                 Text("Haz clic en la cuadrícula para colocar el primer punto.").foregroundStyle(.secondary)
+            }
+            if !sketch.contours.isEmpty {
+                Divider()
+                Text("Contornos").font(.headline)
+                ForEach(sketch.contours, id: \.lowerBound) { contourRow($0) }
             }
             Divider()
             Button("Añadir hueco",systemImage: "plus.circle") {
@@ -229,15 +312,19 @@ struct PolygonEditor: View {
             }.disabled(sketch.openings.count >= 32 || sketch.isPath)
             ForEach(Array(sketch.openings.enumerated()),id: \.offset) { index, opening in
                 HStack {
-                    Text("Hueco \(index+1)").bold()
+                    Text(sketch.circleName(index)).bold()
                     Spacer()
-                    Button("Eliminar",systemImage: "trash") {
+                    Button("Eliminar \(sketch.circleName(index))",systemImage: "trash") {
                         change { $0.removeOpening(index) }
                     }.labelStyle(.iconOnly)
                 }
+                Toggle("Auxiliar", isOn: Binding(get: { sketch.isAuxiliaryCircle(index) }, set: { on in
+                    guard let ids = sketch.openingIDs, ids.indices.contains(index) else { return }
+                    change { try $0.setConstruction(ids[index], on) }
+                })).accessibilityLabel("\(sketch.circleName(index)) como geometría auxiliar")
                 ForEach(0..<3, id: \.self) { axis in
                     LabeledContent(["Centro U","Centro V","Radio (mm)"][axis]) {
-                        TextField("Hueco", value: Binding(get: { opening[axis] }, set: { value in
+                        TextField("\(["Centro U","Centro V","Radio"][axis]) de \(sketch.circleName(index))", value: Binding(get: { opening[axis] }, set: { value in
                             guard sketch.openings.indices.contains(index) else { return }
                             change {
                                 $0.openings[index][axis] = value
@@ -249,8 +336,26 @@ struct PolygonEditor: View {
                     }
                 }
             }
-            Text(sketch.isPath ? "Traza el recorrido del barrido desde P1 hasta el último punto." : "Cada clic añade un vértice. Arrastra un punto para moverlo. La línea discontinua indica el cierre automático.")
+            Text(sketch.isPath ? "Traza el recorrido del barrido desde P1 hasta el último punto." : "Haz clic o escribe las coordenadas. Arrastra un punto para moverlo. La línea de trazos es el cierre automático; la de trazo y punto, con «aux», es geometría auxiliar.")
                 .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func contourRow(_ r: Range<Int>) -> some View {
+        let id = sketch.contourID(r.lowerBound), name = sketch.contourName(r)
+        let chosen = r.contains(selected)
+        HStack {
+            Button { selected = r.lowerBound } label: {
+                Label(name, systemImage: chosen ? "checkmark.circle.fill" : "circle")
+            }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+            Spacer()
+            Button("Eliminar \(name)", systemImage: "trash") { keepingSelection { $0.removeContour(id) } }
+                .labelStyle(.iconOnly)
+        }
+        if !(sketch.isPath && sketch.vertices[r.lowerBound].contour == nil) {
+            Toggle("Auxiliar", isOn: Binding(get: { sketch.vertices.indices.contains(r.lowerBound) && sketch.vertices[r.lowerBound].construction == true },
+                                             set: { on in keepingSelection { try $0.setConstruction(id, on) } }))
+                .accessibilityLabel("\(name) como geometría auxiliar")
         }
     }
 
@@ -266,14 +371,16 @@ struct PolygonEditor: View {
     @ViewBuilder private func controls(_ i: Int) -> some View {
         let vertex = sketch.vertices[i]
         Picker("Punto", selection: $selected) {
-            ForEach(sketch.vertices.indices, id: \.self) { Text("P\($0 + 1)").tag($0) }
+            ForEach(sketch.vertices.indices, id: \.self) {
+                Text("P\($0 + 1)" + (sketch.vertices[$0].construction == true ? " · auxiliar" : "")).tag($0)
+            }
         }
         Toggle("Fijar punto",isOn:Binding(get:{ vertex.fixed == true },set:{ enabled in
             change { $0.vertices[i].fixed = enabled ? true : nil }
         }))
         LabeledContent("U (mm)") { TextField("U", value: coordinate(i, axis: 0), format: .number).labelsHidden() }
         LabeledContent("V (mm)") { TextField("V", value: coordinate(i, axis: 1), format: .number).labelsHidden() }
-        if (!sketch.isPath && sketch.vertices.count >= 3) || i + 1 < sketch.vertices.count {
+        if sketch.hasSide(i) {
             Divider()
             Text("P\(i + 1) → P\(sketch.next(i) + 1)").font(.headline)
             let mm = length(sketch.vector(i))
@@ -286,7 +393,7 @@ struct PolygonEditor: View {
                 Picker("Referencia", selection: Binding(get: { vertex.reference ?? -1 }, set: { ref in
                     change { $0.vertices[i].reference = ref }
                 })) {
-                    ForEach(sketch.vertices.indices.filter { $0 != i && (!sketch.isPath || $0 < sketch.vertices.count-1) }, id: \.self) { j in
+                    ForEach(sketch.sides.filter { $0 != i }, id: \.self) { j in
                         Text("P\(j+1) → P\(sketch.next(j)+1)").tag(j)
                     }
                 }
@@ -321,7 +428,7 @@ struct PolygonEditor: View {
                 Text("Al arrastrar se conservan longitud y dirección.").font(.caption).foregroundStyle(.secondary)
             }
         }
-        if sketch.vertices.count >= 3 {
+        if sketch.contourRange(i).count >= 3 {
             LabeledContent("Recorte (mm)") {
                 TextField("Distancia",value: $trimDistance, format: .number).labelsHidden()
             }
@@ -354,17 +461,26 @@ struct PolygonEditor: View {
                 context.fill(background, with: .color(.secondary.opacity(0.28)))
                 grid.draw(in: &context, size: size, step: step)
                 render(&context, points)
-                for opening in sketch.openings where (0.001...10000).contains(opening.z) &&
+                for (h, opening) in sketch.openings.enumerated() where (0.001...10000).contains(opening.z) &&
                    abs(opening.x) <= 10000 && abs(opening.y) <= 10000 {
                     let center = grid.point(u: opening.x,v: opening.y)
                     let r = opening.z * grid.scale
                     let hole = Path(ellipseIn: CGRect(x: center.x-r,y: center.y-r,width: 2*r,height: 2*r))
-                    context.stroke(hole, with: .color(.orange), lineWidth: 2)
+                    let auxiliary = sketch.isAuxiliaryCircle(h)
+                    context.stroke(hole, with: .color(auxiliary ? .secondary : .orange),
+                                   style: StrokeStyle(lineWidth: 2, dash: auxiliary ? Self.auxiliaryDash : []))
+                    if auxiliary {
+                        context.draw(Text("aux \(h+1)").font(.caption2.bold()), at: CGPoint(x: center.x, y: center.y-r-8))
+                    }
                     if constraining {
-                        context.fill(Path(ellipseIn: CGRect(x: center.x-4,y: center.y-4,width: 8,height: 8)), with: .color(.orange))
+                        context.fill(Path(ellipseIn: CGRect(x: center.x-4,y: center.y-4,width: 8,height: 8)), with: .color(auxiliary ? .secondary : .orange))
                     }
                 }
                 if constraining { highlight(&context, grid) }
+                if let lineStart {
+                    let at = grid.point(u: lineStart.x, v: lineStart.y)
+                    context.draw(Text("+ inicio").font(.caption.bold()), at: at, anchor: .leading)
+                }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
@@ -395,18 +511,18 @@ struct PolygonEditor: View {
                     return
                 }
                 guard dragging == -1 else { return }
-                guard points.count < 128 else { warning = "Máximo de 128 vértices."; return }
                 let (u,v) = grid.position(at: drag.location, step: snap ? step : 0)
-                change { $0.appendVertex(SIMD2(u,v)) }
-                selected = sketch.vertices.count - 1
+                place(SIMD2(u,v))
             })
             .overlay(alignment: .bottomLeading) {
                 Text("\(sketch.planeName)   ·   \(step.formatted()) mm").font(.caption.monospacedDigit())
                     .padding(6).background(.regularMaterial).allowsHitTesting(false)
             }
-            .accessibilityLabel("Perfil en \(sketch.planeName), \(points.count) vértices. \(SketchStatus(diagnosis, discarded: rejected != nil).text)")
+            .accessibilityLabel("Perfil en \(sketch.planeName), \(sketch.contours.count) contornos, \(points.count) vértices, \(sketch.openings.count) círculos. \(SketchStatus(diagnosis, discarded: rejected != nil).text)")
         }.background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).clipped()
     }
+
+    private static let auxiliaryDash: [CGFloat] = [10, 4, 2, 4]
 
     private func highlight(_ context: inout GraphicsContext, _ grid: SketchGrid) {
         func point(_ p: SIMD2<Double>) -> CGPoint { grid.point(u: p.x, v: p.y) }
@@ -440,23 +556,29 @@ struct PolygonEditor: View {
             path.addRelativeArc(center: center, radius: hypot(a.x-center.x,a.y-center.y),
                                 startAngle: .radians(atan2(a.y-center.y,a.x-center.x)), delta: .radians(-angle))
         }
-        if !sketch.isPath && points.count >= 3 {
-            var fill = Path()
-            fill.move(to: points[0])
-            for i in points.indices { segment(i,&fill) }
+        var fill = Path()
+        for r in sketch.contours where !sketch.isPath && r.count >= 3 && sketch.vertices[r.lowerBound].construction != true {
+            fill.move(to: points[r.lowerBound])
+            for i in r { segment(i,&fill) }
             fill.closeSubpath()
-            context.fill(fill, with: .color(.accentColor.opacity(0.13)))
         }
+        context.fill(fill, with: .color(.accentColor.opacity(0.13)), style: FillStyle(eoFill: true))
         for i in points.indices {
             let a = points[i], b = points[sketch.next(i)]
             let active = i == selected
-            if i + 1 < points.count || (!sketch.isPath && points.count >= 3) {
+            let auxiliary = sketch.vertices[i].construction == true
+            let color: Color = active ? .orange : auxiliary ? .secondary : .accentColor
+            if sketch.hasSide(i) {
                 var line = Path()
                 line.move(to: a)
                 segment(i,&line)
-                context.stroke(line, with: .color(active ? .orange : .accentColor),
-                               style: StrokeStyle(lineWidth: active ? 3 : 2, dash: i == points.count-1 ? [6,4] : []))
-                if dimensions && hypot(a.x-b.x, a.y-b.y) > 40 {
+                let closing = i + 1 == sketch.contourRange(i).upperBound
+                context.stroke(line, with: .color(color),
+                               style: StrokeStyle(lineWidth: active ? 3 : 2, dash: auxiliary ? Self.auxiliaryDash : closing ? [6,4] : []))
+                if auxiliary {
+                    context.draw(Text("aux").font(.caption2.bold()), at: CGPoint(x: (a.x+b.x)/2, y: (a.y+b.y)/2))
+                }
+                if dimensions && !auxiliary && hypot(a.x-b.x, a.y-b.y) > 40 {
                     let value = length(sketch.vector(i)).formatted(.number.precision(.fractionLength(0...2)))
                     let prefix = sketch.vertices[i].rule == .free ? "" : String(sketch.vertices[i].rule.rawValue.prefix(1)) + " "
                     let steep = abs(a.y-b.y) > abs(a.x-b.x)
@@ -469,8 +591,8 @@ struct PolygonEditor: View {
                 }
             }
             let dot = Path(ellipseIn: CGRect(x: a.x-5, y: a.y-5, width: 10, height: 10))
-            context.fill(dot, with: .color(sketch.vertices[i].fixed == true ? .red : active ? .orange : .accentColor))
-            context.draw(Text("P\(i+1)").font(.caption2.bold()), at: CGPoint(x: a.x+12, y: a.y+12))
+            context.fill(dot, with: .color(sketch.vertices[i].fixed == true ? .red : color))
+            context.draw(Text("P\(i+1)" + (auxiliary ? " aux" : "")).font(.caption2.bold()), at: CGPoint(x: a.x+12, y: a.y+12))
         }
     }
 }

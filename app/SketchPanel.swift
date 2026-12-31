@@ -9,12 +9,37 @@ struct SketchPick: Hashable {
 }
 
 extension PolygonSketch {
-    var segmentTotal: Int { isPath || vertices.count < 3 ? max(0, vertices.count - 1) : vertices.count }
+    var sides: [Int] { vertices.indices.filter(hasSide) }
+
+    /// The index ranges of the contours, in the order they are stored.
+    var contours: [Range<Int>] {
+        var result: [Range<Int>] = []
+        while (result.last?.upperBound ?? 0) < vertices.count { result.append(contourRange(result.last?.upperBound ?? 0)) }
+        return result
+    }
+
+    func contourName(_ r: Range<Int>) -> String {
+        let first = vertices[r.lowerBound]
+        let kind = if first.construction == true {
+            r.count == 1 ? "Punto auxiliar" : r.count == 2 ? "Línea auxiliar" : "Contorno auxiliar"
+        } else if first.contour == nil {
+            isPath ? "Trayectoria" : "Contorno principal"
+        } else {
+            "Contorno \((contours.firstIndex(of: r) ?? 0) + 1)"
+        }
+        return kind + (r.count == 1 ? " · P\(r.lowerBound+1)" : " · P\(r.lowerBound+1)–P\(r.upperBound)")
+    }
+
+    func isAuxiliaryCircle(_ h: Int) -> Bool {
+        openingIDs.map { $0.indices.contains(h) && constructionOpenings?.contains($0[h]) == true } ?? false
+    }
+
+    func circleName(_ h: Int) -> String { (isAuxiliaryCircle(h) ? "Círculo auxiliar " : "Hueco ") + "\(h+1)" }
 
     var pickable: [SketchPick] {
         vertices.compactMap(\.id).map { SketchPick(element: .point, id: $0) }
             + (openingIDs ?? []).map { SketchPick(element: .point, id: $0) }
-            + vertices.prefix(segmentTotal).compactMap(\.id).map { SketchPick(element: .segment, id: $0) }
+            + sides.compactMap { vertices[$0].id }.map { SketchPick(element: .segment, id: $0) }
             + (openingIDs ?? []).map { SketchPick(element: .circle, id: $0) }
     }
 
@@ -38,11 +63,12 @@ extension PolygonSketch {
 
     func name(_ pick: SketchPick) -> String {
         if let h = openingIDs?.firstIndex(of: pick.id) {
-            return pick.element == .point ? "Centro del hueco \(h+1)" : "Hueco \(h+1)"
+            return pick.element == .point ? "Centro del \(circleName(h).lowercased())" : circleName(h)
         }
         guard let i = index(pick.id) else { return "?" }
-        if pick.element == .point { return "P\(i+1)" }
-        return (arc(on: i) == nil ? "" : "Arco ") + segmentName(i)
+        let auxiliary = vertices[i].construction == true ? " (auxiliar)" : ""
+        if pick.element == .point { return "P\(i+1)" + auxiliary }
+        return (arc(on: i) == nil ? "" : "Arco ") + segmentName(i) + auxiliary
     }
 
     /// What each reference of a constraint stands for.
@@ -102,7 +128,7 @@ extension PolygonSketch {
         let points = pickable.filter { $0.element == .point }.map { ($0, length(position($0.id)! - p)) }
         if let hit = points.min(by: { $0.1 < $1.1 }), hit.1 <= tolerance { return hit.0 }
         var curves: [(SketchPick, Double)] = []
-        for i in 0..<segmentTotal {
+        for i in sides {
             guard let id = vertices[i].id else { continue }
             let a = vertices[i].position, b = vertices[next(i)].position, v = b - a
             var distance = length(p - a - v * min(1, max(0, dot(p - a, v) / max(dot(v, v), 1e-12))))

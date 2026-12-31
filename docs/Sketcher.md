@@ -1,3 +1,19 @@
+# Contornos, geometría auxiliar y regiones
+
+En **Dibujar**, **Herramienta** decide qué hace un clic. Sin ratón, escribe U y V y pulsa **Añadir**.
+
+| Herramienta | Efecto |
+|---|---|
+| Añadir vértices | Continúa el contorno del punto elegido |
+| Nuevo contorno | Empieza otro contorno cerrado (3 puntos o más) |
+| Punto auxiliar | 1 clic |
+| Línea o eje auxiliar | 2 clics |
+| Círculo auxiliar | 1 clic en el centro, con el radio indicado |
+
+La lista **Contornos** permite elegir, borrar y marcar cada uno como **Auxiliar** (también cada círculo). La geometría auxiliar se dibuja con trazo y punto y la palabra «aux»: admite restricciones, pero no genera sólidos.
+
+Si el perfil tiene varias regiones, extrusión y revolución permiten elegir varias al crearlas y generan un paso y un cuerpo por región, en un solo **Deshacer**. Relieve, corte y la edición de un paso existente usan una sola. Un paso detenido porque su región ya no existe se repara eligiendo otra en el inspector.
+
 # Restricciones del boceto
 
 En el editor de bocetos, elige **Restringir**.

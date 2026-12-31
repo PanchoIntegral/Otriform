@@ -148,7 +148,7 @@ final class Workspace: ObservableObject {
         if let index = next.features.firstIndex(where: { $0.id == feature.id }) {
             next.features[index] = feature
         } else {
-            next.features.append(feature)
+            next.features += feature.perRegion
             if case .transform(let base, let placement) = feature.operation, base == selected {
                 for id in selectionIDs.dropFirst() {
                     next.features.append(Feature(operation: .transform(id, placement)))
@@ -178,7 +178,7 @@ final class Workspace: ObservableObject {
         previewOwner = feature.id
         previewRequest = request
         let edit = editing(feature), shown = project
-        work({ try Kernel.regenerate(edit().project, from: shown, needed: [feature.id]).bodies }, failed: {
+        work({ try Kernel.regenerate(edit().project, from: shown, needed: Set(feature.perRegion.map(\.id))).bodies }, failed: {
             if self.previewRequest == request { self.previewRequest = nil }
         }) { output in
             guard self.previewRequest == request else { return }
@@ -206,7 +206,7 @@ final class Workspace: ObservableObject {
         let edit = editing(feature), shown = project
         work({
             let (next, piece) = try edit()
-            let (candidate, output, stops) = try Kernel.regenerate(next, from: shown, needed: [feature.id])
+            let (candidate, output, stops) = try Kernel.regenerate(next, from: shown, needed: Set(feature.perRegion.map(\.id)))
             return (candidate, piece, output, stops)
         }) { candidate, piece, output, stops in
             self.undo.append(self.project)
@@ -490,8 +490,13 @@ struct EditFields: View {
     let reach: (Feature) -> (count: Int, issue: String?)?
     @Binding var soloStep: UUID?
     @State private var operation: Operation
+    /// The profile of this step, when it builds it region by region.
+    let sketch: PolygonSketch?
+    private let choices: [UUID]
+    private let several: Bool
+    @State private var regions: [UUID]?
 
-    init(feature: Feature, bodies: [Body], variables: String?, canPreview: Bool, canApply: Bool,
+    init(feature: Feature, sketch: PolygonSketch?, isNew: Bool, bodies: [Body], variables: String?, canPreview: Bool, canApply: Bool,
          reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
          invalidatePreview: @escaping () -> Void, apply: @escaping (Feature) -> Void) {
         self.feature = feature
@@ -506,6 +511,10 @@ struct EditFields: View {
         self.invalidatePreview = invalidatePreview
         self.apply = apply
         _operation = State(initialValue: feature.operation)
+        self.sketch = sketch
+        choices = sketch?.regionChoices ?? []
+        several = isNew && !feature.operation.takesOneRegion
+        _regions = State(initialValue: feature.regions)
     }
 
     private func number(_ key: String, _ label: String, _ value: Double) -> some View {
@@ -594,6 +603,8 @@ struct EditFields: View {
         edited.operation = operation
         let formulas = entries.filter { !isLiteral($0.value) }
         edited.formulas = formulas.isEmpty ? nil : formulas
+        // A profile with a single region needs no name for it.
+        if !choices.isEmpty { edited.regions = choices.count > 1 ? regions : nil }
         return edited
     }
 
@@ -604,11 +615,11 @@ struct EditFields: View {
                 number("width", "Ancho X", x)
                 number("length", "Largo Y", y)
                 number("height", "Altura Z", z)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .cylinder(let r, let h):
                 number("radius", "Radio", r)
                 number("height", "Altura", h)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .ellipse(let plane, let u, let v, let a, let b):
                 planePicker(plane) { .ellipse($0,u,v,a,b) }
                 number("u", "Centro U", u)
@@ -643,10 +654,10 @@ struct EditFields: View {
                     Button("Ambos sentidos") { operation = .twoSided(id,height, height) }
                 }
                 Button("Previsualizar") { preview(edited) }
-                    .disabled(!canPreview)
+                    .disabled(!canPreview || needsRegion(regions, among: choices))
             case .drill(let id, let pattern):
                 drilling(id,pattern)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .pattern(let base, let tool, let pattern):
                 let binding = Binding(get: { pattern }, set: { operation = .pattern(base, tool, $0) })
                 Stepper("Repeticiones: \(pattern.count)", value: binding.count, in: 2...128)
@@ -654,21 +665,21 @@ struct EditFields: View {
                 number("x", "Paso X (mm)", pattern.step.x)
                 number("y", "Paso Y (mm)", pattern.step.y)
                 number("z", "Paso Z (mm)", pattern.step.z)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .mirror(let id, let plane, let offset):
                 planePicker(plane) { .mirror(id,$0,offset) }
                 number("offset", "Desfase (mm)", offset)
                 Text("Conserva el original y crea una copia reflejada.").font(.caption)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .press(_, let face, let distance, _):
                 Text("Cara \(face) · Positivo añade material, negativo corta.").font(.caption)
                 number("distance", "Distancia (mm)", distance)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .bend(let bend):
                 // Reads the live value: a field committing late must not restore a removed bend.
                 SheetBendEditor(bend:Binding(get:{ if case .bend(let live) = operation { live } else { bend } },
                                              set:{ operation = .bend($0) }))
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .bearing(let bearing):
                 let parameters = Binding(get: { bearing },set: { operation = .bearing($0) })
                 number("bore", "Ø interior", bearing.bore)
@@ -677,7 +688,7 @@ struct EditFields: View {
                 number("ball", "Ø bola", bearing.ball)
                 Stepper("Bolas · \(bearing.count)",value: parameters.count,in: 3...48)
                 Text("Dos aros y bolas sin jaula. Medidas en mm.").font(.caption)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .transmission(let driver,let follower,let angle):
                 number("angle", "Orientación (°)", angle)
                 Text("0° sitúa la rueda conducida a la derecha de la motriz. El módulo debe coincidir.").font(.caption)
@@ -687,7 +698,7 @@ struct EditFields: View {
                     Text("Entre ejes · \(distance.formatted()) mm")
                     Text("Dientes · \(a.gear.teeth) → \(b.gear.teeth)")
                 }
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .gear(let gear):
                 let parameters = Binding(get: { gear }, set: { operation = .gear($0) })
                 LabeledContent("Dientes") {
@@ -700,7 +711,7 @@ struct EditFields: View {
                 Text("Ø primitivo \(gear.pitchDiameter.formatted()) mm")
                 Text("Ø exterior \((gear.pitchDiameter+2*gear.module).formatted()) mm")
                 Text("18–120 dientes · Presión de 20°. Usa 0 para omitir el agujero.").font(.caption)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .joint(let fixed, let moving, let joint):
                 let values = Binding(get: { joint }, set: { operation = .joint(fixed,moving,$0) })
                 Picker("Eje",selection: values.axis) {
@@ -721,7 +732,7 @@ struct EditFields: View {
                     }.accessibilityLabel("Posición de la articulación")
                     .disabled(entries["position"] != nil)
                 }
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .hardware(let part, let size, let depth):
                 Picker("Componente", selection: Binding(get: { part }, set: { operation = .hardware($0,size, depth) })) {
                     ForEach(Fastener.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -736,40 +747,40 @@ struct EditFields: View {
                     Text("Paso \(size.dimensions.pitch.formatted()) mm · Rosca derecha de 60°").font(.caption)
                 }
                 Text("Modelo de referencia. Verifica holguras antes de fabricar.").font(.caption)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .mate(let fixed, let moving, let axis, let gap):
                 Picker("Eje", selection: Binding(get: { axis }, set: { operation = .mate(fixed,moving,$0, gap) })) {
                     ForEach(RotationAxis.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
                 number("gap", "Separación", gap)
                 Text("Centra el segundo cuerpo sobre el extremo positivo del primero según sus cajas envolventes.").font(.caption)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .loft(_, _, let height):
                 number("distance", "Distancia", height)
                 Text("El segundo perfil se desplaza a lo largo de la normal al plano.").font(.caption)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .sweep(_, let radius):
                 number("radius", "Radio (mm)", radius)
                 Text("La sección circular recorre el perfil de P1 al último punto, omitiendo el cierre.").font(.caption)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .revolve(_, let angle):
                 number("angle", "Giro (°)", angle)
                 Text("Eje V del boceto. El perfil debe estar en U ≥ 0.").font(.caption)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .relief(let id, let depth, let cut):
                 Picker("Operación", selection: Binding(get: { cut }, set: { operation = .relief(id,depth,$0) })) {
                     Text("Cortar").tag(true)
                     Text("Añadir").tag(false)
                 }.pickerStyle(.segmented)
                 number("depth", "Profundidad", depth)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .hole(let id, let plane, let u, let v, let diameter):
                 planePicker(plane) { .hole(id, $0, u, v, diameter) }
                 number("u", "Centro U", u)
                 number("v", "Centro V", v)
                 number("diameter", "Diámetro", diameter)
                 clearance { operation = .hole(id,plane,u,v,$0) }
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .detail(_, let detail, let size):
                 Text(detail.scope).foregroundStyle(.secondary)
                 number("size", detail.kind.dimension + " (mm)", size)
@@ -777,7 +788,7 @@ struct EditFields: View {
                     Text("Se elimina la cara elegida y las paredes crecen hacia dentro.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .transform(let id, let motion):
                 number("x", "X (mm)", motion.x)
                 number("y", "Y (mm)", motion.y)
@@ -793,7 +804,7 @@ struct EditFields: View {
                 Text(motion.pivot.map { "Giro alrededor de (\($0.x.formatted()), \($0.y.formatted()), \($0.z.formatted())) antes del desplazamiento." }
                      ?? "Giro alrededor del centro de cada cuerpo antes del desplazamiento.")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .cut(let base, let tool), .common(let base, let tool), .fuse(let base, let tool):
                 if let index = bodies.firstIndex(where: { $0.id == base }) {
                     Text("Base · Cuerpo \(index + 1)")
@@ -808,13 +819,16 @@ struct EditFields: View {
                             if body.id != base { Text("Cuerpo \(index + 1)").tag(body.id) }
                         }
                     }
-                    Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
+                    Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
                 } else {
                     Text("Edita las operaciones anteriores para modificar los cuerpos de entrada.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             case .imported:
                 Text("Sólido base importado")
+            }
+            if let sketch, choices.count > 1 || needsRegion(regions, among: choices) {
+                RegionPicker(sketch: sketch, choices: choices, several: several, chosen: $regions)
             }
             if let (count, issue) = reach(edited) {
                 if let issue {
@@ -830,13 +844,14 @@ struct EditFields: View {
                 }
             }
             if case .polygon = operation {
-                Button("Editar boceto…") { apply(edited) }.disabled(!canApply)
+                Button("Editar boceto…") { apply(edited) }.disabled(!canApply || needsRegion(regions, among: choices))
             } else {
-                Button("Aplicar") { apply(edited) }.keyboardShortcut(.defaultAction).disabled(!canApply)
+                Button("Aplicar") { apply(edited) }.keyboardShortcut(.defaultAction).disabled(!canApply || needsRegion(regions, among: choices))
             }
         }
         // Keeps the measures typed so far when another face or edge is chosen.
         .onChange(of: feature.operation.selection) { _, chosen in operation.selection = chosen }
+        .onChange(of: regions) { _, _ in invalidatePreview() }
         .onChange(of: operation) { old, new in
             if canApply && old.selection != new.selection { preview(edited) } else { invalidatePreview() }
         }
@@ -1453,6 +1468,12 @@ struct WorkspaceView: View {
                         Label("\(count) piezas iguales", systemImage: "square.on.square").foregroundStyle(.secondary)
                     }
                     let stop = store.stops[feature.id]
+                    let profile: PolygonSketch? = store.project.features.first { $0.id == feature.operation.regionSketch }.flatMap {
+                        if case .polygon(let p) = $0.operation { p } else { nil }
+                    }
+                    let saved = store.project.features.first { $0.id == feature.id }
+                    // A step stopped for its region is repaired here, without choosing a face or an edge.
+                    let regionStop = stop != nil && stop?.origin == nil && needsRegion(saved?.regions, among: profile?.regionChoices ?? [])
                     if let stop {
                         let input = store.bodies.first { $0.id == feature.operation.selection?.body }
                         StopPanel(feature: feature, stop: stop, origin: stop.origin.map(title), input: input, inputName: input.map { title(of: $0.id) } ?? "",
@@ -1465,15 +1486,16 @@ struct WorkspaceView: View {
                                   goToOrigin: { if let id = stop.origin { reveal(id) } },
                                   remove: { remove(feature) })
                     }
-                    EditFields(feature: feature, bodies: store.bodies, variables: store.project.variables,
-                               canPreview: !store.hasProposal && (stop == nil || chosen != nil), canApply: stop == nil || chosen != nil, reach: store.reach, soloStep: $store.soloStep,
+                    EditFields(feature: feature, sketch: profile, isNew: saved == nil, bodies: store.bodies, variables: store.project.variables,
+                               canPreview: !store.hasProposal && (stop == nil || chosen != nil || regionStop),
+                               canApply: stop == nil || chosen != nil || regionStop, reach: store.reach, soloStep: $store.soloStep,
                                preview: store.previewFeature,
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) }) { edited in
                         if case .polygon = edited.operation { openProfile(edited) }
                         else { store.apply(edited) { draft = nil } }
                     }
                     .id(EditorIdentity(feature: feature.id, revision: store.revision, repairing: repairing != nil))
-                    .disabled(stop != nil && repairing == nil)
+                    .disabled(stop != nil && repairing == nil && !regionStop)
                     // The sketch may be right as it is, only on another face.
                     if stop != nil, chosen != nil, case .polygon = feature.operation {
                         Button("Aplicar") { store.apply(feature) { draft = nil } }.keyboardShortcut(.defaultAction)
