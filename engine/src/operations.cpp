@@ -1,4 +1,8 @@
 #include "internal.hpp"
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <gp_Circ.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -26,6 +30,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Iterator.hxx>
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -90,6 +95,108 @@ TopoDS_Face selectedFace(const TopoDS_Shape &shape, uint32_t number) {
         if (++index == number) return TopoDS::Face(it.Current());
     throw std::runtime_error("La cara seleccionada no existe");
 }
+
+/// Orthogonal projection on a sketch plane: u,v are the coordinates of point() or of the face frame.
+struct Projector {
+    gp_Pnt origin;
+    gp_Dir x, y, w; // w = x ^ y, opposite to normal(1) on the XZ plane.
+    std::vector<FXPoint> points;
+    std::vector<FXChain> chains;
+    std::vector<FXBore> circles;
+    std::vector<FXPoint> run; // Chain under construction; its last point has no segment yet.
+
+    FXPoint uv(const gp_Pnt &p) const {
+        const gp_Vec d(origin, p);
+        return {d.Dot(gp_Vec(x)), d.Dot(gp_Vec(y)), 0};
+    }
+    static bool same(const FXPoint &a, const FXPoint &b) { return std::hypot(a.u-b.u, a.v-b.v) < 1e-4; }
+    void flush() {
+        if (run.empty()) return;
+        const bool closed = run.size() > 2 && same(run.front(), run.back());
+        if (closed) run.pop_back();
+        chains.push_back({points.size(), run.size(), closed});
+        points.insert(points.end(), run.begin(), run.end());
+        run.clear();
+    }
+    void segment(const FXPoint &a, const FXPoint &b, double bulge = 0) {
+        if (!run.empty() && !same(run.back(), a)) flush();
+        if (run.empty()) run.push_back(a);
+        run.back().bulge = bulge;
+        run.push_back({b.u, b.v, 0});
+    }
+    static void supported(const BRepAdaptor_Curve &curve) {
+        if (curve.GetType() == GeomAbs_Line || curve.GetType() == GeomAbs_Circle) return;
+        throw std::runtime_error(curve.GetType() == GeomAbs_Ellipse
+            ? "No se puede proyectar una elipse: el boceto solo admite rectas, círculos y arcos exactos"
+            : "No se puede proyectar una curva libre (spline): el boceto solo admite rectas, círculos y arcos exactos");
+    }
+    /// Widens the two ends of the edge along t, a direction of the sketch plane.
+    void extent(const TopoDS_Edge &edge, const gp_Vec &t, gp_Pnt &low, gp_Pnt &high) const {
+        BRepAdaptor_Curve curve(edge);
+        supported(curve);
+        const double first = curve.FirstParameter(), last = curve.LastParameter();
+        const auto add = [&](double at) {
+            const auto p = curve.Value(at);
+            if (gp_Vec(low, p).Dot(t) < 0) low = p;
+            if (gp_Vec(high, p).Dot(t) > 0) high = p;
+        };
+        add(first); add(last);
+        if (curve.GetType() != GeomAbs_Circle) return;
+        const auto axes = curve.Circle().Position();
+        const double turn = 2*std::numbers::pi;
+        const double peak = std::atan2(t.Dot(gp_Vec(axes.YDirection())), t.Dot(gp_Vec(axes.XDirection())));
+        for (double at : {peak, peak + std::numbers::pi}) {
+            const double inside = first + std::fmod(std::fmod(at - first, turn) + turn, turn);
+            if (inside < last) add(inside);
+        }
+    }
+    /// Direction of the segment left by something seen edge-on: towards growing u, or growing v if vertical.
+    gp_Vec along(const gp_Dir &plane) const {
+        gp_Vec t = gp_Vec(plane).Crossed(gp_Vec(w)).Normalized();
+        const double a = t.Dot(gp_Vec(x)), b = t.Dot(gp_Vec(y));
+        if (a < -1e-9 || (std::abs(a) <= 1e-9 && b < 0)) t.Reverse();
+        return t;
+    }
+    void silhouette(const std::vector<TopoDS_Edge> &edges, const gp_Dir &plane) {
+        const auto t = along(plane);
+        gp_Pnt low = BRep_Tool::Pnt(TopExp::FirstVertex(edges.front())), high = low;
+        for (const auto &edge : edges) extent(edge, t, low, high);
+        flush();
+        segment(uv(low), uv(high));
+        flush();
+    }
+    void edge(const TopoDS_Edge &edge) {
+        BRepAdaptor_Curve curve(edge);
+        supported(curve);
+        const bool reversed = edge.Orientation() == TopAbs_REVERSED;
+        double first = curve.FirstParameter(), last = curve.LastParameter();
+        if (curve.GetType() == GeomAbs_Line) {
+            auto a = uv(curve.Value(first)), b = uv(curve.Value(last));
+            if (reversed) std::swap(a, b);
+            if (!same(a, b)) segment(a, b); // End-on: its neighbours already meet there.
+            return;
+        }
+        const auto circle = curve.Circle();
+        const auto axis = circle.Axis().Direction();
+        const double sweep = last - first;
+        if (axis.IsNormal(w, 1e-7)) return silhouette({edge}, axis);
+        if (!axis.IsParallel(w, 1e-7))
+            throw std::runtime_error("La circunferencia está inclinada respecto al boceto y se proyectaría como elipse, que el boceto no admite");
+        if (sweep > 2*std::numbers::pi - 1e-7) {
+            flush();
+            const auto center = uv(circle.Location());
+            circles.push_back({center.u, center.v, circle.Radius()});
+            return;
+        }
+        const int parts = sweep > std::numbers::pi + 1e-7 ? 2 : 1;
+        const double turn = (axis.Dot(w) > 0) != reversed ? 1 : -1;
+        const double bulge = turn * std::min(1.0, std::tan(sweep/parts/4));
+        for (int i = 0; i < parts; ++i) {
+            const int k = reversed ? parts - i : i, next = reversed ? k - 1 : k + 1;
+            segment(uv(curve.Value(first + sweep*k/parts)), uv(curve.Value(first + sweep*next/parts)), bulge);
+        }
+    }
+};
 
 gp_Ax3 faceAxes(const TopoDS_Shape &shape, uint32_t number) {
     auto face = selectedFace(shape,number);
@@ -328,6 +435,81 @@ int fx_frame(const FXShape *base, uint32_t face, FXFrame *frame, FXError *error)
         *frame = {xyz(axes.Location()),xyz(axes.XDirection()),xyz(axes.YDirection())};
         return 1;
     });
+}
+
+int fx_project(const FXShape *handle, uint32_t face, uint32_t edge, int plane, const FXFrame *frame, FXProjection *out, FXError *error) {
+    if (out) *out = {};
+    return guarded(error,[&] {
+        if (!out) throw std::runtime_error("Falta el resultado");
+        const auto &shape = shapeOf(handle);
+        gp_Pnt origin;
+        gp_Vec x, y;
+        if (frame) {
+            const auto vec = [](const FXVector &v) { return gp_Vec(v.x, v.y, v.z); };
+            origin = gp_Pnt(vec(frame->origin).XYZ());
+            x = vec(frame->u); y = vec(frame->v);
+            // Written so that NaN fails.
+            if (!(std::abs(x.Magnitude()-1) < 1e-6 && std::abs(y.Magnitude()-1) < 1e-6 && std::abs(x.Dot(y)) < 1e-6))
+                throw std::runtime_error("Plano no válido");
+            for (double value : {origin.X(), origin.Y(), origin.Z()}) coordinate(value);
+        } else {
+            x = gp_Vec(point(plane,1,0).XYZ());
+            y = gp_Vec(point(plane,0,1).XYZ());
+        }
+        Projector projector{origin, gp_Dir(x), gp_Dir(y), gp_Dir(x.Crossed(y)), {}, {}, {}, {}};
+
+        ShapeMap edges;
+        TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+        if (edge) {
+            if (edge > static_cast<uint32_t>(edges.Extent())) throw std::runtime_error("Arista inexistente");
+            const auto selected = TopoDS::Edge(edges(static_cast<int>(edge)));
+            if (BRep_Tool::Degenerated(selected)) throw std::runtime_error("La arista es un punto y no se puede proyectar");
+            projector.edge(selected);
+            if (projector.run.empty() && projector.chains.empty() && projector.circles.empty()) { // A line seen end-on.
+                projector.run.push_back(projector.uv(BRep_Tool::Pnt(TopExp::FirstVertex(selected))));
+            }
+            projector.flush();
+        } else {
+            if (!face) throw std::runtime_error("Elige una cara o una arista");
+            const auto selected = selectedFace(shape, face);
+            const auto outer = BRepTools::OuterWire(selected);
+            std::vector<TopoDS_Shape> wires{outer};
+            for (TopoDS_Iterator it(selected); it.More(); it.Next())
+                if (it.Value().ShapeType() == TopAbs_WIRE && !it.Value().IsSame(outer)) wires.push_back(it.Value());
+            BRepAdaptor_Surface surface(selected);
+            const bool endOn = surface.GetType() == GeomAbs_Plane && surface.Plane().Axis().Direction().IsNormal(projector.w, 1e-7);
+            for (const auto &wire : wires) {
+                std::vector<TopoDS_Edge> sides;
+                for (BRepTools_WireExplorer it(TopoDS::Wire(wire), selected); it.More(); it.Next()) {
+                    const auto &side = it.Current();
+                    // A seam is not part of the boundary.
+                    if (!BRep_Tool::Degenerated(side) && !BRep_Tool::IsClosed(side, selected)) sides.push_back(side);
+                }
+                if (sides.empty()) continue;
+                // Holes add nothing to the segment of a flat face seen edge-on.
+                if (endOn) { projector.silhouette(sides, surface.Plane().Axis().Direction()); break; }
+                // Start at the lowest edge number, not wherever the wire happens to be stored.
+                std::rotate(sides.begin(), std::min_element(sides.begin(), sides.end(), [&](const auto &a, const auto &b) {
+                    return edges.FindIndex(a) < edges.FindIndex(b);
+                }), sides.end());
+                for (const auto &side : sides) projector.edge(side);
+                projector.flush();
+            }
+        }
+        if (projector.chains.empty() && projector.circles.empty()) throw std::runtime_error("No hay geometría que proyectar");
+        auto points = std::make_unique<FXPoint[]>(projector.points.size());
+        std::copy(projector.points.begin(), projector.points.end(), points.get());
+        auto chains = std::make_unique<FXChain[]>(projector.chains.size());
+        std::copy(projector.chains.begin(), projector.chains.end(), chains.get());
+        auto circles = std::make_unique<FXBore[]>(projector.circles.size());
+        std::copy(projector.circles.begin(), projector.circles.end(), circles.get());
+        *out = {points.release(), chains.release(), projector.chains.size(), circles.release(), projector.circles.size()};
+        return 1;
+    });
+}
+
+void fx_free_projection(FXProjection result) {
+    delete[] result.points; delete[] result.chains; delete[] result.circles;
 }
 
 FXShape *fx_relief(const FXShape *base, uint32_t face, const FXPoint *points, size_t count, const FXBore *bores, size_t holes,
