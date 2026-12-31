@@ -100,6 +100,15 @@ FXShape *fx_extrude_region(int plane, const FXLoop *loops, size_t count, const F
 FXShape *fx_revolve_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double degrees, FXError *error);
 FXShape *fx_relief_region(const FXShape *base, uint32_t face, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double depth, int subtract, FXError *error);
 
+// Orthogonal projection on a sketch plane (phase 28). Chain i is points[start ..< start+count] with bulge as in a polygon;
+// a closed chain does not repeat its first point, and an edge seen end-on is a chain of one point.
+typedef struct { size_t start, count; int closed; } FXChain;
+typedef struct { FXPoint *points; FXChain *chains; size_t chainCount; FXBore *circles; size_t circleCount; } FXProjection;
+// edge != 0 projects that edge, otherwise the whole boundary of face (both one-based). frame is the plane of a face sketch
+// as given by fx_frame; NULL means the principal plane `plane`. A curve that cannot be kept exact is an error that says so.
+int fx_project(const FXShape *shape, uint32_t face, uint32_t edge, int plane, const FXFrame *frame, FXProjection *out, FXError *error);
+void fx_free_projection(FXProjection result);
+
 // Open NURBS surface. A separate type on purpose: it has no volume and cannot reach
 // fx_measure, fx_export or boolean operations. Release with fx_free_surface.
 typedef struct FXSurface FXSurface;

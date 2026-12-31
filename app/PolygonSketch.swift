@@ -66,8 +66,20 @@ struct SketchRegion {
     let boreIDs: [UUID]
 }
 
+/// Geometry of a body kept on the sketch plane. It follows the original until the link is removed.
+struct SketchProjection: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var body: UUID
+    /// Exactly one of the two: an edge, or the outline of a face.
+    var edge: EdgeReference?
+    var face: FaceReference?
+    /// Contours and openings written by this projection, in the order of the engine. Read-only while linked.
+    var entities: [UUID] = []
+}
+
 struct PolygonSketch: Codable, Equatable {
     var constraints: [SketchConstraint]?
+    var projections: [SketchProjection]?
     /// Openings that are construction circles.
     var constructionOpenings: [UUID]?
     /// Names the region bounded by the main contour, which has no contour id.

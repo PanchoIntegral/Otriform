@@ -784,6 +784,8 @@ El centro de un círculo sirve como punto.
 
 **Motor.** `FXLoop`, `fx_regions`, `fx_validate_region`, `fx_extrude_region`, `fx_revolve_region`, `fx_relief_region` en `engine/include/otriform.h`. Los perfiles de un contorno con huecos circulares interiores siguen por las funciones antiguas, con los mismos nombres de cara.
 
+**Modelo E3.** `PolygonSketch.projections: [SketchProjection]?` (cuerpo, arista o cara persistente, ids de las entidades escritas). Las entidades proyectadas nacen como construcción (una cadena cerrada repite su primer punto, como al convertir un contorno), son de solo lectura y el solucionador las trata como fijas; desvincular borra la entrada y deja la geometría. El cuerpo de origen es una entrada del paso del boceto (`StepGraph`), debe estar antes, y se vuelve a proyectar al regenerar. Referencia perdida o ambigua: el paso del boceto se detiene y se repara reasignando. Motor: `fx_project` en `otriform.h`.
+
 ## Registro de sesiones
 
 | Fecha | Commit | Hecho | Pruebas | Siguiente |
