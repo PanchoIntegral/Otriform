@@ -84,22 +84,21 @@ void nameRound(Faces &faces, BRepPrim_OneAxis &solid, uint32_t shift) {
 }
 
 template<class Sweep>
-Faces swept(Sweep sweep, const TopoDS_Shape &profile, const std::vector<uint32_t> &sides) {
+Faces swept(Sweep sweep, const TopoDS_Shape &profile, const std::vector<uint32_t> &sides, size_t loops) {
     Faces faces;
     nameRole(faces, sweep.FirstShape(), Start);
     nameRole(faces, sweep.LastShape(), End);
-    uint32_t wire = 0;
+    uint32_t wire = 0, edge = 0;
     for (TopExp_Explorer w(profile, TopAbs_WIRE); w.More(); w.Next(), ++wire) {
-        uint32_t edge = 0;
         for (TopExp_Explorer e(w.Current(), TopAbs_EDGE); e.More(); e.Next(), ++edge) {
-            const uint32_t role = wire ? Hole + wire - 1 : Side + (edge < sides.size() ? sides[edge] : edge);
+            const uint32_t role = wire >= loops ? Hole + wire - loops : Side + (edge < sides.size() ? sides[edge] : edge);
             nameRole(faces, sweep.Shape(e.Current()), role);
         }
     }
     return faces;
 }
-template Faces swept(BRepSweep_Prism, const TopoDS_Shape &, const std::vector<uint32_t> &);
-template Faces swept(BRepSweep_Revol, const TopoDS_Shape &, const std::vector<uint32_t> &);
+template Faces swept(BRepSweep_Prism, const TopoDS_Shape &, const std::vector<uint32_t> &, size_t);
+template Faces swept(BRepSweep_Revol, const TopoDS_Shape &, const std::vector<uint32_t> &, size_t);
 
 void nameGrid(Faces &faces, BRepBuilderAPI_MakeShape &maker, const TopoDS_Wire &a, const TopoDS_Wire &b, uint32_t stride) {
     uint32_t i = 0;

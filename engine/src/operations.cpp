@@ -231,6 +231,21 @@ Traced hollowedRound(const TopoDS_Shape &shape, uint32_t opening, double thickne
     return carved(shape, open.Shape(), before, followed(inside, open));
 }
 
+/// A profile drawn on the XY plane, raised from or sunk into a flat face.
+template<class Profile>
+FXShape *raised(const FXShape *base, uint32_t face, double depth, int subtract, size_t loops, Profile drawn) {
+    dimension(depth);
+    const auto body = detached(base);
+    auto axes = faceAxes(body.shape,face);
+    gp_Trsf placement;
+    placement.SetDisplacement(gp_Ax3(),axes);
+    auto profile = BRepBuilderAPI_Transform(drawn(),placement,true).Shape();
+    BRepPrimAPI_MakePrism tool(profile,gp_Vec(axes.Direction())*(subtract ? -depth : depth));
+    auto faces = swept(tool.Prism(),profile,{},loops);
+    join(faces,numbered(body.shape,1));
+    return (subtract ? cut : fuse)(body,tool.Shape(),faces);
+}
+
 template<class Builder>
 FXShape *dressEdges(Builder &builder, const TopoDS_Shape &shape, uint32_t face, uint32_t edge, double size) {
     if (face && edge) throw std::runtime_error("Elige una cara o una arista");
@@ -318,16 +333,14 @@ int fx_frame(const FXShape *base, uint32_t face, FXFrame *frame, FXError *error)
 FXShape *fx_relief(const FXShape *base, uint32_t face, const FXPoint *points, size_t count, const FXBore *bores, size_t holes,
                    double depth, int subtract, FXError *error) {
     return guarded(error,[&] {
-        dimension(depth);
-        const auto body = detached(base);
-        auto axes = faceAxes(body.shape,face);
-        gp_Trsf placement;
-        placement.SetDisplacement(gp_Ax3(),axes);
-        auto profile = BRepBuilderAPI_Transform(polygonFace(0, points, count, bores, holes),placement,true).Shape();
-        BRepPrimAPI_MakePrism tool(profile,gp_Vec(axes.Direction())*(subtract ? -depth : depth));
-        auto faces = swept(tool.Prism(),profile);
-        join(faces,numbered(body.shape,1));
-        return (subtract ? cut : fuse)(body,tool.Shape(),faces);
+        return raised(base,face,depth,subtract,1,[&] { return polygonFace(0, points, count, bores, holes); });
+    });
+}
+
+FXShape *fx_relief_region(const FXShape *base, uint32_t face, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes,
+                          double depth, int subtract, FXError *error) {
+    return guarded(error,[&] {
+        return raised(base,face,depth,subtract,count,[&] { return regionFace(0, loops, count, bores, holes); });
     });
 }
 

@@ -682,6 +682,94 @@ void invalid(const FXShape *box) {
 }
 }
 
+// Several contours: areas, nesting, rejections and one role for every face.
+void regions() {
+    const auto volume = [](const Shape &shape) {
+        FXMeasure m{};
+        check(shape && fx_measure(shape.get(),&m,&error),"region: solid");
+        return m.volume;
+    };
+    const auto near = [](double a, double b) { return std::abs(a-b) < 1e-6*std::max(1.0,std::abs(b)); };
+    const FXPoint plate[] = {{0,0},{100,0},{100,60},{0,60}}, window[] = {{10,10},{50,10},{50,30},{10,30}},
+        clockwise[] = {{10,10},{10,30},{50,30},{50,10}}, island[] = {{20,15},{30,15},{30,25},{20,25}},
+        away[] = {{200,0},{220,0},{220,20},{200,20}};
+    const FXBore bore{80,30,5};
+    for (const auto *hole : {window,clockwise}) {
+        const FXLoop loops[] = {{plate,4},{hole,4}};
+        check(near(volume(own(fx_extrude_region(0,loops,1,nullptr,0,1,&error))),6000),"region: 6000 mm2");
+        check(near(volume(own(fx_extrude_region(0,loops,2,nullptr,0,1,&error))),5200),"region: 5200 mm2");
+        for (int plane : {0,1,2}) {
+            const auto part = own(fx_extrude_region(plane,loops,2,&bore,1,10,&error));
+            check(near(volume(part),52000-250*std::numbers::pi),"region: extruded volume");
+            const auto all = audit("region",part.get());
+            check(all.size() == 11 && count(all,{FX_NEW,0,100000}) == 1,"region: faces");
+            for (uint32_t i=0; i<8; ++i) check(count(all,{FX_NEW,0,100+i}) == 1,"region: side roles");
+        }
+    }
+    // Side roles follow the points, whichever way each contour turns.
+    const FXLoop two[] = {{plate,4},{clockwise,4}};
+    const auto sided = audit("region indices",own(fx_extrude_region(0,two,2,nullptr,0,10,&error)).get());
+    check(role(sided,{50,0,5},y) == 100 && role(sided,{10,20,5},X) == 104 && role(sided,{30,30,5},y) == 105,"region: index of a side");
+
+    const FXLoop all[] = {{plate,4},{window,4},{island,4},{away,4}};
+    int parents[5];
+    check(fx_regions(0,all,4,&bore,1,parents,&error),"region: classify");
+    check(parents[0] == -1 && parents[1] == 0 && parents[2] == 1 && parents[3] == -1 && parents[4] == 0,"region: two roots and depth");
+
+    // Concave contour, arcs, a circle as the boundary.
+    const FXPoint notch[] = {{10,10},{40,10},{40,20,1},{30,20},{30,40},{10,40}};
+    const FXLoop curved[] = {{plate,4},{notch,6}};
+    audit("region with arcs",own(fx_extrude_region(0,curved,2,nullptr,0,3,&error)).get());
+    const FXBore rings[] = {{0,0,10},{0,0,4}};
+    const auto ring = own(fx_extrude_region(0,nullptr,0,rings,2,2,&error));
+    check(near(volume(ring),168*std::numbers::pi),"region: circular boundary");
+    const auto round = audit("circular region",ring.get());
+    check(count(round,{FX_NEW,0,100000}) == 1 && count(round,{FX_NEW,0,100001}) == 1,"region: bore roles");
+
+    for (double degrees : {90.0,360.0}) {
+        const auto turned = own(fx_revolve_region(0,two,2,nullptr,0,degrees,&error));
+        check(near(volume(turned),(6000*50-800*30)*degrees*std::numbers::pi/180),"region: revolved volume");
+        audit("revolved region",turned.get());
+    }
+    const auto box = own(fx_box(120,80,20,&error));
+    const auto top = flat(faces(box.get()),{0,0,20},Z);
+    const FXPoint outer[] = {{-30,-20},{30,-20},{30,20},{-30,20}}, inner[] = {{-10,-10},{10,-10},{10,10},{-10,10}};
+    const FXLoop frame[] = {{outer,4},{inner,4}};
+    const double before = volume(own(fx_box(120,80,20,&error)));
+    for (int cut : {0,1}) {
+        const auto part = own(fx_relief_region(box.get(),top,frame,2,nullptr,0,4,cut,&error));
+        check(near(volume(part),before+(cut ? -8000 : 8000)),"region: relief volume");
+        const auto relief = audit("relief region",part.get(),{faces(box.get())});
+        for (uint32_t i=0; i<8; ++i) check(count(relief,{FX_NEW,0,100+i}) == 1,"region: relief sides");
+    }
+    check(near(volume(own(fx_box(120,80,20,&error))),before) && near(volume(Shape(own(fx_fuse(box.get(),box.get(),&error)))),before),"region: base untouched");
+
+    const auto rejected = [&](std::vector<FXLoop> loops, std::vector<FXBore> bores, const char *text) {
+        const bool ok = fx_validate_region(0,loops.data(),loops.size(),bores.data(),bores.size(),&error);
+        if (ok || std::string(error.message).find(text) == std::string::npos) std::cerr << "expected '" << text << "', got '" << error.message << "' ";
+        check(!ok && std::string(error.message).find(text) != std::string::npos,"region: rejection");
+    };
+    const FXPoint bow[] = {{0,0},{10,10},{10,0},{0,10}}, pinched[] = {{0,0},{10,0},{10,10},{5,0},{0,10}},
+        spike[] = {{0,0},{10,0},{5,0},{5,5}}, line[] = {{0,0},{5,0},{10,0}},
+        crossing[] = {{90,10},{110,10},{110,20},{90,20}}, edge[] = {{0,10},{10,10},{10,20},{0,20}},
+        beside[] = {{100,0},{120,0},{120,60},{100,60}};
+    rejected({{bow,4}},{},"cruzarse");
+    rejected({{pinched,5}},{},"contorno");
+    rejected({{spike,4}},{},"contorno");
+    rejected({{line,3}},{},"contorno");
+    rejected({{plate,2}},{},"abierto");
+    rejected({{plate,4},{crossing,4}},{},"se cruzan");
+    rejected({{plate,4},{edge,4}},{},"se tocan");
+    rejected({{plate,4},{beside,4}},{},"se tocan");
+    rejected({{plate,4},{plate,4}},{},"coinciden");
+    rejected({{plate,4}},{{80,5,5}},"se tocan");
+    rejected({{plate,4},{away,4}},{},"fuera");
+    rejected({{plate,4},{window,4},{island,4}},{},"otra región");
+    rejected({{window,4},{plate,4}},{},"borde exterior");
+    rejected({},{},"ningún contorno");
+    check(!fx_regions(0,all,4,nullptr,0,nullptr,&error) && !fx_extrude_region(3,two,2,nullptr,0,1,&error),"region: bad arguments");
+}
+
 void checkOrigins() {
     auto box = own(fx_box(60,40,10,&error));
     invalid(box.get());
@@ -690,6 +778,7 @@ void checkOrigins() {
     mechanical();
     booleans(box.get());
     reliefs(box.get());
+    regions();
     dressing(box.get());
     shells(box.get());
     copies(box.get());
