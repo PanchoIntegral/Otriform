@@ -872,6 +872,7 @@ struct WorkspaceChecks {
             precondition(analysis.meshClosed == true && analysis.fitsBuildVolume == fits)
         }
         print("Workspace, MCP revisions, revocation, parameter edit and printability passed.")
+        try checkSketchRegressions()
     }
     @MainActor
     static func checkSheet() throws {
