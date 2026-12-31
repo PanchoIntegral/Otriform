@@ -23,12 +23,17 @@ struct SketchVertex: Codable, Equatable {
     var reference: Int?
     var lockedLength: Double?
     var fixed: Bool?
+    /// Nil is the main contour. The vertices of a contour are together, the main one first.
+    var contour: UUID?
+    /// Auxiliary geometry: solved like the rest, never part of a solid. Shared by the whole contour, which stays open.
+    var construction: Bool?
     var rule: SegmentRule = .free  // Applies to the segment starting at this vertex.
 
     /// The same vertex drawn twice is equal, although each has its own name.
     static func == (a: Self, b: Self) -> Bool {
         a.position == b.position && a.arcDegrees == b.arcDegrees && a.reference == b.reference
             && a.lockedLength == b.lockedLength && a.fixed == b.fixed && a.rule == b.rule
+            && a.contour == b.contour && a.construction == b.construction
     }
 }
 
@@ -53,6 +58,10 @@ struct SketchConstraint: Codable, Equatable, Identifiable {
 
 struct PolygonSketch: Codable, Equatable {
     var constraints: [SketchConstraint]?
+    /// Openings that are construction circles.
+    var constructionOpenings: [UUID]?
+    /// Names the region bounded by the main contour, which has no contour id.
+    static let mainContour = UUID(uuid: (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0))
     var openPath: Bool?
     var isPath: Bool { openPath == true }
     var support: SketchSupport?

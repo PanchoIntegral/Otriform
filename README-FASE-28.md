@@ -778,6 +778,12 @@ El centro de un círculo sirve como punto.
 
 **Documento.** Versión 12. Una cota con fórmula usa la clave `c.<UUID de la restricción>` en `Feature.formulas`.
 
+**Modelo E2.** `SketchVertex.contour` (nil = contorno principal) y `.construction`; `PolygonSketch.constructionOpenings` y `mainContour`. Los vértices de un contorno van juntos y el principal primero; `next(i)` da la vuelta dentro de su contorno. Un contorno de construcción es abierto (1 punto = punto auxiliar, 2 = línea o eje). Un contorno normal adicional es cerrado, de 3 o más puntos; 128 vértices en total.
+
+**Regiones.** Se clasifican por profundidad de anidamiento entre contornos normales y huecos normales: profundidad par = región, sus hijos directos = sus huecos. Una región se identifica por el `contour` de su borde (`mainContour` el principal) o el `openingID` si es un círculo. `Feature.regions: [UUID]?` en la operación; nil = la única región. Cada operación genera una región: al elegir varias, el editor crea una operación (y un cuerpo) por región. Perfil con varias regiones y sin selección: paso detenido. Región elegida que ya no existe: paso detenido y reparable.
+
+**Motor.** `FXLoop`, `fx_regions`, `fx_validate_region`, `fx_extrude_region`, `fx_revolve_region`, `fx_relief_region` en `engine/include/otriform.h`. Los perfiles de un contorno con huecos circulares interiores siguen por las funciones antiguas, con los mismos nombres de cara.
+
 ## Registro de sesiones
 
 | Fecha | Commit | Hecho | Pruebas | Siguiente |

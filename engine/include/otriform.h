@@ -87,6 +87,19 @@ int fx_origins(const FXShape *shape, const FXOrigin **rows, size_t *count, FXErr
 typedef struct { uint32_t faces[2], vertices[2]; } FXEdgeTopology;
 int fx_edge_topology(const FXShape *shape, const FXEdgeTopology **rows, size_t *count, FXError *error);
 
+// Several contours (phase 28). A loop is closed and uses 3 to 128 points; bulge works as in a polygon.
+typedef struct { const FXPoint *points; size_t count; } FXLoop;
+// For every loop and then every bore, the index in that same numbering of the smallest one that contains it, or -1.
+// parents has count + holes entries. Rejects self-intersections and boundaries that cross, touch or coincide.
+int fx_regions(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, int *parents, FXError *error);
+// One region: loops[0] is the boundary and the other loops and the bores are its holes.
+// With count 0, bores[0] is the boundary. Side roles number the points of all loops in the order given;
+// bores keep their own hole roles.
+int fx_validate_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, FXError *error);
+FXShape *fx_extrude_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double height, FXError *error);
+FXShape *fx_revolve_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double degrees, FXError *error);
+FXShape *fx_relief_region(const FXShape *base, uint32_t face, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double depth, int subtract, FXError *error);
+
 // Open NURBS surface. A separate type on purpose: it has no volume and cannot reach
 // fx_measure, fx_export or boolean operations. Release with fx_free_surface.
 typedef struct FXSurface FXSurface;
