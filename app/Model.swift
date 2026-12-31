@@ -257,6 +257,8 @@ struct Feature: Codable, Identifiable {
     /// Only explicit suppression is saved. Older documents omit the field.
     var suppressed: Bool?
     var formulas: [String: String]?
+    /// The region of the profile this operation builds. Nil while the profile has only one.
+    var regions: [UUID]?
     var title: String { name ?? kind }
     var kind: String {
         switch operation {
@@ -586,7 +588,7 @@ enum Kernel {
         kept = Kept(project: project.undressed, shapes: Dictionary(uniqueKeysWithValues: first.map { ($0, shapes[$0]!) }), motions: motions)
     }
 
-    fileprivate static func failure(_ error: inout FXError) -> CADFailure {
+    static func failure(_ error: inout FXError) -> CADFailure {
         withUnsafePointer(to: &error.message) {
             $0.withMemoryRebound(to: CChar.self, capacity: 512) {
                 .message(String(cString: $0))

@@ -688,3 +688,22 @@ struct PolygonSketch: Codable, Equatable {
         try restoreUnlessHeld(old)
     }
 }
+
+extension PolygonSketch {
+    /// The engine's nesting of `loops` and then `bores`. Throws if boundaries cross, touch or coincide.
+    func regionParents() throws -> [Int] {
+        let list = loops, holes = bores
+        var parents = [Int32](repeating: -1, count: list.count + holes.count), error = FXError()
+        let points = list.flatMap(\.points)
+        let ok = points.withUnsafeBufferPointer { buffer in
+            var start = 0
+            let spans = list.map { loop in
+                defer { start += loop.points.count }
+                return FXLoop(points: buffer.baseAddress! + start, count: loop.points.count)
+            }
+            return fx_regions(plane.rawValue, spans, spans.count, holes, holes.count, &parents, &error)
+        }
+        guard ok != 0 else { throw Kernel.failure(&error) }
+        return parents.map(Int.init)
+    }
+}
