@@ -1756,7 +1756,7 @@ struct WorkspaceView: View {
         Button("Trayectoria abierta…") {
             openProfile(Feature(operation: .polygon(PolygonSketch(openPath: true))))
         }
-        if let selection, case .polygon(let path) = selection.operation, path.support == nil, path.openings.isEmpty {
+        if let selection, case .polygon(let path) = selection.operation, path.support == nil, path.bores.isEmpty {
             Button("Barrido circular · Sweep…") { draft = Feature(operation: .sweep(selection.id,1)) }
         }
         Button("Sobre cara seleccionada…", systemImage: "square.dashed") {

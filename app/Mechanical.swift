@@ -53,7 +53,7 @@ enum Metric: Int, Codable, CaseIterable {
 extension Operation {
     var section: PolygonSketch? {
         switch self {
-        case .polygon(let profile) where !profile.isPath && profile.support == nil && profile.openings.isEmpty:
+        case .polygon(let profile) where !profile.isPath && profile.support == nil && profile.bores.isEmpty:
             return profile
         case .sketch(let plane, false, let u, let v, let w, let h):
             return PolygonSketch(plane: plane, vertices: [
