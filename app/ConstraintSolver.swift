@@ -450,6 +450,15 @@ extension PolygonSketch {
             let fit = settle(from, rows, frozen: Set(list))
             if solved(fit.residuals) { best = fit; break }
         }
+        // Out of reach: a weak pull finds the closest place the rules allow, and then they alone are met.
+        if best == nil, !wanted.isEmpty {
+            let pull = wanted.map { k in
+                let goal = from[k]
+                return Row(variables: [k]) { ($0[k]-goal) * 1e-3 }
+            }
+            let fit = settle(settle(from, rows+pull).q, rows)
+            if solved(fit.residuals) { best = fit }
+        }
         let fit = best ?? search(from, rows)
         guard solved(fit.residuals) else {
             throw CADFailure.message(fit.stalled

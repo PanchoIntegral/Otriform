@@ -309,6 +309,7 @@ struct PolygonEditor: View {
                         profile.vertices[last].arcDegrees = nil
                     }
                     profile.vertices.append(SketchVertex(position: SIMD2(u,v)))
+                    profile.pruneConstraints()
                 }
                 selected = sketch.vertices.count - 1
             })

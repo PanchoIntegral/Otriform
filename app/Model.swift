@@ -208,9 +208,25 @@ extension PolygonSketch {
         }
     }
 
-    /// For a profile written again from scratch, after `keepIDs`: the constraints stay, or the new profile is refused.
+    /// For a profile written again from scratch, after `keepIDs`: the constraints and side rules stay, or the new profile is refused.
     mutating func keepConstraints(of old: PolygonSketch) throws {
-        guard old.constraints?.isEmpty == false else { return }
+        let ruled = old.vertices.indices.filter { old.vertices[$0].rule != .free || old.vertices[$0].lockedLength != nil || old.vertices[$0].fixed == true }
+        guard !ruled.isEmpty || old.constraints?.isEmpty == false else { return }
+        let lost = CADFailure.message("El perfil nuevo pierde puntos con reglas o restricciones. Consérvalos, o pide al usuario que las quite.")
+        func kept(_ i: Int) throws -> Int {
+            guard let j = vertices.firstIndex(where: { $0.id == old.vertices[i].id }) else { throw lost }
+            return j
+        }
+        for i in ruled {
+            let was = old.vertices[i], j = try kept(i)
+            vertices[j].rule = was.rule
+            vertices[j].lockedLength = was.lockedLength
+            vertices[j].fixed = was.fixed
+            vertices[j].reference = try was.reference.map(kept)
+            // These two hold whatever geometry they are given, so the solver alone would accept a change.
+            if was.fixed == true, length(vertices[j].position - was.position) > 0.01 { throw lost }
+            if was.rule == .rigid, length(vector(j) - old.vector(i)) > 0.01 { throw lost }
+        }
         constraints = old.constraints
         var solved = self
         do {

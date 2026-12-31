@@ -52,10 +52,10 @@ Los especialistas rotarán según las necesidades de cada entrega. QA nunca ser�
 
 | ID | Tarea | Agente | Dependencia | Estado |
 |---|---|---|---|---|
-| 28.00 | Auditoría y contratos de arquitectura | ORQ | 27-E1 | ⬜ |
-| 28.01 | Pruebas de referencia del solucionador | QA | 28.00 | ⬜ |
-| 28.02 | Solucionador simultáneo | C | 28.00 | ⬜ |
-| 28.03 | Modelo de restricciones y persistencia | B | 28.00 | ⬜ |
+| 28.00 | Auditoría y contratos de arquitectura | ORQ | 27-E1 | 🟢 |
+| 28.01 | Pruebas de referencia del solucionador | QA | 28.00 | 🔵 |
+| 28.02 | Solucionador simultáneo | C | 28.00 | 🔵 |
+| 28.03 | Modelo de restricciones y persistencia | B | 28.00 | 🔵 |
 | 28.04 | Diagnóstico y edición interactiva | K | 28.02–03 | ⬜ |
 | 28.05 | Validación de restricciones | QA | 28.04 | ⬜ |
 | 28.06 | Geometría de construcción | C | 28.05 | ⬜ |
@@ -783,3 +783,4 @@ El centro de un círculo sirve como punto.
 | Fecha | Commit | Hecho | Pruebas | Siguiente |
 |---|---|---|---|---|
 | 31/12/2026 | `f0e6160` | 28.00 | Línea base aprobada | 28.01 a 28.03 |
+| 31/12/2026 | `749ad2c` | 28.01 a 28.03 integradas; se conservan reglas antiguas en reescrituras del asistente y el arrastre va al punto más cercano | Motor 2/2 y batería completa salvo `checkMetalSheet` (vista Metal vacía, falla igual en la base: probable pantalla bloqueada). Sin `OTRIFORM_TEST_CODEX` | 28.04 |
