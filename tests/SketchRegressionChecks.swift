@@ -48,6 +48,17 @@ func checkSketchRegressions() throws {
     after = edit(rigid) { try $0.trimCorner(1, distance: 2) }
     expect(length(after.vector(0) - box.vector(0)) < 1e-6, "Recortar acortó un segmento con Rigidez")
 
+    // F3: the side merged by deleting a point does not inherit the constraints of either side.
+    var merged = box
+    merged.constraints = [C(kind: .parallel, refs: [p[0], p[2]])]
+    merged.removeVertex(1)
+    try merged.solveRelations()
+    expect(merged.constraints == nil && merged.vertices.map(\.position) == [[0, 0], [40, 20], [0, 20]],
+           "Eliminar punto trasladó una restricción al segmento fusionado")
+    var appended = ruled(box, .rigid, p[3])
+    appended.appendVertex([-5, 10])
+    expect(appended.constraints == nil, "Añadir punto conservó la rigidez del lado dividido")
+
     // What the panel offers, the solver must accept as a reference.
     if let offered = box.constraint(.symmetric, from: [SketchPick(element: .point, id: p[0]), SketchPick(element: .point, id: p[1]),
                                                        SketchPick(element: .segment, id: p[0])]) {

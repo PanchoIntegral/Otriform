@@ -62,9 +62,15 @@ struct PolygonSketch: Codable, Equatable {
     var openings: [SIMD3<Double>] {
         get { (opening.map { [$0] } ?? []) + (extraOpenings ?? []) }
         set {
-            openingIDs = newValue.isEmpty ? nil : matched(newValue, to: self)
-            opening = newValue.first
-            extraOpenings = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
+            var written = newValue
+            let current = openings
+            let ids = written.isEmpty ? [] : matched(written, to: self)
+            // A circle with Punto fijo keeps its center and radius whatever is written.
+            for (i, id) in ids.enumerated() where isFixed(id) {
+                if let old = openingIDs?.firstIndex(of: id) { written[i] = current[old] }
+            }
+            openingIDs = ids.isEmpty ? nil : ids
+            place(written)
             pruneConstraints()
         }
     }
@@ -200,6 +206,7 @@ struct PolygonSketch: Codable, Equatable {
               vertices[prev].lockedLength == nil, vertices[i].lockedLength == nil else {
             throw CADFailure.message("Libera el punto y las dos rectas. Usa una distancia menor que ambos lados.")
         }
+        try requireFree(points: [i], sides: [prev,i])
         let point = vertices[i].position
         let a = point - normalize(vector(prev)) * distance
         let b = point + normalize(vector(i)) * distance
@@ -219,6 +226,7 @@ struct PolygonSketch: Codable, Equatable {
               !vertices.contains(where: { $0.reference == i }) else {
             throw CADFailure.message("Elige una recta sin referencias entre otras dos rectas libres.")
         }
+        try requireFree(points: [i,j], sides: [prev,i,j])
         let a = vector(prev), b = vector(j)
         func cross2(_ u: SIMD2<Double>, _ v: SIMD2<Double>) -> Double { u.x*v.y-u.y*v.x }
         let det = cross2(a,b)
@@ -232,6 +240,62 @@ struct PolygonSketch: Codable, Equatable {
         vertices[j].position = point
         vertices.remove(at: i)
         pruneConstraints(lostPoints: ends)
+        repairReferences(afterRemoving: i)
+    }
+
+    private func isFixed(_ id: UUID?) -> Bool {
+        constraints?.contains { $0.kind == .fixed && $0.refs.first == id } == true
+    }
+
+    /// Trimming and extending replace points and lengths: what Punto fijo, Rigidez or Distancia hold is not theirs to change.
+    private func requireFree(points: [Int], sides: [Int]) throws {
+        let held = points.contains { isFixed(vertices[$0].id) } || sides.contains { i in
+            let ends: Set = [vertices[i].id, vertices[next(i)].id]
+            return constraints?.contains {
+                $0.kind == .rigid && $0.refs.first == vertices[i].id || $0.kind == .distance && Set($0.refs.map(Optional.some)) == ends
+            } == true
+        }
+        guard !held else {
+            throw CADFailure.message("Punto fijo, Rigidez o una distancia protegen esta geometría. Elimina la restricción antes.")
+        }
+    }
+
+    /// Rigidez and Punto fijo hold what was there before an edit: the solver alone would only hold the edited values.
+    private mutating func restoreUnlessHeld(_ old: PolygonSketch) throws {
+        for c in constraints ?? [] where c.kind == .fixed || c.kind == .rigid {
+            guard let i = vertices.firstIndex(where: { $0.id == c.refs.first }) else { continue }
+            let change = c.kind == .fixed ? vertices[i].position - old.vertices[i].position : vector(i) - old.vector(i)
+            guard length(change) < 1e-8 else {
+                self = old
+                throw CADFailure.message("\(c.kind.title) impide este cambio. Elimina la restricción para editar.")
+            }
+        }
+    }
+
+    /// The new point splits the closing side, so what was written about that side goes.
+    mutating func appendVertex(_ position: SIMD2<Double>) {
+        var lost: Set<UUID> = []
+        if let last = vertices.indices.last {
+            vertices[last].lockedLength = nil
+            vertices[last].reference = nil
+            vertices[last].rule = .free
+            vertices[last].arcDegrees = nil
+            if !isPath, let id = vertices[last].id { lost = [id] }
+        }
+        vertices.append(SketchVertex(position: position))
+        pruneConstraints(lostSides: lost)
+    }
+
+    /// The side before the point merges with the removed one: neither keeps its rules.
+    mutating func removeVertex(_ i: Int) {
+        let previous = (i + vertices.count - 1) % vertices.count
+        let merged = vertices[previous].id
+        vertices[previous].lockedLength = nil
+        vertices[previous].reference = nil
+        vertices[previous].rule = .free
+        vertices[previous].arcDegrees = nil
+        vertices.remove(at: i)
+        pruneConstraints(lostSides: Set([merged].compactMap { $0 }))
         repairReferences(afterRemoving: i)
     }
 
@@ -313,9 +377,11 @@ struct PolygonSketch: Codable, Equatable {
         guard degrees.isFinite else { throw CADFailure.message("Ángulo no válido.") }
         let angle = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
         let target = vertices[i].position + SIMD2(cos(angle),sin(angle)) * length(vector(i))
+        let old = self
         try move(next(i), to: target, keeping: i)
         vertices[i].reference = nil
         vertices[i].rule = .rigid
+        try restoreUnlessHeld(old)
     }
 
     mutating func setSegment(_ i: Int, rule: SegmentRule, length mm: Double) throws {
@@ -329,6 +395,7 @@ struct PolygonSketch: Codable, Equatable {
         case .vertical: direction = SIMD2(0, d.y < 0 ? -1 : 1)
         case .free, .rigid, .equal, .parallel, .perpendicular, .tangent: direction = normalize(d)
         }
+        let old = self
         if length(direction*mm-d) > 1e-10 {
             try move(next(i), to: vertices[i].position + direction * mm, keeping: i)
         }
@@ -344,5 +411,6 @@ struct PolygonSketch: Codable, Equatable {
             vertices[i].lockedLength = mm
         }
         vertices[i].rule = rule
+        try restoreUnlessHeld(old)
     }
 }

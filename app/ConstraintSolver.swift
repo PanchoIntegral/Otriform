@@ -97,7 +97,9 @@ extension PolygonSketch {
         case .radius, .diameter, .fixed, .rigid: 1
         default: 2
         }
-        guard c.refs.count == count, Set(c.refs).count == count else { throw invalid }
+        // The axis of a symmetry may start at one of its points.
+        let distinct = c.kind == .symmetric ? Array(c.refs.prefix(2)) : c.refs
+        guard c.refs.count == count, Set(distinct).count == distinct.count else { throw invalid }
         let base = 2*vertices.count, start = s.start, value = c.value ?? 0
         func make(_ variables: [Int], _ residual: @escaping ([Double]) -> Double) -> Row {
             Row(constraint: c.id, variables: variables, residual: residual)
@@ -279,7 +281,7 @@ extension PolygonSketch {
         var probe = q
         return rows.map { row in
             Set(row.variables).map { i in
-                let h = 1e-7
+                let h = 1e-6
                 probe[i] = q[i]+h
                 var delta = row.residual(probe)
                 probe[i] = q[i]-h
@@ -364,34 +366,57 @@ extension PolygonSketch {
                                    incompatible: named(against))
         }
 
-        // Gauss-Jordan on the transposed Jacobian: a column without pivot is a combination of earlier rules.
-        let m = rows.count
-        var matrix = [Double](repeating: 0,count: n*m)
-        for (column,terms) in jacobian(rows, at: best.q).enumerated() { for (i,x) in terms { matrix[i*m+column] = x } }
-        var pivots: [Int] = [], dependent: Set<Int> = []
-        for column in 0..<m {
-            let rank = pivots.count
-            let pivot = (rank..<max(n,rank)).max { abs(matrix[$0*m+column]) < abs(matrix[$1*m+column]) }
-            guard let pivot, abs(matrix[pivot*m+column]) > 1e-7 else {
-                dependent.insert(column)
-                for i in 0..<rank where abs(matrix[i*m+column]) > 1e-7 { dependent.insert(pivots[i]) }
-                continue
-            }
-            let divisor = matrix[pivot*m+column]
-            for k in column..<m {
-                let value = matrix[pivot*m+k]/divisor
-                matrix[pivot*m+k] = matrix[rank*m+k]
-                matrix[rank*m+k] = value
-            }
-            for i in 0..<n where i != rank && matrix[i*m+column] != 0 {
-                let factor = matrix[i*m+column]
-                for k in column..<m { matrix[i*m+k] -= factor*matrix[rank*m+k] }
-            }
-            pivots.append(column)
-        }
+        let (rank, dependent) = rankOfRules(jacobian(rows, at: best.q), variables: n)
         let spare = dependent.sorted().map { rows[$0] }
-        return SketchDiagnosis(freedom: n-pivots.count, dependent: Set(spare.compactMap(\.segment)).sorted(),
+        return SketchDiagnosis(freedom: n-rank, dependent: Set(spare.compactMap(\.segment)).sorted(),
                                redundant: named(spare))
+    }
+
+    // Gram-Schmidt with column pivoting over the gradients of the rules. Taking the most independent one
+    // first keeps the noise of the derivatives from passing for rank in large, nearly flat profiles.
+    // The rules left over, and the ones they are a combination of, are the dependent ones.
+    private func rankOfRules(_ terms: [[(Int,Double)]], variables n: Int) -> (rank: Int, dependent: Set<Int>) {
+        let m = terms.count
+        var columns = terms.map { list in
+            var column = [Double](repeating: 0,count: n)
+            for (i,x) in list { column[i] = x }
+            return column
+        }
+        func norm(_ v: [Double]) -> Double { sqrt(v.reduce(0) { $0 + $1*$1 }) }
+        var factors = [[Double]](repeating: [],count: m) // Of each rule, on the basis chosen so far.
+        var left = Array(0..<m), pivots: [Int] = [], basis: [[Double]] = []
+        while basis.count < n {
+            var k = 0, size = 0.0
+            for (i,column) in left.enumerated() { let s = norm(columns[column]); if s > size { (k,size) = (i,s) } }
+            guard size > 1e-7 else { break }
+            let pivot = left.remove(at: k)
+            var q = columns[pivot]
+            for axis in basis { // Once more against the basis: rounding leaves a trace of it.
+                let x = zip(axis,q).reduce(0) { $0 + $1.0*$1.1 }
+                for i in 0..<n { q[i] -= x*axis[i] }
+            }
+            let length = norm(q)
+            for i in 0..<n { q[i] /= length }
+            factors[pivot].append(length)
+            for column in left {
+                var x = 0.0
+                for i in 0..<n { x += q[i]*columns[column][i] }
+                for i in 0..<n { columns[column][i] -= x*q[i] }
+                factors[column].append(x)
+            }
+            basis.append(q)
+            pivots.append(pivot)
+        }
+        var dependent = Set(left)
+        for column in left {
+            var x = factors[column]
+            for i in x.indices.reversed() {
+                for j in (i+1)..<x.count { x[i] -= factors[pivots[j]][i]*x[j] }
+                x[i] /= factors[pivots[i]][i]
+                if abs(x[i]) > 1e-6 { dependent.insert(pivots[i]) }
+            }
+        }
+        return (pivots.count, dependent)
     }
 
     private func named(_ rows: [Row]) -> [UUID] {
@@ -402,8 +427,9 @@ extension PolygonSketch {
     // Only for checking names: the values do not matter, the count of variables does.
     private var unscaled: [Double] { [Double](repeating: 0,count: 2*vertices.count + 3*openings.count) }
 
-    /// Drops the constraints whose geometry is gone. `points` are vertices that stopped being the same point.
-    mutating func pruneConstraints(lostPoints points: Set<UUID> = []) {
+    /// Drops the constraints whose geometry is gone. `points` are vertices that stopped being the same point,
+    /// and `sides` the ones whose side stopped being the same side.
+    mutating func pruneConstraints(lostPoints points: Set<UUID> = [], lostSides sides: Set<UUID> = []) {
         guard let list = constraints else { return }
         let probe = System(start: unscaled)
         let kept = list.filter { c in
@@ -412,7 +438,8 @@ extension PolygonSketch {
             case .fixed: c.refs.prefix(1)
             default: []
             }
-            return points.isDisjoint(with: used) && (try? rows(for: c, in: probe)) != nil
+            return points.isDisjoint(with: used) && sides.isDisjoint(with: c.refs.dropFirst(used.count))
+                && (try? rows(for: c, in: probe)) != nil
         }
         constraints = kept.isEmpty ? nil : kept
     }

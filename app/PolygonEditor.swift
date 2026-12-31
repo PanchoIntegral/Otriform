@@ -239,7 +239,12 @@ struct PolygonEditor: View {
                     LabeledContent(["Centro U","Centro V","Radio (mm)"][axis]) {
                         TextField("Hueco", value: Binding(get: { opening[axis] }, set: { value in
                             guard sketch.openings.indices.contains(index) else { return }
-                            change { $0.openings[index][axis] = value }
+                            change {
+                                $0.openings[index][axis] = value
+                                guard $0.openings[index][axis] == value else {
+                                    throw CADFailure.message("El hueco \(index+1) está fijo. Quita Punto fijo para cambiarlo.")
+                                }
+                            }
                         }), format: .number).labelsHidden()
                     }
                 }
@@ -330,15 +335,7 @@ struct PolygonEditor: View {
             }
         }
         Button("Eliminar punto", systemImage: "trash") {
-            change { profile in
-                let previous = (i + profile.vertices.count - 1) % profile.vertices.count
-                profile.vertices[previous].lockedLength = nil
-                profile.vertices[previous].reference = nil
-                profile.vertices[previous].rule = .free
-                profile.vertices[previous].arcDegrees = nil
-                profile.vertices.remove(at: i)
-                profile.repairReferences(afterRemoving: i)
-            }
+            change { $0.removeVertex(i) }
             selected = max(0, i - 1)
         }
     }
@@ -400,16 +397,7 @@ struct PolygonEditor: View {
                 guard dragging == -1 else { return }
                 guard points.count < 128 else { warning = "Máximo de 128 vértices."; return }
                 let (u,v) = grid.position(at: drag.location, step: snap ? step : 0)
-                change { profile in
-                    if let last = profile.vertices.indices.last {
-                        profile.vertices[last].lockedLength = nil
-                        profile.vertices[last].reference = nil
-                        profile.vertices[last].rule = .free
-                        profile.vertices[last].arcDegrees = nil
-                    }
-                    profile.vertices.append(SketchVertex(position: SIMD2(u,v)))
-                    profile.pruneConstraints()
-                }
+                change { $0.appendVertex(SIMD2(u,v)) }
                 selected = sketch.vertices.count - 1
             })
             .overlay(alignment: .bottomLeading) {

@@ -14,7 +14,7 @@ En el editor de bocetos, elige **Restringir**.
 | Tangencia | 2 segmentos consecutivos, o segmento y hueco |
 | Igualdad | 2 segmentos o 2 huecos |
 | Concentricidad | 2 huecos o arcos |
-| Simetría | 2 puntos y el segmento eje |
+| Simetría | 2 puntos y el segmento eje, que no puede pasar por ellos |
 | Radio, diámetro | hueco o arco |
 | Punto fijo | punto o hueco |
 | Rigidez | segmento |
@@ -28,4 +28,10 @@ En el editor de bocetos, elige **Restringir**.
 | Naranja, advertencia | Hay una restricción redundante; aparece marcada en la lista |
 | Rojo, error | Incompatible: el cambio se descarta y la lista marca las restricciones en conflicto |
 
-Al borrar un punto o un hueco desaparecen sus restricciones y sus fórmulas.
+## Qué protegen Punto fijo y Rigidez
+
+Ni los campos de Cuerda, Dirección, centro o radio, ni **Recortar** ni **Extender** cambian lo que sujetan: el cambio se rechaza hasta eliminar la restricción. Recortar y extender tampoco deshacen una distancia entre los extremos de un lado afectado.
+
+## Borrar y añadir
+
+Al borrar un punto o un hueco desaparecen sus restricciones y sus fórmulas, incluidas las del segmento que se funde con el borrado. Al añadir un punto desaparecen las del lado de cierre que se divide.

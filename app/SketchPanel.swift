@@ -75,6 +75,9 @@ extension PolygonSketch {
         case .rigid: shape == [.segment]
         }
         guard fits else { return nil }
+        // An axis through one of the points would force both together.
+        if kind == .symmetric, let i = index(sorted[2].id),
+           !Set([vertices[i], vertices[next(i)]].compactMap(\.id)).isDisjoint(with: [sorted[0].id, sorted[1].id]) { return nil }
         var result = SketchConstraint(kind: kind, refs: sorted.map(\.id))
         switch kind {
         case .distance:
