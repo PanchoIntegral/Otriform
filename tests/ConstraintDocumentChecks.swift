@@ -117,5 +117,11 @@ func checkConstraintDocuments() async throws {
     // The model may write the id of a dimension in lowercase.
     let linked = try apply(["type": "set_formula", "target": step, "parameter": key.lowercased(), "expression": "40"])
     precondition(linked.features[0].formulas == [key: "40"] && linked.schemaVersion == 12)
+    var twins = sketch
+    twins.openings = [[20, 10, 3], [20, 10, 3]]
+    let survivor = twins.openingIDs![1]
+    twins.constraints = [SketchConstraint(kind: .radius, refs: [twins.openingIDs![0]], value: 3)]
+    twins.removeOpening(0)
+    precondition(twins.openingIDs == [survivor] && twins.constraints?.isEmpty != false)
     print("Constraint documents: version 12, validation, formulas and proposals passed.")
 }

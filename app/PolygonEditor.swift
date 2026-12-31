@@ -232,7 +232,7 @@ struct PolygonEditor: View {
                     Text("Hueco \(index+1)").bold()
                     Spacer()
                     Button("Eliminar",systemImage: "trash") {
-                        change { $0.openings.remove(at:index) }
+                        change { $0.removeOpening(index) }
                     }.labelStyle(.iconOnly)
                 }
                 ForEach(0..<3, id: \.self) { axis in

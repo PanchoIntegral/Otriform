@@ -68,6 +68,15 @@ struct PolygonSketch: Codable, Equatable {
             pruneConstraints()
         }
     }
+    /// Removes that very opening: two equal ones cannot be told apart through `openings`.
+    mutating func removeOpening(_ i: Int) {
+        var list = openings
+        list.remove(at: i)
+        openingIDs?.remove(at: i)
+        if list.isEmpty { openingIDs = nil }
+        place(list)
+        pruneConstraints()
+    }
     /// Moves the openings without renaming them: the same number, in the same order.
     mutating func place(_ moved: [SIMD3<Double>]) {
         opening = moved.first
