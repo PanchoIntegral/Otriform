@@ -46,3 +46,40 @@ También: girar, reflejar, copias enlazadas, perder el extremo inicial y reparar
 - Crear y editar los dos detalles a mano en la app: ratón, teclado y VoiceOver. El inspector se comprobó sin ventana visible.
 - STEP en otro CAD.
 - La comprobación de la hoja de Metal falló una vez con las cinco partes a la vez. Después pasó tres veces sola, igual que la base, y en la repetición completa.
+
+## 29-E2 · Desmoldeo · `7a70a3a`
+
+**Resultado: aprobada en lo automatizado. No es un dictamen independiente:** la misma sesión implementó y validó. Falta probar la ventana a mano.
+
+### Verificado
+
+| Comprobación | Resultado |
+|---|---|
+| Motor | 2/2 |
+| Compilación de la app y del ayudante MCP, y firma | Aprobado |
+| Las 54 comprobaciones de la app, con MCP y Codex simulado, en cinco procesos a la vez | Aprobado |
+| `tests/async_frames.py` | 0 fuera de marco (app 128, ayudante 1012, pruebas 324) |
+
+### Medidas
+
+Caja de 60 × 40 × 10 mm, cuatro paredes a 3°.
+
+| Caso | Esperado | Resultado |
+|---|---|---|
+| Hacia dentro, desde la base y desde la cara superior | 23 479,58 mm³ | Aprobado |
+| Hacia fuera | 24 527,74 mm³ | Aprobado |
+| Largo 80, fórmula a 6° y dos configuraciones | Volumen calculado | Aprobado |
+| Ángulo 0°, 70°, 90° o no numérico; cara neutra, repetida, paralela o inexistente como pared | Rechazo | Aprobado |
+
+También: agujero como pared, pared que deja de existir y su reparación, copias enlazadas, deshacer, guardar, reabrir, STEP, clic que añade y quita paredes, y propuestas del asistente y MCP.
+
+### Decisiones
+
+- El desmoldeo es un detalle más: hereda historial, fórmulas, copias y reparación de la cara neutra.
+- Open CASCADE daba por bueno un agujero que, al estrecharse más allá del vértice de su cono, se plegaba sobre sí mismo. Se rechaza.
+- La cara que falla se nombra en el mensaje; no se resalta en la vista.
+
+### Omitido
+
+- Probar a mano en la app: menú, clics en las caras, flecha, teclado y VoiceOver. El inspector se comprobó sin ventana visible.
+- STEP en otro CAD.

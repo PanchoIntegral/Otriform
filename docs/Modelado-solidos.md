@@ -1,6 +1,6 @@
 # Modelado de sólidos
 
-Guía de las operaciones de la fase 29. Hoy está la primera entrega.
+Guía de las operaciones de la fase 29. Hoy están las dos primeras entregas.
 
 ## Redondeo variable
 
@@ -38,4 +38,24 @@ Cada una de las dos caras de la arista pierde una distancia distinta.
 
 Los tipos son `variable_fillet` y `asymmetric_chamfer`. El primero recibe en `startMm` las coordenadas del extremo inicial; el estado del documento da los extremos de cada arista en `edgeEnds`. El segundo recibe en `faceNumber` la cara de `distanceMm`.
 
-Los documentos guardados con esta versión usan la 17 y no abren en compilaciones anteriores.
+Los documentos guardados con estos detalles necesitan la versión 17 o posterior.
+
+## Desmoldeo
+
+Inclina las paredes de una pieza respecto a una cara que conserva su tamaño, para que salga del molde.
+
+1. Elige la cara plana que no debe cambiar, normalmente la base.
+2. **Detalles → Desmoldeo (cara neutra)…** Las caras que la tocan quedan como paredes.
+3. Haz clic en una cara para añadirla o quitarla de las paredes. También puedes usar el menú **Paredes**.
+4. Escribe el ángulo y elige **Hacia dentro** (quita material al alejarse de la cara neutra) o **Hacia fuera**.
+5. La flecha **Extracción** marca hacia dónde sale el molde. Previsualiza y aplica.
+
+- Las paredes pueden ser planas, cilíndricas o cónicas, y no pueden ser paralelas a la cara neutra.
+- Open CASCADE inclina también las caras tangentes a una pared elegida.
+- El ángulo va de 0° a 90°, sin incluirlos, y admite variables y configuraciones. Si las paredes no se pueden cerrar, no se aplica.
+- Después de previsualizar, los clics no cambian las paredes: cambia el ángulo o cancela.
+- Si una pared deja de existir, el paso se detiene: pulsa **Quitar paredes** y elígelas de nuevo.
+
+El tipo del asistente y de MCP es `draft_faces`, con `neutralFaceNumber`, `faceNumbers`, `angleDegrees` e `inward`.
+
+Los documentos guardados con el desmoldeo usan la versión 18.

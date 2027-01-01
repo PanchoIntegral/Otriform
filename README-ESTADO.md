@@ -59,9 +59,11 @@ Editar el primer paso de una cadena larga sigue tardando casi lo mismo que abrir
 
 ### Fases 29 a 35
 
-La 29 tiene su primera entrega, [redondeo variable y chaflán de dos distancias](docs/Modelado-solidos.md), en pruebas ([plan](README-FASE-29.md)). Lo demás no tiene código.
+La 29 tiene dos entregas en pruebas, [redondeo variable, chaflán de dos distancias y desmoldeo](docs/Modelado-solidos.md) ([plan](README-FASE-29.md)). Lo demás no tiene código.
 
 Prueba a mano de la 29-E1: elige una arista, crea cada detalle desde **Detalles**, comprueba las marcas, intercambia, aplica, deshaz, y repite con teclado y VoiceOver.
+
+Prueba a mano de la 29-E2: elige la base de una caja, **Detalles → Desmoldeo**, quita y añade una pared con clics, comprueba la flecha, cambia el sentido, aplica y deshaz.
 
 | Fase | Qué añade |
 |---|---|
