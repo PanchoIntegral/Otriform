@@ -707,15 +707,12 @@ enum Kernel {
     }
 
     /// The curves of one face or edge of `shape` on the plane of the sketch.
-    private static func curves(_ shape: Shape, _ source: ProjectionSource, of sketch: PolygonSketch, _ shapes: [UUID: Shape]) throws -> ProjectedCurves {
+    /// The keys of the result name the edges by their current number.
+    private static func curves(_ shape: Shape, face: UInt32, edge: UInt32, of sketch: PolygonSketch, _ shapes: [UUID: Shape]) throws -> ProjectedCurves {
         var frame = FXFrame(), out = FXProjection(), error = FXError()
         if let support = sketch.support {
             guard let base = shapes[support.body] else { throw CADFailure.message("Falta el soporte del boceto.") }
             guard fx_frame(base.pointer, support.face, &frame, &error) != 0 else { throw failure(&error) }
-        }
-        let (face, edge): (UInt32, UInt32) = switch source {
-        case .face(let number): (number, 0)
-        case .edge(let number): (0, number)
         }
         let done = withUnsafePointer(to: frame) {
             fx_project(shape.pointer, face, edge, sketch.plane.rawValue, sketch.support == nil ? nil : $0, &out, &error)
@@ -724,23 +721,17 @@ enum Kernel {
         defer { fx_free_projection(out) }
         func rounded(_ value: Double) -> Double { (value * 1e9).rounded() / 1e9 }
         let points = out.points
+        var tags: [Int: [ProjectionTag]] = [:]
+        for row in UnsafeBufferPointer(start: out.sources, count: out.sourceCount) {
+            tags[Int(row.item), default: []].append(ProjectionTag(edge: Int(row.edge), role: Int(row.role)))
+        }
+        let pointCount = UnsafeBufferPointer(start: out.chains, count: out.chainCount).reduce(0) { $0 + $1.count }
         let chains = UnsafeBufferPointer(start: out.chains, count: out.chainCount).map { chain in
             let own = Array(UnsafeBufferPointer(start: points! + chain.start, count: chain.count))
-            var result = ProjectedCurves.Chain(points: [], arcs: [])
+            var result = ProjectedCurves.Chain(points: [], arcs: [], keys: own.indices.map { tags[chain.start + $0] ?? [] })
             for (i, p) in own.enumerated() {
-                let a = SIMD2(p.u, p.v), side = chain.closed != 0 || i+1 < own.count
-                var degrees = side ? atan(p.bulge) * 720 / .pi : 0
-                result.points.append(SIMD2(rounded(a.x), rounded(a.y)))
-                // A side of a sketch takes up to 180 degrees: a longer arc is split in two.
-                if abs(degrees) > 180 + 1e-6 {
-                    let next = own[(i+1) % own.count], chord = SIMD2(next.u, next.v) - a, angle = degrees * .pi / 180
-                    let center = a + chord/2 + SIMD2(-chord.y, chord.x) * (0.5 / tan(angle/2))
-                    let arm = a - center, c = cos(angle/2), s = sin(angle/2)
-                    let middle = center + SIMD2(arm.x*c - arm.y*s, arm.x*s + arm.y*c)
-                    degrees /= 2
-                    result.arcs.append(rounded(degrees))
-                    result.points.append(SIMD2(rounded(middle.x), rounded(middle.y)))
-                }
+                let side = chain.closed != 0 || i+1 < own.count, degrees = side ? atan(p.bulge) * 720 / .pi : 0
+                result.points.append(SIMD2(rounded(p.u), rounded(p.v)))
                 result.arcs.append(abs(degrees) < 1e-9 ? nil : rounded(degrees))
             }
             if chain.closed != 0, let first = result.points.first {
@@ -750,7 +741,20 @@ enum Kernel {
             return result
         }
         let circles = UnsafeBufferPointer(start: out.circles, count: out.circleCount).map { SIMD3(rounded($0.u), rounded($0.v), rounded($0.radius)) }
-        return ProjectedCurves(chains: chains, circles: circles)
+        return ProjectedCurves(chains: chains, circles: circles, circleKeys: circles.indices.map { tags[pointCount + $0] ?? [] })
+            .renumbered { $0 }!
+    }
+
+    /// The projected face, or the projected edge and the face that says which way it goes. Zero stands for none.
+    private static func numbers(_ projection: SketchProjection, _ topology: NamedTopology) -> (Resolution, face: UInt32, edge: UInt32) {
+        if let reference = projection.edge {
+            let found = topology.resolve(reference)
+            guard case .found(let edge) = found else { return (found, 0, 0) }
+            return (found, topology.face(of: edge, as: reference) ?? 0, edge)
+        }
+        let found = projection.face.map(topology.resolve) ?? .lost
+        guard case .found(let face) = found else { return (found, 0, 0) }
+        return (found, face, 0)
     }
 
     /// Where the geometry of a projection is now.
@@ -760,14 +764,25 @@ enum Kernel {
             guard let shape = shapes[projection.body] else { throw stop(.lost, "Ya no está el cuerpo proyectado.") }
             let topology = try shape.topology.get()
             let what = projection.edge == nil ? "cara" : "arista"
-            let source: ProjectionSource
-            switch projection.edge.map(topology.resolve) ?? projection.face.map(topology.resolve) ?? .lost {
-            case .found(let number): source = projection.edge == nil ? .face(number) : .edge(number)
+            let (found, face, edge) = numbers(projection, topology)
+            switch found {
+            case .found: break
             case .lost: throw stop(.lost, "Ya no existe la \(what) proyectada.")
             case .ambiguous: throw stop(.ambiguous, "No se puede saber cuál es ahora la \(what) proyectada.")
             }
-            guard let result = try sketch.replacing(projection.entities, with: curves(shape, source, of: sketch, shapes)) else {
-                throw stop(.lost, "La \(what) proyectada ya no tiene la misma forma.")
+            let now = try curves(shape, face: face, edge: edge, of: sketch, shapes)
+            // Each saved edge has to be found, each one a different edge.
+            var places: [Int: Int] = [:]
+            for (place, reference) in projection.sources.enumerated() {
+                guard case .found(let number) = topology.resolve(reference), places.updateValue(place, forKey: Int(number)) == nil else {
+                    throw stop(.lost, "Ya no se distingue de qué arista sale la geometría proyectada.")
+                }
+            }
+            // Without a face, an edge with two ends could come either way.
+            guard projection.edge == nil || face != 0 || now.chains.isEmpty,
+                  let curves = now.renumbered({ places[$0] }).flatMap({ sketch.aligned($0, to: projection) }),
+                  let result = sketch.replacing(projection.entities, with: curves) else {
+                throw stop(.lost, "La \(what) proyectada ya no tiene la misma forma o no se sabe a qué corresponde cada parte.")
             }
             return result
         } catch let error as StepStop {
@@ -797,11 +812,25 @@ enum Kernel {
         result.identify(in: feature)
         let topology = try shape.topology.get()
         var entry = SketchProjection(body: body)
+        let face: UInt32, edge: UInt32
         switch source {
-        case .edge(let number): entry.edge = try topology.reference(edge: number)
-        case .face(let number): entry.face = try topology.reference(face: number)
+        case .edge(let number):
+            let reference = try topology.reference(edge: number)
+            entry.edge = reference
+            (face, edge) = (topology.face(of: number, as: reference) ?? 0, number)
+        case .face(let number):
+            entry.face = try topology.reference(face: number)
+            (face, edge) = (number, 0)
         }
-        let curves = try curves(shape, source, of: result, shapes)
+        var curves = try curves(shape, face: face, edge: edge, of: result, shapes)
+        guard edge == 0 || face != 0 || curves.chains.isEmpty else {
+            throw CADFailure.message("No se puede saber hacia dónde va esa arista tras un cambio. Proyecta el contorno de una de sus caras.")
+        }
+        let used = Set((curves.chains.flatMap(\.keys) + curves.circleKeys).joined().map(\.edge)).sorted()
+        entry.sources = try used.map { try topology.reference(edge: UInt32($0)) }
+        guard let numbered = curves.renumbered({ used.firstIndex(of: $0) }) else { throw CADFailure.message("No se puede proyectar.") }
+        curves = numbered
+        entry.keys = curves.chains.map(\.keys) + curves.circleKeys.map { [$0] }
         guard let replacing else {
             guard (result.projections?.count ?? 0) < PolygonSketch.maxProjections else {
                 throw CADFailure.message("Máximo \(PolygonSketch.maxProjections) proyecciones por boceto.")

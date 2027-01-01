@@ -166,7 +166,52 @@ func checkProjections() throws {
     try expect(followed.stops.isEmpty && profile(followed.project.features[2]).vertices.map(\.position.x).max() == 200)
     let delete = try JSONDecoder().decode(AgentOperation.self, from: JSONEncoder().encode(["type": "delete_body", "target": around.id.uuidString]))
     try expect(followed.project.applying([delete]).features.map(\.id) == [sketch.id, plate.id])
+    try checkProjectionIdentity()
     print("Projections: associativity, stop and repair passed.")
+}
+
+/// Following by identity must not stop what can be followed: every face and edge, on every plane, through a change of size.
+private func checkProjectionIdentity() throws {
+    var holed = PolygonSketch(vertices: [[0, 0], [100, 0], [100, 60], [0, 60]].map { SketchVertex(position: $0) })
+    holed.openings = [[20, 30, 5], [70, 30, 8]]
+    let outline = Feature(operation: .polygon(holed))
+    let plate = Feature(operation: .extrude(outline.id, 5))
+    let round = Feature(operation: .cylinder(10, 20))
+    var wider = holed
+    for i in [1, 2] { wider.vertices[i].position.x = 130 }
+    wider.openings = [holed.openings[1], holed.openings[0]] // The same holes, which the engine now meets in another order.
+    var stopped: [String] = []
+    for (steps, body, changed) in [([outline, plate], plate.id, Feature(id: outline.id, operation: .polygon(wider))),
+                                   ([round], round.id, Feature(id: round.id, operation: .cylinder(14, 25)))] {
+        var project = try Kernel.regenerate(Project(features: steps)).project
+        let drawn = try Kernel.bodies(project).first { $0.id == body }!
+        let sources = Set(drawn.vertices.map { $0.face + 1 }).sorted().map(ProjectionSource.face)
+            + Set(drawn.outlines.map(\.face)).sorted().map(ProjectionSource.edge)
+        var linked: [(feature: Feature, name: String)] = []
+        for plane in Plane.allCases {
+            for source in sources {
+                var blank = PolygonSketch()
+                blank.plane = plane
+                try blank.addCircle([300, 300], radius: 2)
+                var step = Feature(operation: .polygon(blank))
+                step.operation = .polygon(try project.projecting(source, of: body, into: blank, at: step.id))
+                linked.append((step, "\(source) \(plane.title)"))
+            }
+        }
+        project.features += linked.map(\.feature)
+        project = try Kernel.regenerate(project).project
+        var next = project
+        next.features[next.features.firstIndex { $0.id == changed.id }!] = changed
+        let result = try Kernel.regenerate(next, from: project)
+        stopped += linked.compactMap { item in result.stops[item.feature.id].map { "\(item.name): \($0.message)" } }
+        // Each circle goes on with its own hole.
+        for item in linked where body == plate.id {
+            let before = profile(project.features.first { $0.id == item.feature.id }!)
+            let after = profile(result.project.features.first { $0.id == item.feature.id }!)
+            try expect(before.openings.map(\.z) == after.openings.map(\.z), "\(item.name) cambió de hueco")
+        }
+    }
+    try expect(stopped.isEmpty, stopped.joined(separator: "\n"))
 }
 
 /// The number of the face that holds a mesh point looking up.

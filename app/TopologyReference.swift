@@ -170,6 +170,17 @@ struct NamedTopology {
         return result
     }
 
+    /// The face of `edge` that the first side of the reference stands for, which says which way the edge goes.
+    /// Nil when both faces could be it, or neither.
+    func face(of edge: UInt32, as reference: EdgeReference) -> UInt32? {
+        guard edge > 0, edge <= edges.count, reference.sides.count == 2 else { return nil }
+        let (a, b) = pair(Int(edge) - 1)
+        if a == b { return UInt32(a + 1) }
+        func fits(_ face: Int, _ side: Int) -> Bool { !names[face].isDisjoint(with: reference.sides[side]) }
+        let first = fits(a, 0) && fits(b, 1), second = fits(b, 0) && fits(a, 1)
+        return first == second ? nil : UInt32((first ? a : b) + 1)
+    }
+
     func resolve(_ reference: FaceReference) -> Resolution {
         choose(faces(sharing: reference.names), parts: reference.parts, twin: reference.twin, expected: reference.neighbors, around: neighbors)
     }

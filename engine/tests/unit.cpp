@@ -5,6 +5,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <vector>
 
 void check(bool condition, const char *message) {
     if (!condition) {
@@ -176,6 +177,23 @@ void checkProjection() {
         fx_free_projection(p);
     }
     check(holed == 2, "drilled faces");
+
+    // A quarter arc comes in halves too, and every point and circle says which edge it is from.
+    auto quarter = fx_box(30,30,30,&error);
+    auto sector = fx_common(cylinder,quarter,&error);
+    for (uint32_t face = 1; face <= faces(sector); ++face) {
+        if (!fx_project(sector,face,0,0,nullptr,&p,&error)) continue;
+        if (p.chainCount == 1 && p.chains[0].closed && p.chains[0].count == 4) {
+            std::vector<int> leaving(4);
+            for (size_t i = 0; i < p.sourceCount; ++i) {
+                check(p.sources[i].item < 4 && p.sources[i].edge >= 1 && p.sources[i].edge <= edges(sector), "source row");
+                leaving[p.sources[i].item] += p.sources[i].role == FX_LEAVES;
+            }
+            check(p.sourceCount == 8 && leaving == std::vector<int>(4,1), "one side leaves each point");
+        }
+        fx_free_projection(p);
+    }
+    fx_free_shape(quarter); fx_free_shape(sector);
 
     // What cannot stay exact is an error, and leaves nothing to release.
     auto tilted = fx_transform(cylinder,0,0,0,0,30,&error);

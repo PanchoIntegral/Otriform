@@ -75,6 +75,17 @@ struct SketchProjection: Codable, Equatable, Identifiable {
     var face: FaceReference?
     /// Contours and openings written by this projection, in the order of the engine. Read-only while linked.
     var entities: [UUID] = []
+    /// The edges of the body that the entities come from.
+    var sources: [EdgeReference] = []
+    /// For each entity, what each of its points (one for a circle) comes from, in the order of its vertices. They and not
+    /// the order of the engine say what is what after a change.
+    var keys: [[[ProjectionTag]]] = []
+}
+
+/// A source edge, as a place in `SketchProjection.sources`, and one of the `FXSource` roles.
+struct ProjectionTag: Codable, Hashable {
+    var edge: Int
+    var role: Int
 }
 
 struct PolygonSketch: Codable, Equatable {

@@ -20,7 +20,9 @@ En el editor, elige **Proyectar**, después **Arista** o **Contorno de cara**, e
 
 Lo proyectado es una **Referencia vinculada**: morado, con icono de enlace y la marca «ref», auxiliar y de solo lectura. Admite cotas y restricciones con el resto del boceto (no Punto fijo ni Rigidez, que no le aportan nada) y sigue al cuerpo de origen al regenerar.
 
-- **Reasignar** cambia la arista o cara de origen. Si la nueva geometría es de otro tipo (otro número de puntos, o recta por arco), se sustituye y se pierden sus restricciones; **Deshacer** las recupera.
+Cada punto y círculo proyectado recuerda de qué arista sale, así que sigue a la suya aunque cambie el orden de los huecos o el punto inicial del contorno. Un arco aparece siempre partido en dos mitades. Si una arista de origen desaparece, se sustituye por otra (por ejemplo, un hueco borrado y vuelto a dibujar) o no se puede distinguir, el boceto se detiene en lugar de pasar las cotas a otra geometría.
+
+- **Reasignar** cambia la arista o cara de origen. Las entidades se emparejan por orden, así que revisa la vista previa. Si la nueva geometría es de otro tipo (otro número de puntos, o recta por arco), se sustituye y se pierden sus restricciones; **Deshacer** las recupera.
 - **Desvincular** quita el vínculo y deja la geometría editable.
 - Una referencia perdida o ambigua se marca en rojo con su motivo. El boceto queda detenido: en el inspector, **Reparar referencias del boceto**; reasigna o desvincula y aplica.
 

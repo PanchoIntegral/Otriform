@@ -16,12 +16,49 @@ struct ProjectedCurves {
         var points: [SIMD2<Double>]
         /// Of the side that begins at each point, in degrees. Nil for a straight one and for the last point.
         var arcs: [Double?]
+        /// What each point of the engine comes from: a closed chain has one less than `points`.
+        var keys: [[ProjectionTag]]
     }
     var chains: [Chain]
     var circles: [SIMD3<Double>]
+    var circleKeys: [[ProjectionTag]]
+
+    /// The same rows with other numbers for the edges, sorted. Nil if `number` does not know one of them.
+    func renumbered(_ number: (Int) -> Int?) -> ProjectedCurves? {
+        var unknown = false
+        func map(_ key: [ProjectionTag]) -> [ProjectionTag] {
+            key.map { tag in
+                guard let edge = number(tag.edge) else { unknown = true; return tag }
+                return ProjectionTag(edge: edge, role: tag.role)
+            }.sorted { ($0.edge, $0.role) < ($1.edge, $1.role) }
+        }
+        var result = self
+        for i in chains.indices { result.chains[i].keys = chains[i].keys.map(map) }
+        result.circleKeys = circleKeys.map(map)
+        return unknown ? nil : result
+    }
 }
 
 private func closed(_ points: [SIMD2<Double>]) -> Bool { points.count > 2 && length(points[0] - points[points.count-1]) < 0.001 }
+
+private extension ProjectedCurves.Chain {
+    /// This chain starting and going as `wanted` says, or nil if it is not that one.
+    func matching(_ wanted: [[ProjectionTag]]) -> ProjectedCurves.Chain? {
+        let n = keys.count, loop = points.count > n
+        guard wanted.count == n else { return nil }
+        if loop {
+            guard let start = (0..<n).first(where: { r in (0..<n).allSatisfy { keys[($0+r) % n] == wanted[$0] } }) else { return nil }
+            var result = self
+            for i in 0..<n { (result.points[i], result.arcs[i], result.keys[i]) = (points[(i+start) % n], arcs[(i+start) % n], keys[(i+start) % n]) }
+            result.points[n] = result.points[0]
+            return result
+        }
+        if keys == wanted { return self }
+        // Only straight ends: turning an arc round would move it to the other side.
+        guard keys.reversed() == wanted, arcs.allSatisfy({ $0 == nil }) else { return nil }
+        return ProjectedCurves.Chain(points: points.reversed(), arcs: arcs, keys: wanted)
+    }
+}
 
 extension PolygonSketch {
     static let maxProjections = 128
@@ -44,7 +81,10 @@ extension PolygonSketch {
         guard let projections else { return }
         let entities = projections.flatMap(\.entities)
         guard projections.count <= Self.maxProjections, Set(projections.map(\.id)).count == projections.count,
-              projections.allSatisfy({ ($0.edge == nil) != ($0.face == nil) }), Set(entities).count == entities.count,
+              projections.allSatisfy({ p in
+                  (p.edge == nil) != (p.face == nil) && p.keys.count == p.entities.count && p.sources.count <= 512
+                      && p.keys.joined().joined().allSatisfy { p.sources.indices.contains($0.edge) }
+              }), Set(entities).count == entities.count,
               !entities.contains(mainID) else {
             throw CADFailure.message("Las proyecciones del boceto no son válidas.")
         }
@@ -76,6 +116,30 @@ extension PolygonSketch {
             written.append(try addCircle(SIMD2(circle.x, circle.y), radius: circle.z, construction: true))
         }
         return written
+    }
+
+    /// `curves`, in the terms of the projection, in the order of its entities. A chain may come starting at another point,
+    /// and an open one the other way round. Nil when some entity cannot be told for certain.
+    func aligned(_ curves: ProjectedCurves, to projection: SketchProjection) -> ProjectedCurves? {
+        let holes = openingIDs ?? []
+        var chains = Array(curves.chains.indices), circles = Array(curves.circles.indices)
+        var result = ProjectedCurves(chains: [], circles: [], circleKeys: [])
+        guard projection.keys.count == projection.entities.count else { return nil }
+        for (entity, keys) in zip(projection.entities, projection.keys) {
+            if holes.contains(entity) {
+                let found = circles.filter { keys == [curves.circleKeys[$0]] }
+                guard found.count == 1 else { return nil }
+                circles.removeAll { $0 == found[0] }
+                result.circles.append(curves.circles[found[0]])
+                result.circleKeys.append(curves.circleKeys[found[0]])
+                continue
+            }
+            let found = chains.compactMap { c in curves.chains[c].matching(keys).map { (c, $0) } }
+            guard found.count == 1 else { return nil }
+            chains.removeAll { $0 == found[0].0 }
+            result.chains.append(found[0].1)
+        }
+        return chains.isEmpty && circles.isEmpty ? result : nil
     }
 
     /// The sketch with `entities` where `curves` says, without solving. Nil when they are no longer the same kind of geometry:

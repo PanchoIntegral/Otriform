@@ -103,8 +103,16 @@ FXShape *fx_relief_region(const FXShape *base, uint32_t face, const FXLoop *loop
 // Orthogonal projection on a sketch plane (phase 28). Chain i is points[start ..< start+count] with bulge as in a polygon;
 // a closed chain does not repeat its first point, and an edge seen end-on is a chain of one point.
 typedef struct { size_t start, count; int closed; } FXChain;
-typedef struct { FXPoint *points; FXChain *chains; size_t chainCount; FXBore *circles; size_t circleCount; } FXProjection;
-// edge != 0 projects that edge, otherwise the whole boundary of face (both one-based). frame is the plane of a face sketch
+// Which edge of the shape (one-based) a point or a circle comes from, so that it can be told apart whatever order they come in.
+// `item` is a point, or the number of points plus a circle. A point has one row for each way an edge touches it:
+// its side arrives there or leaves from there, going around as the face does, or it only reaches it (a circle, or an end of
+// something seen edge-on). An arc always comes as two halves, so how much it turns never changes the count.
+enum { FX_ARRIVES = 0, FX_LEAVES = 1, FX_REACHES = 2 };
+typedef struct { uint32_t item, edge, role; } FXSource;
+typedef struct { FXPoint *points; FXChain *chains; size_t chainCount; FXBore *circles; size_t circleCount;
+    FXSource *sources; size_t sourceCount; } FXProjection;
+// edge != 0 projects that edge, going as around `face` when that is not 0; otherwise the whole boundary of face (both one-based).
+// frame is the plane of a face sketch
 // as given by fx_frame; NULL means the principal plane `plane`. A curve that cannot be kept exact is an error that says so.
 int fx_project(const FXShape *shape, uint32_t face, uint32_t edge, int plane, const FXFrame *frame, FXProjection *out, FXError *error);
 void fx_free_projection(FXProjection result);

@@ -786,6 +786,8 @@ El centro de un círculo sirve como punto.
 
 **Modelo E3.** `PolygonSketch.projections: [SketchProjection]?` (cuerpo, arista o cara persistente, ids de las entidades escritas). Las entidades proyectadas nacen como construcción (una cadena cerrada repite su primer punto, como al convertir un contorno), son de solo lectura y el solucionador las trata como fijas; desvincular borra la entrada y deja la geometría. El cuerpo de origen es una entrada del paso del boceto (`StepGraph`), debe estar antes, y se vuelve a proyectar al regenerar. Referencia perdida o ambigua: el paso del boceto se detiene y se repara reasignando. Motor: `fx_project` en `otriform.h`.
 
+**Identidad de lo proyectado.** `fx_project` indica por cada punto y círculo las aristas de las que sale (`FXSource`: la llega, la sale o solo la alcanza, recorriendo como la cara) y emite cada arco siempre en dos mitades. `SketchProjection.sources` guarda esas aristas como `EdgeReference` y `keys`, por entidad y punto, de cuáles sale; al regenerar se empareja por ellas, nunca por posición. Una arista sola se orienta con la cara de su primer lado (`fx_project` con `face` y `edge`). Si alguna arista no se resuelve, dos resultan la misma, o una entidad no tiene un único correspondiente, el paso se detiene. Únicos puntos sin identidad propia: los dos extremos de un círculo entero visto de canto, que son intercambiables. Reasignar es explícito y empareja por orden.
+
 ## Registro de sesiones
 
 | Fecha | Commit | Hecho | Pruebas | Siguiente |

@@ -104,6 +104,12 @@ struct Projector {
     std::vector<FXChain> chains;
     std::vector<FXBore> circles;
     std::vector<FXPoint> run; // Chain under construction; its last point has no segment yet.
+    const ShapeMap &numbers;
+    std::vector<std::vector<FXSource>> tags; // Of each point of `run`; `item` is set when the chain ends.
+    std::vector<FXSource> sources;
+    std::vector<uint32_t> circleEdges;
+
+    FXSource tag(const TopoDS_Edge &edge, uint32_t role) const { return {0, static_cast<uint32_t>(numbers.FindIndex(edge)), role}; }
 
     FXPoint uv(const gp_Pnt &p) const {
         const gp_Vec d(origin, p);
@@ -113,16 +119,29 @@ struct Projector {
     void flush() {
         if (run.empty()) return;
         const bool closed = run.size() > 2 && same(run.front(), run.back());
-        if (closed) run.pop_back();
+        if (closed) {
+            run.pop_back();
+            tags.front().insert(tags.front().end(), tags.back().begin(), tags.back().end());
+            tags.pop_back();
+        }
+        for (size_t i = 0; i < tags.size(); ++i)
+            for (auto row : tags[i]) { row.item = static_cast<uint32_t>(points.size() + i); sources.push_back(row); }
+        tags.clear();
         chains.push_back({points.size(), run.size(), closed});
         points.insert(points.end(), run.begin(), run.end());
         run.clear();
     }
     void segment(const FXPoint &a, const FXPoint &b, double bulge = 0) {
         if (!run.empty() && !same(run.back(), a)) flush();
-        if (run.empty()) run.push_back(a);
+        if (run.empty()) { run.push_back(a); tags.emplace_back(); }
         run.back().bulge = bulge;
         run.push_back({b.u, b.v, 0});
+        tags.emplace_back();
+    }
+    void side(const FXPoint &a, const FXPoint &b, double bulge, const TopoDS_Edge &edge) {
+        segment(a, b, bulge);
+        tags[tags.size()-2].push_back(tag(edge, FX_LEAVES));
+        tags.back().push_back(tag(edge, FX_ARRIVES));
     }
     static void supported(const BRepAdaptor_Curve &curve) {
         if (curve.GetType() == GeomAbs_Line || curve.GetType() == GeomAbs_Circle) return;
@@ -163,6 +182,27 @@ struct Projector {
         for (const auto &edge : edges) extent(edge, t, low, high);
         flush();
         segment(uv(low), uv(high));
+        // Which edges reach each end, and with which of theirs.
+        for (const auto &edge : edges) {
+            BRepAdaptor_Curve curve(edge);
+            gp_Pnt a = curve.Value(curve.FirstParameter()), b = curve.Value(curve.LastParameter());
+            if (edge.Orientation() == TopAbs_REVERSED) std::swap(a, b);
+            // A whole circle starts wherever its seam is, which says nothing.
+            const bool whole = curve.GetType() == GeomAbs_Circle
+                && curve.LastParameter()-curve.FirstParameter() > 2*std::numbers::pi - 1e-7;
+            gp_Pnt first = a, last = a;
+            extent(edge, t, first, last);
+            const auto reach = [&](size_t end, const gp_Pnt &own, const gp_Pnt &at) {
+                if (std::abs(gp_Vec(at, own).Dot(t)) > 1e-4) return;
+                const bool starts = !whole && std::abs(gp_Vec(at, a).Dot(t)) <= 1e-4;
+                const bool ends = !whole && std::abs(gp_Vec(at, b).Dot(t)) <= 1e-4;
+                if (starts) tags[end].push_back(tag(edge, FX_LEAVES));
+                if (ends) tags[end].push_back(tag(edge, FX_ARRIVES));
+                if (!starts && !ends) tags[end].push_back(tag(edge, FX_REACHES));
+            };
+            reach(0, first, low);
+            reach(1, last, high);
+        }
         flush();
     }
     void edge(const TopoDS_Edge &edge) {
@@ -173,7 +213,7 @@ struct Projector {
         if (curve.GetType() == GeomAbs_Line) {
             auto a = uv(curve.Value(first)), b = uv(curve.Value(last));
             if (reversed) std::swap(a, b);
-            if (!same(a, b)) segment(a, b); // End-on: its neighbours already meet there.
+            if (!same(a, b)) side(a, b, 0, edge); // End-on: its neighbours already meet there.
             return;
         }
         const auto circle = curve.Circle();
@@ -186,14 +226,14 @@ struct Projector {
             flush();
             const auto center = uv(circle.Location());
             circles.push_back({center.u, center.v, circle.Radius()});
+            circleEdges.push_back(tag(edge, FX_REACHES).edge);
             return;
         }
-        const int parts = sweep > std::numbers::pi + 1e-7 ? 2 : 1;
         const double turn = (axis.Dot(w) > 0) != reversed ? 1 : -1;
-        const double bulge = turn * std::min(1.0, std::tan(sweep/parts/4));
-        for (int i = 0; i < parts; ++i) {
-            const int k = reversed ? parts - i : i, next = reversed ? k - 1 : k + 1;
-            segment(uv(curve.Value(first + sweep*k/parts)), uv(curve.Value(first + sweep*next/parts)), bulge);
+        const double bulge = turn * std::tan(sweep/8);
+        for (int i = 0; i < 2; ++i) {
+            const int k = reversed ? 2 - i : i, next = reversed ? k - 1 : k + 1;
+            side(uv(curve.Value(first + sweep*k/2)), uv(curve.Value(first + sweep*next/2)), bulge, edge);
         }
     }
 };
@@ -456,17 +496,23 @@ int fx_project(const FXShape *handle, uint32_t face, uint32_t edge, int plane, c
             x = gp_Vec(point(plane,1,0).XYZ());
             y = gp_Vec(point(plane,0,1).XYZ());
         }
-        Projector projector{origin, gp_Dir(x), gp_Dir(y), gp_Dir(x.Crossed(y)), {}, {}, {}, {}};
-
         ShapeMap edges;
         TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+        Projector projector{origin, gp_Dir(x), gp_Dir(y), gp_Dir(x.Crossed(y)), {}, {}, {}, {}, edges, {}, {}, {}};
         if (edge) {
             if (edge > static_cast<uint32_t>(edges.Extent())) throw std::runtime_error("Arista inexistente");
-            const auto selected = TopoDS::Edge(edges(static_cast<int>(edge)));
+            auto selected = TopoDS::Edge(edges(static_cast<int>(edge)));
+            if (face) {
+                bool found = false;
+                for (TopExp_Explorer it(selectedFace(shape, face), TopAbs_EDGE); it.More() && !found; it.Next())
+                    if (it.Current().IsSame(selected)) { selected = TopoDS::Edge(it.Current()); found = true; }
+                if (!found) throw std::runtime_error("La arista no bordea esa cara");
+            }
             if (BRep_Tool::Degenerated(selected)) throw std::runtime_error("La arista es un punto y no se puede proyectar");
             projector.edge(selected);
             if (projector.run.empty() && projector.chains.empty() && projector.circles.empty()) { // A line seen end-on.
                 projector.run.push_back(projector.uv(BRep_Tool::Pnt(TopExp::FirstVertex(selected))));
+                projector.tags.push_back({projector.tag(selected, FX_LEAVES), projector.tag(selected, FX_ARRIVES)});
             }
             projector.flush();
         } else {
@@ -503,13 +549,18 @@ int fx_project(const FXShape *handle, uint32_t face, uint32_t edge, int plane, c
         std::copy(projector.chains.begin(), projector.chains.end(), chains.get());
         auto circles = std::make_unique<FXBore[]>(projector.circles.size());
         std::copy(projector.circles.begin(), projector.circles.end(), circles.get());
-        *out = {points.release(), chains.release(), projector.chains.size(), circles.release(), projector.circles.size()};
+        for (size_t i = 0; i < projector.circleEdges.size(); ++i)
+            projector.sources.push_back({static_cast<uint32_t>(projector.points.size() + i), projector.circleEdges[i], FX_REACHES});
+        auto sources = std::make_unique<FXSource[]>(projector.sources.size());
+        std::copy(projector.sources.begin(), projector.sources.end(), sources.get());
+        *out = {points.release(), chains.release(), projector.chains.size(), circles.release(), projector.circles.size(),
+                sources.release(), projector.sources.size()};
         return 1;
     });
 }
 
 void fx_free_projection(FXProjection result) {
-    delete[] result.points; delete[] result.chains; delete[] result.circles;
+    delete[] result.points; delete[] result.chains; delete[] result.circles; delete[] result.sources;
 }
 
 FXShape *fx_relief(const FXShape *base, uint32_t face, const FXPoint *points, size_t count, const FXBore *bores, size_t holes,
