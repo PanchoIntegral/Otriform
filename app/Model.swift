@@ -215,7 +215,7 @@ extension PolygonSketch {
 
     /// For a profile written again from scratch, after `keepIDs`: the constraints and side rules stay, or the new profile is refused.
     mutating func keepConstraints(of old: PolygonSketch) throws {
-        let ruled = old.vertices.indices.filter { old.vertices[$0].rule != .free || old.vertices[$0].lockedLength != nil || old.vertices[$0].fixed == true }
+        let ruled = old.ruledVertices
         guard !ruled.isEmpty || old.constraints?.isEmpty == false else { return }
         let lost = CADFailure.message("El perfil nuevo pierde puntos con reglas o restricciones. Consérvalos, o pide al usuario que las quite.")
         func kept(_ i: Int) throws -> Int {
@@ -262,6 +262,10 @@ extension PolygonSketch {
                 throw CADFailure.message("El perfil nuevo perdería o cambiaría una spline. Envía los dos extremos de cada lado con spline sin moverlos y sin arco, o pide al usuario que lo edite.")
             }
         }
+    }
+
+    var ruledVertices: [Int] {
+        vertices.indices.filter { vertices[$0].rule != .free || vertices[$0].lockedLength != nil || vertices[$0].fixed == true }
     }
 
     /// What a rewrite with only points and circles cannot express.

@@ -415,10 +415,10 @@ extension Project {
                         try profile.checkKeptSplines(of: old)
                         added[0].operation = .polygon(profile)
                     case (.path3D, _):
-                        throw CADFailure.message("Esta operación eliminaría la trayectoria 3D. Pide al usuario que la edite.")
+                        throw CADFailure.message("Esta operación eliminaría la trayectoria 3D, que no puedes crear ni cambiar. Pide al usuario que la edite en el editor de trayectorias.")
                     case (.polygon(let old), _) where old.hasSplines:
                         throw CADFailure.message("El boceto tiene splines y esta operación las eliminaría. Envía un perfil que las conserve.")
-                    case (.polygon(let old), _) where old.constraints?.isEmpty == false:
+                    case (.polygon(let old), _) where old.constraints?.isEmpty == false || !old.ruledVertices.isEmpty:
                         throw CADFailure.message("El boceto tiene restricciones y esta operación las eliminaría. Envía un perfil que las conserve.")
                     case (.drill(_, let old), .drill(let body, var pattern)):
                         pattern.quarters = old.quarters

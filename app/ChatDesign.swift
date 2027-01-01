@@ -162,6 +162,32 @@ private struct ChatContext: Encodable {
         let interpolated: Bool
         let pointsMm: [[Double]]
     }
+    struct Definition: Encodable {
+        /// under, defined, redundant, incompatible or unconverged.
+        let state: String
+        let freedom: Int?
+        /// The constraints and the sides (by their first point) that are spare or against each other.
+        let constraints: [UUID]?
+        let sides: [Int]?
+    }
+    /// A run of points. Only sketches with more than one contour or with construction geometry list them.
+    struct Contour: Encodable {
+        let from: Int
+        let count: Int
+        let construction: Bool
+    }
+    /// Read-only while linked: indices in pointsMm and holesMm.
+    struct Projected: Encodable {
+        let points: [Int]
+        let holes: [Int]
+    }
+    struct PathPoint: Encodable {
+        let positionMm: [Double]
+        let tangent: Bool?
+        /// Of the side that begins here.
+        let interpolated: Bool?
+        let splineMm: [[Double]]?
+    }
     struct Item: Encodable {
         let id: UUID
         let title: String
@@ -180,6 +206,16 @@ private struct ChatContext: Encodable {
         let regionCount: Int?
         /// Their ids name the dimensions that set_formula can link, as «c.<id>».
         let constraints: [SketchConstraint]?
+        /// What the refs of the constraints name: a point, or the side that begins there, and a circle.
+        let pointIds: [UUID?]?
+        let holeIds: [UUID]?
+        let definition: Definition?
+        let contours: [Contour]?
+        let constructionHoles: [Int]?
+        let projected: Projected?
+        /// «planar» for a path drawn on a sketch, «3d» for one in space.
+        let pathType: String?
+        let path3D: [PathPoint]?
         let material: String?
         let finish: String?
     }
@@ -220,6 +256,39 @@ private extension PolygonSketch {
 private func rounded(_ value: Double) -> Double { (value * 1000).rounded() / 1000 }
 
 private extension PolygonSketch {
+    // shortcut: solved again for every context, on the main thread; cache it per step if 28.27 measures it as slow
+    var agentDefinition: ChatContext.Definition? {
+        guard !vertices.isEmpty || !openings.isEmpty else { return nil }
+        let diagnosis = diagnose()
+        let state = diagnosis.converged ? "\(SketchStatus(diagnosis, discarded: false).state)" : "unconverged"
+        let constraints = diagnosis.incompatible + diagnosis.redundant, sides = diagnosis.conflicting + diagnosis.dependent
+        return .init(state: state, freedom: diagnosis.freedom, constraints: constraints.isEmpty ? nil : constraints,
+                     sides: sides.isEmpty ? nil : sides)
+    }
+
+    var agentContours: [ChatContext.Contour]? {
+        guard hasContoursOrConstruction else { return nil }
+        var result: [ChatContext.Contour] = [], i = 0
+        while i < vertices.count {
+            let run = contourRange(i)
+            result.append(.init(from: i, count: run.count, construction: vertices[i].construction == true))
+            i = run.upperBound
+        }
+        return result
+    }
+
+    var agentConstructionHoles: [Int]? {
+        let found = (openingIDs ?? []).indices.filter { constructionOpenings?.contains(openingIDs![$0]) == true }
+        return found.isEmpty ? nil : found
+    }
+
+    var agentProjected: ChatContext.Projected? {
+        guard projections != nil else { return nil }
+        let linked = readOnlyIDs
+        return .init(points: vertices.indices.filter { isProjected(vertex: $0) },
+                     holes: (openingIDs ?? []).indices.filter { linked.contains(openingIDs![$0]) })
+    }
+
     var agentSplines: [ChatContext.Spline]? {
         guard hasSplines else { return nil }
         return vertices.indices.compactMap { i in
@@ -265,7 +334,10 @@ extension Workspace {
             features: project.features.map {
                 let view = $0.agentView
                 var profile: PolygonSketch?
+                var space: Path3D?
                 if case .polygon(let sketch) = $0.operation { profile = sketch }
+                if case .path3D(let path) = $0.operation { space = path }
+                let constrained = profile?.constraints?.isEmpty == false
                 return .init(id: view.id, title: view.title, name: view.name, parameters: view.parameters,
                              formulas: $0.formulas, suppressedBy: suppressedBy[$0.id], stopReason: stops[$0.id]?.agentReason,
                              inputs: $0.operation.inputs, plane: $0.operation.plane?.title, faceNumber: profile?.support?.face,
@@ -275,6 +347,18 @@ extension Workspace {
                              splines: profile?.agentSplines,
                              regionCount: profile?.regionCount,
                              constraints: profile?.constraints,
+                             pointIds: constrained ? profile?.vertices.map(\.id) : nil,
+                             holeIds: constrained ? profile?.openingIDs : nil,
+                             definition: profile?.agentDefinition,
+                             contours: profile?.agentContours,
+                             constructionHoles: profile?.agentConstructionHoles,
+                             projected: profile?.agentProjected,
+                             pathType: space != nil ? "3d" : profile?.isPath == true ? "planar" : nil,
+                             path3D: space?.points.map { point in
+                                 func mm(_ p: SIMD3<Double>) -> [Double] { [rounded(p.x), rounded(p.y), rounded(p.z)] }
+                                 return .init(positionMm: mm(point.position), tangent: point.tangent,
+                                              interpolated: point.spline?.interpolated, splineMm: point.spline?.points.map(mm))
+                             },
                              material: $0.material?.name, finish: $0.finish?.rawValue)
             },
             bodies: bodies.map { body in
