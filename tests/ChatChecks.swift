@@ -111,6 +111,7 @@ private func checkChatSchema() throws {
     let body = Feature(operation: .box(60, 40, 10)), other = Feature(operation: .cylinder(5, 20))
     let sketch = Feature(operation: .sketch(.xy, false, 0, 0, 10, 10))
     let project = Project(features: [body, other, sketch])
+    let path = Feature(operation: .polygon(PolygonSketch(openPath: true, vertices: [[0, 0], [10, 0]].map { SketchVertex(position: $0) })))
     let copy = Feature(operation: .transform(body.id, Placement(x: 100, copy: true))), hole = Feature(operation: .hole(body.id, .xy, 5, 5, 2))
     let list = (ChatDesign.schema["properties"] as! [String: [String: Any]])["operations"]!["items"] as! [String: Any]
     var covered: Set<String> = []
@@ -122,7 +123,7 @@ private func checkChatSchema() throws {
                 switch name {
                 case "type": value[name] = type
                 case "target": value[name] = (type == "update_copies" ? hole : type == "extrude" || type == "delete_body" ? sketch : body).id.uuidString
-                case "tool": value[name] = other.id.uuidString
+                case "tool": value[name] = (type == "rib" ? path : other).id.uuidString
                 case "featureId": value[name] = (type == "remove_feature" ? sketch : body).id.uuidString
                 case "parameter": value[name] = "height"
                 case "variables": value[name] = "ancho=60"
@@ -148,6 +149,8 @@ private func checkChatSchema() throws {
             }
             let operation = try JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: value))
             var start = type == "update_copies" ? Project(features: [body, copy, hole]) : project
+            // A rib follows an open path.
+            if type == "rib" { start.features.append(path) }
             if type == "rename_configuration" { start = try start.configured(.create("Base")) }
             if type == "activate_configuration" || type == "delete_configuration" {
                 start = try start.configured(.create("x")).configured(.create("Base"))
@@ -156,12 +159,12 @@ private func checkChatSchema() throws {
             let result = try start.applying([operation])
             let added = type.hasPrefix("set_") || type.hasSuffix("_configuration") || type == "update_copies" || type == "rename" ? 0 : ["remove_feature", "delete_body"].contains(type) ? -1
                 : ["create_sphere", "create_cone", "create_torus", "emboss", "engrave"].contains(type) ? 2 : 1
-            precondition(result.features.count == 3 + added, type)
+            precondition(result.features.count == start.features.count + added, type)
             precondition(OperationCatalog.guide.contains(type) || type.hasPrefix("create_") || type == "intersect", "\(type) has no guide")
             covered.insert(type)
         }
     }
-    precondition(covered.count == 55, "\(covered.count) \(covered)")
+    precondition(covered.count == 56, "\(covered.count) \(covered)")
 }
 
 /// Names, batches and what the history lists of them.

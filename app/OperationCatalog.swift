@@ -82,6 +82,8 @@ enum OperationCatalog {
         list.append(operation(["asymmetric_chamfer"], ["edgeNumber": integer, "faceNumber": integer, "distanceMm": number, "distance2Mm": number], target: true))
         list.append(operation(["draft_faces"], ["neutralFaceNumber": integer, "faceNumbers": ["type": "array", "items": integer],
                                                 "angleDegrees": number, "inward": flag], target: true))
+        list.append(operation(["rib"], ["tool": text, "faceNumber": integer, "thicknessMm": number, "side": choice("left", "center", "right"),
+                                        "reversed": flag, "heightMm": number], target: true))
         return list
     }()
 
@@ -148,6 +150,7 @@ enum OperationCatalog {
     - Cada operación debe dejar un único sólido: lo que unas tiene que tocarse o solaparse, y un corte no puede partir la pieza. Varias piezas separadas son varios cuerpos.
     - fillet y chamfer actúan sobre una arista, sobre el contorno de una cara (incluidos sus agujeros) o sobre todas las aristas con allEdges true. shell abre una cara y deja paredes de thicknessMm. El radio debe caber en la geometría vecina.
     - variable_fillet redondea una sola arista recta o en arco, abierta y sin continuación tangente, con radio radiusMm en el extremo startMm y endRadiusMm en el otro, variando de forma lineal. startMm son las coordenadas [x,y,z] de uno de sus dos extremos en edgeEnds. asymmetric_chamfer bisela una arista igual de simple: distanceMm se mide sobre faceNumber, que debe ser una de sus dos caras, y distance2Mm sobre la otra.
+    - rib levanta una pared a lo largo de un trazado abierto: tool es el id o resultRef de un create_path, cuyos puntos se leen en el marco de la cara plana faceNumber del target (origen en su centro). side elige el lado del espesor según el sentido del trazado. heightMm es la altura fija, o 0 para crecer hasta el primer contacto; reversed true crece hacia dentro de la cara, como desde el borde de una caja abierta hasta su fondo.
     - draft_faces inclina las paredes faceNumbers respecto a la cara plana neutralFaceNumber, que no cambia de tamaño. angleDegrees mayor que 0 y menor que 90; inward true quita material al alejarse de la neutra y false lo añade. Envía todas las paredes en una sola operación.
     - Los números de cara y arista empiezan en 1 y solo valen para los cuerpos del estado CAD: cambian con cada operación. No los uses sobre un resultRef, salvo en estos dos casos: las seis caras de create_box son 1 X mínima, 2 X máxima, 3 Y mínima, 4 Y máxima, 5 Z mínima, 6 Z máxima.
     - faces y edges dan, por número, la envolvente [minX,minY,minZ,maxX,maxY,maxZ]. Sirven para reconocer la cara superior o las aristas verticales. edgeEnds da los dos extremos [x,y,z] de cada arista abierta. Si no aparecen y no hay cara o arista seleccionada, pide que la seleccionen en el visor.

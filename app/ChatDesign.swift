@@ -135,7 +135,8 @@ extension Operation {
         switch self {
         case .extrude(let a, _), .twoSided(let a, _, _), .relief(let a, _, _), .press(let a, _, _, _), .sweep(let a, _),
              .revolve(let a, _), .mirror(let a, _, _), .drill(let a, _), .hole(let a, _, _, _, _),
-             .transform(let a, _), .detail(let a, _, _): [a]
+             .transform(let a, _): [a]
+        case .detail(let a, let detail, _): [a] + (detail.path.map { [$0] } ?? [])
         case .loft(let a, let b, _), .transmission(let a, let b, _), .joint(let a, let b, _), .mate(let a, let b, _, _),
              .pattern(let a, let b, _), .fuse(let a, let b), .common(let a, let b), .cut(let a, let b): [a, b]
         case .polygon(let profile):

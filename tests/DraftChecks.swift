@@ -23,7 +23,7 @@ func checkDraft() async throws {
     var drafted = try open(Project(features: [box, step]))
     guard case .detail(_, let pinned, _) = drafted.project.features[1].operation else { fatalError() }
     expect(pinned.faceReference != nil && pinned.walls?.allSatisfy { $0.reference != nil } == true, "kept by names")
-    expect(near(drafted.bodies[0].volume, inward) && drafted.bodies[0].isClosedMesh() && drafted.project.schemaVersion == 18, "volume")
+    expect(near(drafted.bodies[0].volume, inward) && drafted.bodies[0].isClosedMesh() && drafted.project.schemaVersion == Project.currentVersion, "volume")
 
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys

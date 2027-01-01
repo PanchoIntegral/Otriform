@@ -29,7 +29,7 @@ func checkConstraintDocuments() async throws {
     // Version 11 opens as it was.
     var old = project(sketch)
     old.schemaVersion = 11
-    precondition(Project.currentVersion == 18)
+    precondition(Project.currentVersion == 19)
     let opened = try Kernel.regenerate(JSONDecoder().decode(Project.self, from: JSONEncoder().encode(old))).0
     precondition(profile(opened) == sketch && profile(opened).vertices.map(\.id) == p && profile(opened).openingIDs == [hole])
     precondition(profile(opened).constraints == nil && opened.features.map(\.id) == old.features.map(\.id))

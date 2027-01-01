@@ -1,3 +1,4 @@
+import simd
 import AppKit
 import OSLog
 import SwiftUI
@@ -497,6 +498,8 @@ struct EditFields: View {
     let mark: ([ViewportMark]) -> Void
     /// A face picked in the view while this editor is open.
     var click: FaceClick? = nil
+    /// The open paths a rib can follow.
+    var paths: [(id: UUID, name: String)] = []
     @State private var sides: [DetailSide] = []
     @State private var entries: [String: String]
     @State private var errors: [String: String] = [:]
@@ -517,7 +520,9 @@ struct EditFields: View {
     init(feature: Feature, sketch: PolygonSketch?, isNew: Bool, bodies: [Body], variables: String?, canPreview: Bool, canApply: Bool,
          reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
          invalidatePreview: @escaping () -> Void, findSides: @escaping (Feature) async -> [DetailSide] = { _ in [] },
-         mark: @escaping ([ViewportMark]) -> Void = { _ in }, click: FaceClick? = nil, apply: @escaping (Feature) -> Void) {
+         mark: @escaping ([ViewportMark]) -> Void = { _ in }, click: FaceClick? = nil, paths: [(id: UUID, name: String)] = [],
+         apply: @escaping (Feature) -> Void) {
+        self.paths = paths
         self.click = click
         self.findSides = findSides
         self.mark = mark
@@ -831,6 +836,34 @@ struct EditFields: View {
                 Text("Haz clic en las caras del cuerpo para añadir o quitar paredes. La flecha marca hacia dónde se desmolda.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview || detail.walls?.isEmpty != false)
+            case .detail(_, let detail, let size) where detail.kind == .rib:
+                Text(detail.scope).foregroundStyle(.secondary)
+                Picker("Trazado", selection: Binding(get: { detail.path }, set: { path in change { $0.path = path } })) {
+                    ForEach(paths, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                }
+                Picker("Cara de apoyo", selection: Binding(get: { detail.face }, set: { face in
+                    change { ($0.face, $0.faceReference) = (face, nil) }
+                })) {
+                    ForEach(input?.faceNumbers ?? [], id: \.self) { Text("Cara \($0)").tag($0) }
+                }
+                number("thickness", "Espesor (mm)", size)
+                Picker("Lado", selection: Binding(get: { detail.side ?? 0 }, set: { side in change { $0.side = side == 0 ? nil : side } })) {
+                    Text("Izquierda").tag(1)
+                    Text("Centrado").tag(0)
+                    Text("Derecha").tag(-1)
+                }.pickerStyle(.segmented)
+                Picker("Terminación", selection: Binding(get: { detail.second == nil }, set: { contact in
+                    clearEntry("height")
+                    change { $0.second = contact ? nil : 10 }
+                })) {
+                    Text("Altura fija").tag(false)
+                    Text("Primer contacto").tag(true)
+                }.pickerStyle(.segmented)
+                if let height = detail.second { number("height", "Altura (mm)", height) }
+                Toggle("Invertir dirección", isOn: Binding(get: { detail.reversed == true }, set: { on in change { $0.reversed = on ? true : nil } }))
+                Text("El trazado se mide desde el centro de la cara, sobre los ejes U y V que marca la vista.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || detail.path == nil)
             case .detail(let id, let detail, let size):
                 Text(detail.scope).foregroundStyle(.secondary)
                 number("size", detail.kind.dimension + " (mm)", size)
@@ -970,8 +1003,23 @@ struct EditFields: View {
                ViewportMark(text: "Extracción", at: neutral.centre + way * reach, from: neutral.centre)]
     }
 
-    /// Start and end, or faces A and B, of a detail with two measures; or those of a draft.
+    /// The origin and axes the path of a rib is measured on, and where it grows.
+    private var ribMarks: [ViewportMark] {
+        guard case .detail(_, let detail, _) = operation, detail.kind == .rib, let body = input,
+              let face = body.face(detail.face) else { return [] }
+        // The same frame the engine gives a planar face.
+        let normal = face.normal, seed: SIMD3<Float> = abs(normal.x) < 0.95 ? [1, 0, 0] : [0, 1, 0]
+        let u = normalize(seed - normal * dot(seed, normal)), v = cross(normal, u)
+        let size = body.maximum - body.minimum, reach = max(size.x, size.y, size.z) * 0.3
+        return [ViewportMark(text: "Origen", at: face.centre),
+                ViewportMark(text: "U", at: face.centre + u * reach, from: face.centre),
+                ViewportMark(text: "V", at: face.centre + v * reach, from: face.centre),
+                ViewportMark(text: "Crece", at: face.centre + normal * (detail.reversed == true ? -reach : reach), from: face.centre)]
+    }
+
+    /// Start and end, or faces A and B, of a detail with two measures; or those of a draft or a rib.
     private var marks: [ViewportMark] {
+        if !ribMarks.isEmpty { return ribMarks }
         if !draftMarks.isEmpty { return draftMarks }
         guard let selection = operation.selection, let anchoring = selection.anchoring else { return [] }
         let names = anchoring == .ends ? ["Inicio", "Fin"] : ["A", "B"]
@@ -1213,9 +1261,23 @@ struct WorkspaceView: View {
         cameraAction += 1
     }
 
+    /// Open paths made before this step, or all of them for a new one.
+    private func openPaths(before step: UUID) -> [(id: UUID, name: String)] {
+        store.project.features.prefix { $0.id != step }.compactMap { feature in
+            guard case .polygon(let profile) = feature.operation, profile.isPath else { return nil }
+            return (feature.id, feature.title)
+        }
+    }
+
     private func startDetail(_ kind: DetailKind, all: Bool = false) {
         guard let body = bodySelection else { return }
         let face = store.face.map { $0 + 1 } ?? 0
+        if kind == .rib {
+            var detail = Detail(kind: kind, face: face, edge: 0)
+            (detail.path, detail.second) = (openPaths(before: UUID()).last?.id, 10)
+            draft = Feature(operation: .detail(body.id, detail, 2))
+            return
+        }
         if kind == .draft {
             var detail = Detail(kind: kind, face: face, edge: 0)
             detail.walls = body.walls(beside: face).map { Wall(face: $0) }
@@ -1641,7 +1703,8 @@ struct WorkspaceView: View {
                                preview: store.previewFeature,
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) },
                                findSides: store.sides, mark: { store.marks = $0 },
-                               click: wallClick) { edited in
+                               click: wallClick,
+                               paths: openPaths(before: feature.id)) { edited in
                         switch edited.operation {
                         case .polygon, .path3D: openProfile(edited)
                         default: store.apply(edited) { draft = nil }
@@ -1767,6 +1830,8 @@ struct WorkspaceView: View {
                         Button("Chaflán…") { startDetail(.chamfer) }
                         if store.edge == nil {
                             Button("Desmoldeo (cara neutra)…") { startDetail(.draft) }
+                            Button("Nervadura (cara de apoyo)…") { startDetail(.rib) }
+                                .disabled(openPaths(before: UUID()).isEmpty)
                         } else {
                             Button("Redondeo variable…") { startDetail(.variableFillet) }
                             Button("Chaflán de dos distancias…") { startDetail(.asymmetricChamfer) }

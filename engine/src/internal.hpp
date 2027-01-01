@@ -102,4 +102,7 @@ Faces swept(Sweep sweep, const TopoDS_Shape &profile, const std::vector<uint32_t
 /// Side + stride * i + j for the face made by both edge i of `a` and edge j of `b`.
 void nameGrid(Faces &faces, BRepBuilderAPI_MakeShape &maker, const TopoDS_Wire &a, const TopoDS_Wire &b, uint32_t stride);
 std::vector<FXOrigin> origins(const TopoDS_Shape &shape, const Faces &faces);
+/// The wall of a rib alone, placed on `axes` and named, before it meets the body: a pattern can repeat it.
+TopoDS_Shape ribTool(const FXLoop &path, const gp_Ax3 &axes, double thickness, int side, bool reversed,
+                     double height, Faces &faces);
 } // namespace otriform

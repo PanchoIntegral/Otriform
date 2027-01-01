@@ -4,6 +4,7 @@
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_CompCurve.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -613,6 +614,41 @@ FXShape *fx_sweep(int plane, const FXPoint *path, size_t count, double radius, F
         return pipe(profileWire(plane,{path,count,nullptr,0},false),radius);
     });
 }
+
+/// The wall alone, named, before it meets the body. It grows along +Z from the XY plane, or -Z, and is then placed on `axes`.
+namespace otriform {
+TopoDS_Shape ribTool(const FXLoop &path, const gp_Ax3 &axes, double thickness, int side, bool reversed,
+                            double height, Faces &faces) {
+    const auto spine = profileWire(0,path,false,true);
+    const BRepAdaptor_CompCurve start(spine);
+    gp_Pnt origin;
+    gp_Vec tangent;
+    start.D1(start.FirstParameter(),origin,tangent);
+    if (tangent.Magnitude() < 1e-9) throw std::runtime_error("El trazado no tiene dirección en su inicio");
+    const gp_Vec across = gp_Vec(gp::DZ()).Crossed(tangent.Normalized());
+    const double high = side == 0 ? thickness/2 : side > 0 ? thickness : 0, low = high-thickness;
+    const auto corner = [&](double offset, double z) { return origin.Translated(across*offset + gp_Vec(0,0,z)); };
+    const double top = reversed ? -height : height;
+    const auto section = BRepBuilderAPI_MakePolygon(corner(low,0),corner(high,0),corner(high,top),corner(low,top),true).Wire();
+    BRepOffsetAPI_MakePipeShell sweep(spine);
+    sweep.SetMode(gp::DZ());
+    sweep.SetTransitionMode(BRepBuilderAPI_RightCorner);
+    sweep.Add(section);
+    sweep.Build();
+    const char *folded = "Con ese espesor la nervadura se cruza consigo misma. Reduce el espesor o suaviza el trazado";
+    if (!sweep.IsDone() || !sweep.MakeSolid() || !BRepCheck_Analyzer(sweep.Shape()).IsValid()
+        || !BRepAlgoAPI_Check(sweep.Shape()).IsValid()) throw std::runtime_error(folded);
+    Faces local;
+    nameRole(local,sweep.FirstShape(),Start);
+    nameRole(local,sweep.LastShape(),End);
+    nameGrid(local,sweep,spine,section,4);
+    gp_Trsf placement;
+    placement.SetDisplacement(gp_Ax3(),axes);
+    BRepBuilderAPI_Transform placed(sweep.Shape(),placement,true);
+    faces = followed(local,placed);
+    return placed.Shape();
+}
+} // namespace otriform
 
 int fx_validate_curve_path(int plane, const FXLoop *path, FXError *error) {
     return guarded(error,[&] {

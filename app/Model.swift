@@ -99,14 +99,14 @@ struct ViewportMark: Equatable {
 }
 
 enum DetailKind: String, Codable {
-    case fillet, chamfer, shell, variableFillet, asymmetricChamfer, draft
+    case fillet, chamfer, shell, variableFillet, asymmetricChamfer, draft, rib
 
     /// What the second measure is told apart by: the ends of the edge or the faces beside it. Nil with one measure.
     var anchoring: Anchoring? {
         switch self {
         case .variableFillet: .ends
         case .asymmetricChamfer: .faces
-        case .fillet, .chamfer, .shell, .draft: nil
+        case .fillet, .chamfer, .shell, .draft, .rib: nil
         }
     }
 
@@ -120,6 +120,7 @@ enum DetailKind: String, Codable {
         case .variableFillet: "Redondeo variable"
         case .asymmetricChamfer: "Chaflán asimétrico"
         case .draft: "Desmoldeo"
+        case .rib: "Nervadura"
         }
     }
 
@@ -131,6 +132,7 @@ enum DetailKind: String, Codable {
         case .variableFillet: "Radio inicial"
         case .asymmetricChamfer: "Distancia A"
         case .draft: "Ángulo"
+        case .rib: "Espesor"
         }
     }
 }
@@ -157,6 +159,11 @@ struct Detail: Codable, Equatable {
     /// Only a draft angle has them. Its neutral face is `face`.
     var walls: [Wall]?
     var outward: Bool?
+    /// Only a rib has them: the open path drawn in the frame of `face`, the side of its thickness (1 left, -1 right,
+    /// nil centred) and whether it grows into the face. Without `second`, its height, it grows until it meets the body.
+    var path: UUID?
+    var side: Int?
+    var reversed: Bool?
 
     mutating func toggle(wall number: UInt32) {
         var list = walls ?? []
@@ -166,6 +173,7 @@ struct Detail: Codable, Equatable {
     }
 
     var scope: String {
+        if kind == .rib { return "Apoyo en cara \(face) · " + (second == nil ? "hasta el primer contacto" : "altura fija") }
         if kind == .draft { return "Cara neutra \(face) · \(walls?.count ?? 0) paredes" }
         if kind == .shell { return "Abertura en cara \(face)" }
         if edge != 0 { return "Arista \(edge)" }
@@ -427,7 +435,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 18 // Older builds cannot read a detail with two measures.
+    static let currentVersion = 19 // Older builds cannot read a detail with two measures.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -1322,6 +1330,17 @@ enum Kernel {
                             }
                             let faces = walls.map(\.face)
                             pointer = fx_draft_faces(base, detail.face, faces, faces.count, detail.outward == true ? -size : size, &error)
+                            if pointer == nil { throw StepStop(cause: .unsupported, message: failure(&error).localizedDescription) }
+                        case .rib:
+                            guard detail.face != 0, detail.edge == 0, let id = detail.path else {
+                                throw CADFailure.message("La nervadura necesita una cara de apoyo y un trazado.")
+                            }
+                            guard case .polygon(let path) = sketches[id], path.isPath else {
+                                throw StepStop(cause: .unsupported, message: "El trazado de la nervadura debe ser un camino abierto.")
+                            }
+                            pointer = PolygonSketch.withEngineLoops([path.points], [path.pathSplines]) {
+                                fx_rib(base, detail.face, $0, size, Int32(detail.side ?? 0), detail.reversed == true ? 1 : 0, detail.second ?? 0, &error)
+                            }
                             if pointer == nil { throw StepStop(cause: .unsupported, message: failure(&error).localizedDescription) }
                         case .shell: preconditionFailure("Handled above")
                         }

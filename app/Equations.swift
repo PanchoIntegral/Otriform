@@ -214,8 +214,8 @@ extension Operation {
         case .hole(let id, let plane, let u, let v, let d):
             result = try .hole(id, plane, field("u", u), field("v", v), field("diameter", d))
         case .detail(let id, var detail, let size):
-            let first = try detail.kind == .draft ? field("angle", size, .angle) : field("size", size)
-            if let other = detail.second { detail.second = try field("size2", other) }
+            let first = try detail.kind == .draft ? field("angle", size, .angle) : field(detail.kind == .rib ? "thickness" : "size", size)
+            if let other = detail.second { detail.second = try field(detail.kind == .rib ? "height" : "size2", other) }
             result = .detail(id, detail, first)
         case .mirror(let id, let plane, let d): result = try .mirror(id, plane, field("offset", d))
         case .press(let id, let face, let d, let ref): result = try .press(id, face, field("distance", d), ref)

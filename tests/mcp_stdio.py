@@ -63,7 +63,11 @@ try:
                     resultRef="c", name="Placa"),
                dict(type="create_box", name="Molde", resultRef="q", widthMm=60, lengthMm=40, heightMm=10),
                dict(type="draft_faces", target="q", neutralFaceNumber=5, faceNumbers=[1, 2, 3, 4], angleDegrees=3,
-                    inward=True, resultRef="d", name="Molde")]
+                    inward=True, resultRef="d", name="Molde"),
+               dict(type="create_box", name="Base", resultRef="b", widthMm=60, lengthMm=40, heightMm=5),
+               dict(type="create_path", name="Trazado", resultRef="t", plane="XY", pointsMm=[[-20, 0], [20, 0]], arcsDegrees=[0]),
+               dict(type="rib", target="b", tool="t", faceNumber=6, thicknessMm=2, side="center", reversed=False, heightMm=10,
+                    resultRef="r", name="Base")]
     for op in details:
         assert op.keys() == schema[op["type"]]["properties"].keys(), op
     assert set(schema["variable_fillet"]["required"]) == {"type", "target", "resultRef", "name", "edgeNumber", "startMm",
@@ -73,7 +77,7 @@ try:
     assert not proposal.get("isError"), proposal
     plan = json.loads(proposal["content"][0]["text"])
     volumes = sorted(item["volumeMm3"] for item in plan["measurements"])
-    assert abs(volumes[0] - 23479.5843) < 0.01 and abs(volumes[1] - 23960) < 0.01, plan
+    assert abs(volumes[0] - 12800) < 0.01 and abs(volumes[1] - 23479.5843) < 0.01 and abs(volumes[2] - 23960) < 0.01, plan
     result = call("tools/call", {"name": "discard_plan", "arguments": dict(documentId=document, planId=plan["planId"])}, 21)
     assert json.loads(result["content"][0]["text"])["status"] == "discarded", result
     request.update(baseRevision=-1, requestId="stale", operations=[

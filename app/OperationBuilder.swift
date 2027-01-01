@@ -191,7 +191,7 @@ private struct Reader {
             case .shell: try need(item.thicknessMm, "thicknessMm")
             case .fillet: try need(item.radiusMm, "radiusMm")
             case .chamfer: try need(item.distanceMm, "distanceMm")
-            case .variableFillet, .asymmetricChamfer, .draft: throw CADFailure.message("tipo de operación desconocido.")
+            case .variableFillet, .asymmetricChamfer, .draft, .rib: throw CADFailure.message("tipo de operación desconocido.")
             }
             operation = .detail(try target(), Detail(kind: kind, face: face, edge: edge), size)
         case "variable_fillet":
@@ -216,6 +216,17 @@ private struct Reader {
             detail.walls = numbers.sorted().map { Wall(face: $0) }
             detail.outward = try need(item.inward, "inward") ? nil : true
             operation = .detail(try target(), detail, try need(item.angleDegrees, "angleDegrees"))
+        case "rib":
+            var detail = Detail(kind: .rib, face: try need(item.faceNumber.flatMap { $0 > 0 ? $0 : nil }, "faceNumber"), edge: 0)
+            detail.path = try tool()
+            guard let side = ["left": 1, "center": 0, "right": -1][try need(item.side, "side")] else {
+                throw CADFailure.message("side debe ser left, center o right.")
+            }
+            detail.side = side == 0 ? nil : side
+            detail.reversed = try need(item.reversed, "reversed") ? true : nil
+            let height = try need(item.heightMm, "heightMm")
+            detail.second = height == 0 ? nil : height
+            operation = .detail(try target(), detail, try need(item.thicknessMm, "thicknessMm"))
         case "through_hole":
             operation = .hole(try target(), try drillPlane(), try need(item.xMm, "xMm"), try need(item.yMm, "yMm"),
                               try need(item.diameterMm, "diameterMm"))
@@ -389,7 +400,7 @@ extension Project {
             let i = try index(of: item.featureId, "featureId")
             let key: String
             if case .detail(_, let detail, _) = features[i].operation {
-                key = detail.kind == .draft ? "angle"
+                key = detail.kind == .draft ? "angle" : detail.kind == .rib ? item.parameter ?? ""
                     : item.parameter != nil && item.parameter == detail.kind.secondParameterName ? "size2" : "size"
             } else { key = item.parameter ?? "" }
             guard features[i].formulas?[key] == nil else {

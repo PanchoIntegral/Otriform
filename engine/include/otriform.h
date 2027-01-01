@@ -112,6 +112,11 @@ typedef struct { const FXPoint *points; size_t count; const FXSpline *splines; s
 int fx_regions(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, int *parents, FXError *error);
 // One region: loops[0] is the boundary and the other loops and the bores are its holes.
 // With count 0, bores[0] is the boundary. Side roles number the points of all loops in the order given;
+// A wall along an open path drawn in the frame of the planar face (fx_frame), joined to the body. side 1 puts the
+// thickness to the left of the path, -1 to the right and 0 centres it. It grows out of the face, or into it when
+// reversed. height 0 grows until the whole section meets the body.
+FXShape *fx_rib(const FXShape *base, uint32_t face, const FXLoop *path, double thickness, int side, int reversed,
+                double height, FXError *error);
 // bores keep their own hole roles.
 int fx_validate_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, FXError *error);
 FXShape *fx_extrude_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double height, FXError *error);

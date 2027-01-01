@@ -116,6 +116,84 @@ static void checkDraft() {
     refused(fx_draft_faces(holed.get(), floor, all.data(), all.size(), -70, &error), "draft: folded hole");
 }
 
+// A 60 x 40 x 5 base: a 40 long, 2 thick and 10 tall wall on top adds 800.
+static void checkRib() {
+    FXError error{};
+    const auto refused = [&](FXShape *shape, const char *what) { check(!own(shape) && error.message[0], what); };
+    auto base = own(fx_box(60, 40, 5, &error));
+    const uint32_t top = facing(base.get(), {0, 0, 1}).first;
+    FXFrame frame{};
+    check(fx_frame(base.get(), top, &frame, &error), "rib: frame");
+    // Path in the frame of the face, given by points of the world.
+    const auto at = [&](double x, double y) {
+        const double dx = x - frame.origin.x, dy = y - frame.origin.y;
+        return FXPoint{dx * frame.u.x + dy * frame.u.y, dx * frame.v.x + dy * frame.v.y, 0};
+    };
+    const auto rib = [&](const FXShape *body, uint32_t face, std::vector<FXPoint> points, double thickness, int side,
+                         int reversed, double height) {
+        const FXLoop path{points.data(), points.size(), nullptr, 0};
+        return fx_rib(body, face, &path, thickness, side, reversed, height, &error);
+    };
+    FXMeasure size{};
+    check(fx_measure(base.get(), &size, &error), "rib: base");
+    const double left = size.min[0], front = size.min[1];
+    const std::vector<FXPoint> line{at(left + 10, front + 20), at(left + 50, front + 20)};
+    for (auto [thickness, side, expected] : {std::tuple{2.0, 0, 12800.0}, {3.0, 0, 13200.0}, {2.0, 1, 12800.0}, {2.0, -1, 12800.0}}) {
+        auto made = own(rib(base.get(), top, line, thickness, side, 0, 10));
+        check(made && std::abs(volume(made) - expected) < 0.01, "rib: volume on the base");
+    }
+    // A second one across the first counts the crossing once.
+    auto first = own(rib(base.get(), top, line, 2, 0, 0, 10));
+    uint32_t again = 0;
+    {
+        FXMesh mesh{};
+        check(fx_mesh(first.get(), 0.02, &mesh, &error), "rib: mesh");
+        for (size_t i = 0; i < mesh.count; i += 3)
+            if (std::abs(mesh.vertices[i].z - size.max[2]) < 1e-4 && std::abs(mesh.vertices[i + 1].z - size.max[2]) < 1e-4
+                && std::abs(mesh.vertices[i + 2].z - size.max[2]) < 1e-4) again = mesh.vertices[i].face + 1;
+        fx_free_mesh(mesh);
+    }
+    check(fx_frame(first.get(), again, &frame, &error), "rib: frame again");
+    auto crossed = own(rib(first.get(), again, {at(left + 30, front + 5), at(left + 30, front + 35)}, 2, 0, 0, 10));
+    check(crossed && std::abs(volume(crossed) - (12800 + 30 * 2 * 10 - 2 * 2 * 10)) < 0.01, "rib: crossing ribs");
+    check(fx_frame(base.get(), top, &frame, &error), "rib: frame back");
+    refused(rib(base.get(), top, line, 2, 0, 0, 0), "rib: nothing above to stop it");
+    refused(rib(base.get(), top, line, 2, 0, 1, 3), "rib: inside the material");
+    refused(rib(base.get(), top, line, 2, 0, 1, 0), "rib: starts inside");
+    refused(rib(base.get(), top, {at(left + 70, front + 20), at(left + 90, front + 20)}, 2, 0, 0, 10), "rib: outside the part");
+    refused(rib(base.get(), top, {at(left + 10, front - 1), at(left + 50, front - 1)}, 2, 0, 0, 10), "rib: only an edge");
+    refused(rib(base.get(), top, {at(left + 10, front + 20)}, 2, 0, 0, 10), "rib: one point");
+    refused(rib(base.get(), top, {at(left + 10, front + 10), at(left + 40, front + 30), at(left + 40, front + 10), at(left + 10, front + 30)},
+                2, 0, 0, 10), "rib: crossing path");
+    refused(rib(base.get(), top, {at(left + 10, front + 20), at(left + 40, front + 20), at(left + 40, front + 21), at(left + 10, front + 21)},
+                6, 0, 0, 10), "rib: folds over itself");
+    for (double bad : {0.0, -1.0, 20000.0})
+        refused(rib(base.get(), top, line, bad, 0, 0, 10), "rib: bad thickness");
+    refused(rib(base.get(), 9, line, 2, 0, 0, 10), "rib: missing face");
+
+    // An open tray: a wall drawn on the rim grows down to the floor, and moves with it.
+    for (double depth : {8.0, 12.0}) {
+        auto block = own(fx_box(60, 40, depth + 2, &error));
+        auto tray = own(fx_shell(block.get(), facing(block.get(), {0, 0, 1}).first, 2, &error));
+        uint32_t lip = 0;
+        double highest = -1e9;
+        FXMesh mesh{};
+        check(fx_mesh(tray.get(), 0.02, &mesh, &error), "rib: mesh");
+        for (size_t i = 0; i < mesh.count; ++i) highest = std::max<double>(highest, mesh.vertices[i].z);
+        for (size_t i = 0; i < mesh.count; i += 3)
+            if (std::abs(mesh.vertices[i].z - highest) < 1e-4 && std::abs(mesh.vertices[i + 1].z - highest) < 1e-4
+                && std::abs(mesh.vertices[i + 2].z - highest) < 1e-4) lip = mesh.vertices[i].face + 1;
+        fx_free_mesh(mesh);
+        check(fx_frame(tray.get(), lip, &frame, &error), "rib: rim frame");
+        FXMeasure outer{};
+        check(fx_measure(tray.get(), &outer, &error), "rib: tray");
+        const double x = outer.min[0], middle = (outer.min[1] + outer.max[1]) / 2;
+        // From wall to wall, both ends inside them.
+        auto made = own(rib(tray.get(), lip, {at(x + 1, middle), at(x + 59, middle)}, 2, 0, 1, 0));
+        check(made && std::abs(volume(made) - (volume(tray) + 56 * 2 * depth)) < 0.01, "rib: down to the floor");
+    }
+}
+
 void checkDetails() {
     auto box = own(fx_box(60, 40, 10, &error));
     FXMeasure size{};
@@ -193,4 +271,5 @@ void checkDetails() {
     refused(fx_fillet_linear(rounded.get(), chain.number, chain.vertices[0], 1, 2, &error), "details: chain fillet");
     refused(fx_chamfer_distances(rounded.get(), chain.number, facing(rounded.get(), {0, 0, 1}).first, 1, 2, &error), "details: chain chamfer");
     checkDraft();
+    checkRib();
 }
