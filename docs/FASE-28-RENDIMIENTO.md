@@ -1,5 +1,9 @@
 # Fase 28 · Rendimiento
 
+## 28-E4, segunda validación (`d882804`)
+
+Umbrales de la 28.20 cumplidos sin cambiarlos (lista de regiones < 0,2 s y extrusión < 1 s con 64 puntos). Revolución cerrada de 64 puntos: 5,7 s de proceso completo y 1 068 840 vértices de malla; límite documentado. Un STEP con splines reimportado vuelve a mallarse con el mallador lento: hasta 26 s (QA F5). Marcos asíncronos: 0 fuera (app 122, helper 1012, pruebas 305).
+
 ## 28-E4 (`e68933e`)
 
 Apple M5, macOS 27.2, `-O`, una medición por fila.

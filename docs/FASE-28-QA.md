@@ -1,5 +1,52 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E4, segunda validación · `d882804`
+
+**Resultado: devuelta** por F4, F5 y F6. F1, F2 y F3 de la primera validación están corregidos y sus comprobaciones no cambiaron.
+
+Equipo: Apple M5, macOS 27.2.
+
+| Comando (sin F4 a F6) | Resultado |
+|---|---|
+| `cmake` + `ctest`, `swift build` del MCP | Aprobado |
+| `scripts/build-app.sh --test`, con y sin `OTRIFORM_TEST_CODEX=1` | Falla solo en `checkMetalSheet`: «La hoja de Metal se ve vacía» (**bloqueada**) |
+| Lo mismo con una copia de `tests/` sin esa llamada, con Codex | Aprobado completo, regresiones 28.05 a 28.20 (F1 a F3) incluidas |
+| `codesign --verify --deep --strict` | Aprobado |
+| `tests/async_frames.py` (app, helper, pruebas) | 0 fuera de marco |
+| Documentos anteriores (46) | Idénticos a `main` `6896666` (volumen a 6 decimales, vértices de malla y detenciones) |
+
+Las regresiones nuevas F4, F5 y F6 se comprobaron aparte, compilando `tests/SplineRegressionChecks.swift` con la app: las tres fallan. Con F6 la suite termina con fallo de segmentación y no llega a las pruebas posteriores de MCP.
+
+Corregido y verificado: 128 puntos (130 polos) se construyen; «Eliminar punto» se desactiva cuando dejaría el contorno sin área; revolución cerrada de 64 puntos en 5,4 a 5,7 s fuera del hilo principal, 1,07 millones de vértices (**límite documentado**, no fallo).
+
+### Fallos
+
+**F4 · Alta, introducido por `d882804`. La malla de los barridos con spline no corresponde al cuerpo.**
+1. Trayectoria de (0, 0) a (200, 0) en spline con 9 puntos a u = 20, 40 … 180 y v alternando −8 y 8.
+2. Barrido de radio 3. El cuerpo mide 7508 mm³ y su malla 6726 mm³ (10 % menos).
+
+En 55 barridos al azar: 55 con la malla entre 10 % y 38 % por debajo del cuerpo, varios además abiertos. Con el motor de `d1c304d`, 3 (abiertos o un 4 % por debajo). Afecta al visor y a lo que lee la malla (`isClosedMesh`, imprimibilidad). La exportación STL usa el mallador anterior. Extrusiones, revoluciones, huecos y booleanas con splines salieron cerradas.
+
+**F5 · Media, introducido por `d882804`. Un sólido con splines reimportado mide mal.**
+1. Rectángulo 300 × 100 con el lado inferior en spline de 64 puntos alternando v = −1 y −3; extruir 5.
+2. Exporta STEP e impórtalo: 151624 mm³ en lugar de 152971 (−0,9 %). En revoluciones onduladas, hasta +1,8 %, y el mallado tarda hasta 26 s.
+
+La marca `spline` del sólido no sobrevive a STEP ni a B-Rep, y los importados usan la integración por defecto. En `d1c304d` medían bien. Decidir cómo conservar esto sin cambiar los importados antiguos.
+
+**F6 · Alta, ya estaba en `d1c304d` (la primera validación no lo vio). Vaciar una extrusión de spline puede cerrar la app.**
+1. Extruye 8 mm la spline cerrada de 18 puntos de `tests/SplineRegressionChecks.swift`.
+2. Vaciado de 0,5 mm abriendo la cara 3 (una tapa). Fallo de segmentación en `BRepOffset_Tool::Inter3D`.
+
+La misma forma con lados rectos se vacía. Con las coordenadas redondeadas a 2 decimales no falla, y otras splines dan «No se pudo vaciar».
+
+### Observaciones
+
+- Dos redondeos de 808 casos dejan la malla abierta, igual que con el motor de `d1c304d`.
+
+### Omitido
+
+Interfaz a mano, teclado y VoiceOver; asistente con modelo real; STEP en una aplicación externa. **La entrega no puede cerrarse sin ellos.**
+
 ## 28-E4 · `e68933e`
 
 **Resultado: devuelta** por F1, F2 y F3. Regresiones en `tests/SplineRegressionChecks.swift`, al final de la suite (fallan las cinco comprobaciones).

@@ -1,4 +1,5 @@
 import Foundation
+import OtriformEngine
 import simd
 
 // QA of delivery 28-E4 (task 28.20). Lists every failure before throwing.
@@ -40,6 +41,51 @@ func checkSplineRegressions() throws {
     half.removeVertex(1)
     do { if !half.vertices.isEmpty { try half.validate() } }
     catch { failures.append("F3: eliminar un punto deja un boceto inválido: \(error.localizedDescription)") }
+
+    // F4: the mesh of a sweep along a spline is the body: closed and with its volume.
+    var course = PolygonSketch(openPath: true, vertices: [[0, 0], [200, 0]].map { SketchVertex(position: $0) })
+    try course.makeSpline(0, points: (1...9).map { SIMD2(Double($0) * 20, $0 % 2 == 0 ? 8 : -8) })
+    let path = Feature(operation: .polygon(course))
+    let tube = try Kernel.regenerate(Project(features: [path, Feature(operation: .sweep(path.id, 3))])).bodies[0]
+    let meshed = stride(from: 0, to: tube.vertices.count, by: 3).reduce(0.0) { sum, i in
+        let p = tube.vertices[i..<(i+3)].map { SIMD3(Double($0.x), Double($0.y), Double($0.z)) }
+        return sum + dot(p[0], cross(p[1], p[2])) / 6
+    }
+    if !tube.isClosedMesh() || abs(meshed - tube.volume) > 0.02 * tube.volume {
+        failures.append("F4: barrido con spline: malla cerrada \(tube.isClosedMesh()), volumen de la malla \(meshed) y del cuerpo \(tube.volume)")
+    }
+
+    // F5: a spline body exported to STEP and imported again measures the same.
+    let dense = try wavy(64)
+    let file = URL.temporaryDirectory.appending(path: "otriform-qa-\(UUID()).step")
+    defer { try? FileManager.default.removeItem(at: file) }
+    var error = FXError()
+    let written = PolygonSketch.withEngineLoops(dense.loops.map(\.points), dense.loops.map(\.splines)) { spans -> Double in
+        let shape = fx_extrude_region(0, spans, spans.count, [], 0, 5, &error)
+        defer { fx_free_shape(shape) }
+        var size = FXMeasure()
+        guard fx_measure(shape, &size, &error) != 0, fx_export(shape, file.path, 0, 0.05, &error) != 0 else { return 0 }
+        return size.volume
+    }
+    let back = Feature(operation: .imported(try Kernel.importSTEP(Data(contentsOf: file))))
+    let imported = try Kernel.regenerate(Project(features: [back])).bodies[0].volume
+    if written <= 0 || abs(imported - written) > 1e-4 * written {
+        failures.append("F5: el STEP de un sólido con splines mide \(written) mm³ y reimportado \(imported)")
+    }
+
+    // F6: hollowing a spline body succeeds or is refused, it does not end the process. Last, because today it does.
+    FileHandle.standardError.write(Data((failures.joined(separator: "\n") + "\nQA 28.20 F6: vaciando una extrusión de spline cerrada...\n").utf8))
+    var blob = PolygonSketch()
+    try blob.addSpline([[92.2776821857669, 0], [87.21177660190035, 9.904276704593233], [83.52884334108681, 19.743043769533948],
+                        [75.7719659467949, 27.317846355094918], [65.39132448847228, 30.575720555132605], [55.20033555003439, 27.22024973535542],
+                        [45.46667162911459, 25.172463141455754], [37.36902852905542, 18.989639814453152], [29.53964007179394, 11.086664338902008],
+                        [27.238025951347716, 4.012184665243067e-15], [34.195958373062396, -9.391903075971314], [37.44591710952507, -18.925122634939317],
+                        [43.794464528649264, -28.068810800239095], [54.87908250777719, -29.042166273405535], [65.70031655057505, -32.32810161934234],
+                        [73.66272079997236, -23.664526595180213], [82.44441337466813, -18.833098984674447], [86.9649830579481, -9.814451200585573]], closed: true)
+    let cup = Feature(operation: .polygon(blob)), block = Feature(operation: .extrude(cup.id, 8))
+    let solid = try Kernel.regenerate(Project(features: [cup, block])).project
+    let hollow = Feature(operation: .detail(block.id, Detail(kind: .shell, face: 3, edge: 0), 0.5))
+    _ = try Kernel.regenerate(Project(features: solid.features + [hollow]))
 
     if !failures.isEmpty { throw CADFailure.message("QA 28.20:\n" + failures.joined(separator: "\n")) }
     print("QA 28.20 regressions passed.")
