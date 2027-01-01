@@ -714,6 +714,7 @@ struct WorkspaceChecks {
         checkSplines()
         checkPath3D()
         try await checkPath3DDocuments()
+        try checkPath3DEditor()
         try checkSplineDocuments()
         try await checkSplineContext()
         try checkSplineEditor()
