@@ -57,7 +57,7 @@ func checkPath3DDocuments() async throws {
     let names = try faceNames(project, of: tube.id)
     try expect(names.count == 4, "\(names.map(\.key))")
     let saved = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
-    try expect(saved.schemaVersion == 16 && path(saved) == path(project))
+    try expect(saved.schemaVersion == Project.currentVersion && path(saved) == path(project))
     let again = try Kernel.regenerate(saved)
     try expect(abs(again.bodies[0].volume - result.bodies[0].volume) < 1e-6 && faceNames(again.project, of: tube.id) == names)
     // With splines it is marked: no hollowing.

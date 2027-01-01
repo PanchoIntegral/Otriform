@@ -58,6 +58,20 @@ try:
     assert json.loads(result["content"][0]["text"])["status"] == "discarded", result
     summary = call("tools/call", {"name": "get_document_summary", "arguments": {}}, 7)
     assert json.loads(summary["content"][0]["text"])["revision"] == 0, summary
+    details = [dict(type="create_box", name="Placa", resultRef="p", widthMm=60, lengthMm=40, heightMm=10),
+               dict(type="asymmetric_chamfer", target="p", edgeNumber=1, faceNumber=1, distanceMm=2, distance2Mm=4,
+                    resultRef="c", name="Placa")]
+    for op in details:
+        assert op.keys() == schema[op["type"]]["properties"].keys(), op
+    assert set(schema["variable_fillet"]["required"]) == {"type", "target", "resultRef", "name", "edgeNumber", "startMm",
+                                                          "radiusMm", "endRadiusMm"} - {"resultRef"}, schema["variable_fillet"]
+    request.update(requestId=f"details-{os.getpid()}", operations=details)
+    proposal = call("tools/call", {"name": "propose_design", "arguments": request}, 20)
+    assert not proposal.get("isError"), proposal
+    plan = json.loads(proposal["content"][0]["text"])
+    assert abs(plan["measurements"][0]["volumeMm3"] - 23960) < 0.01, plan
+    result = call("tools/call", {"name": "discard_plan", "arguments": dict(documentId=document, planId=plan["planId"])}, 21)
+    assert json.loads(result["content"][0]["text"])["status"] == "discarded", result
     request.update(baseRevision=-1, requestId="stale", operations=[
         dict(type="press_face", target=document, faceNumber=6, distanceMm=1, name="Cara")])
     stale = call("tools/call", {"name": "propose_design", "arguments": request}, 8)

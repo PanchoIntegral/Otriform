@@ -112,7 +112,7 @@ func checkRegions() throws {
     let low = Feature(operation: .polygon(guided))
     let lofted = try run([low, Feature(operation: .polygon(PolygonSketch.regular(4, radius: 5))),
                           Feature(operation: .box(1, 1, 1))])
-    precondition(lofted.0.schemaVersion == 16)
+    precondition(lofted.0.schemaVersion == Project.currentVersion)
     let value3 = try run([low, Feature(operation: .polygon(guided)), Feature(operation: .box(1, 1, 1))])
     precondition(close(value3.1[0].volume, 1))
     var high = guided

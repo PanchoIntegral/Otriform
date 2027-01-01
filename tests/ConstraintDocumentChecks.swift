@@ -116,7 +116,7 @@ func checkConstraintDocuments() async throws {
     }
     // The model may write the id of a dimension in lowercase.
     let linked = try apply(["type": "set_formula", "target": step, "parameter": key.lowercased(), "expression": "40"])
-    precondition(linked.features[0].formulas == [key: "40"] && linked.schemaVersion == 16)
+    precondition(linked.features[0].formulas == [key: "40"] && linked.schemaVersion == Project.currentVersion)
     var twins = sketch
     twins.openings = [[20, 10, 3], [20, 10, 3]]
     let survivor = twins.openingIDs![1]

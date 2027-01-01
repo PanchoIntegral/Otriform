@@ -59,7 +59,7 @@ func checkSplineDocuments() throws {
     project = result.project
 
     let saved = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
-    try expect(saved.schemaVersion == 16 && profile(saved) == profile(project) && profile(saved).constraints == square.constraints)
+    try expect(saved.schemaVersion == Project.currentVersion && profile(saved) == profile(project) && profile(saved).constraints == square.constraints)
     let joint = (profile(saved).evaluate(side: 0, at: 1), profile(saved).evaluate(side: 1, at: 0))
     try expect(length(joint.0.position - joint.1.position) < 1e-9 && length(joint.0.tangent - joint.1.tangent) < 1e-6)
 
