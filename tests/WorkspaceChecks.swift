@@ -631,7 +631,7 @@ struct WorkspaceChecks {
     @MainActor
     static func runChecks() async throws {
         if CommandLine.arguments.dropFirst().first == "--metal-sheet" {
-            _ = 0
+            try await checkMetalSheet()
             return
         }
         if try answeredAnew() { return }
@@ -1388,7 +1388,7 @@ struct WorkspaceChecks {
             }
         }
         window.close()
-        _ = 0
+        try await checkMetalSheet()
         print("Open NURBS surface: flat and raised nets, release, rejection, sheet and two-sided drawing passed.")
     }
 
