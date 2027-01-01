@@ -19,7 +19,7 @@ func checkSketchPanel() throws {
         (.tangent, [circle(0), side(0)]), (.equal, [circle(0), circle(1)]), (.concentric, [circle(0), side(1)]),
         (.symmetric, [side(0), point(p[2]), point(p[3])]), (.distance, [point(p[1]), point(p[0])]),
         (.angle, [side(0), side(3)]), (.radius, [side(1)]), (.diameter, [circle(1)]),
-        (.fixed, [point(h[1])]), (.rigid, [side(2)])
+        (.fixed, [point(h[1])]), (.rigid, [side(2)]), (.smooth, [side(2), side(3)]), (.curvature, [side(3), side(0)])
     ]
     precondition(Set(choices.map(\.0)) == Set(SketchConstraint.Kind.allCases))
     for (kind, picks) in choices {

@@ -58,6 +58,8 @@ struct SketchConstraint: Codable, Equatable, Identifiable {
     enum Kind: String, Codable, CaseIterable {
         case coincident, horizontal, vertical, parallel, perpendicular, tangent, equal, concentric, symmetric
         case distance, angle, radius, diameter, fixed, rigid
+        /// G1 and G2 where one side ends and the next one begins; `refs[0]` ends there when both orders fit.
+        case smooth, curvature
     }
     var id = UUID()
     var kind: Kind
@@ -71,6 +73,8 @@ struct SketchRegion {
     let id: UUID
     let loops: [[FXPoint]]
     let vertexIDs: [UUID?]
+    /// Of each loop in `loops`.
+    let splines: [[SplineSide]]
     let bores: [FXBore]
     let boreIDs: [UUID]
 }
@@ -183,10 +187,10 @@ struct PolygonSketch: Codable, Equatable {
     }
 
     /// The closed contours that make solids, the main one first. A path has none.
-    var loops: [(id: UUID, points: [FXPoint], vertexIDs: [UUID?])] {
+    var loops: [(id: UUID, points: [FXPoint], vertexIDs: [UUID?], splines: [SplineSide])] {
         guard !isPath else { return [] }
         return contourRanges.filter { vertices[$0.lowerBound].construction != true }.map { r in
-            (contourID(r.lowerBound), vertices[r].map(Self.enginePoint), vertices[r].map(\.id))
+            (contourID(r.lowerBound), vertices[r].map(Self.enginePoint), vertices[r].map(\.id), splines(in: r))
         }
     }
 
@@ -216,6 +220,7 @@ struct PolygonSketch: Codable, Equatable {
             throw CADFailure.message("Una región circular solo admite huecos circulares.")
         }
         return SketchRegion(id: id, loops: outer.map(\.points), vertexIDs: outer.flatMap(\.vertexIDs),
+                            splines: outer.map(\.splines),
                             bores: round.map { bores[$0] }, boreIDs: round.map { boreIDs[$0] })
     }
 
@@ -244,15 +249,22 @@ struct PolygonSketch: Codable, Equatable {
 
     private func isOpen(_ i: Int) -> Bool { vertices[i].construction == true || isPath && vertices[i].contour == nil }
 
-    /// Whether a side begins at vertex `i`. Construction contours and paths are open, and so is a contour of two points.
+    /// Whether a side begins at vertex `i`. Construction contours and paths are open, and so is a contour of one or two
+    /// points without a spline.
     func hasSide(_ i: Int) -> Bool {
         let r = contourRange(i)
-        return i+1 < r.upperBound || !isOpen(i) && r.count >= 3
+        return i+1 < r.upperBound || !isOpen(i) && (r.count >= 3 || r.contains { vertices[$0].spline != nil })
     }
 
     func previous(_ i: Int) -> Int {
         let r = contourRange(i)
         return i > r.lowerBound ? i-1 : r.upperBound-1
+    }
+
+    /// Whether the first `count` vertices of `r` enclose something: three, or fewer with a spline.
+    private func encloses(_ r: Range<Int>, count: Int) -> Bool {
+        let splines = vertices[r.prefix(count)].compactMap(\.spline)
+        return count >= 3 || count == 2 && !splines.isEmpty || count == 1 && splines.first.map { $0.points.count >= 2 } == true
     }
 
     private mutating func insert(_ vertex: SketchVertex, at i: Int) {
@@ -331,7 +343,8 @@ struct PolygonSketch: Codable, Equatable {
             guard !(isPath && vertices[first].contour == nil) else {
                 throw CADFailure.message("La trayectoria no puede ser geometría auxiliar.")
             }
-            if r.count >= 3 {
+            let closing = !isOpen(first) && hasSide(last)
+            if closing {
                 try requireRoom(vertices: 1)
                 // The first point loses the side before it.
                 if vertices[first].rule == .tangent { vertices[first].rule = .free }
@@ -343,7 +356,7 @@ struct PolygonSketch: Codable, Equatable {
             }
             // The auxiliary contour keeps its name; the next main one gets another.
             if vertices[first].contour == nil { mainName = UUID() }
-            for i in first..<(first + r.count + (r.count >= 3 ? 1 : 0)) {
+            for i in first..<(first + r.count + (closing ? 1 : 0)) {
                 vertices[i].contour = id
                 vertices[i].construction = true
             }
@@ -351,7 +364,7 @@ struct PolygonSketch: Codable, Equatable {
             pruneConstraints()
         } else {
             let closed = r.count > 1 && length(vertices[last].position - vertices[first].position) < 0.001
-            guard r.count - (closed ? 1 : 0) >= 3 else { throw CADFailure.message("Un contorno normal necesita 3 puntos.") }
+            guard closed ? encloses(r, count: r.count-1) : r.count >= 3 else { throw CADFailure.message("Un contorno normal necesita 3 puntos.") }
             var end = r.upperBound
             for i in r { vertices[i].construction = nil } // Closed before repairing: the closing side exists again.
             if closed {
@@ -428,9 +441,18 @@ struct PolygonSketch: Codable, Equatable {
                 vertices[i].construction = old.vertices[i].construction
             }
         }
-        // The end of an open contour has no direction to compare.
+        // A rewrite cannot express a spline: a side that keeps both ends keeps it.
+        var splines = old.vertices.indices.filter { old.vertices[$0].spline != nil }
+        for i in vertices.indices where vertices[i].spline == nil && (vertices[i].arcDegrees ?? 0) == 0 {
+            guard let k = splines.firstIndex(where: { j in
+                old.vertices[j].position == vertices[i].position && old.vertices[old.next(j)].position == vertices[next(i)].position
+            }) else { continue }
+            vertices[i].spline = old.vertices[splines.remove(at: k)].spline
+        }
+        // The end of an open contour has no direction to compare, and neither has a spline back to its start.
         func aligned(_ i: Int, _ j: Int) -> Bool {
             guard hasSide(i) && old.hasSide(j) else { return hasSide(i) == old.hasSide(j) }
+            if length(vector(i)) == 0 && length(old.vector(j)) == 0 { return true }
             return dot(normalize(vector(i)), normalize(old.vector(j))) > 0.7
         }
         var free = Set(old.vertices.indices), found: [Int: Int] = [:]
@@ -485,7 +507,7 @@ struct PolygonSketch: Codable, Equatable {
         }
         let previous = previous(i)
         let ref = rule == .tangent ? previous : (vertices[i].reference ?? previous)
-        guard vertices.indices.contains(ref), ref != i, hasSide(ref), length(vector(ref)) >= 0.001,
+        guard vertices.indices.contains(ref), ref != i, hasSide(ref), vertices[ref].spline == nil, vertices[i].spline == nil, length(vector(ref)) >= 0.001,
               length(vector(i)) >= 0.001 else { throw CADFailure.message("Selecciona un segmento de referencia válido.") }
         if rule == .equal { return normalize(vector(i)) * length(vector(ref)) }
         let direction = normalize(vector(ref))
@@ -506,6 +528,7 @@ struct PolygonSketch: Codable, Equatable {
         let prev = previous(i)
         guard hasSide(prev), hasSide(i), vertices.count < 128, distance >= 0.001, distance+0.001 < min(length(vector(prev)),length(vector(i))),
               vertices[prev].arcDegrees == nil, vertices[i].arcDegrees == nil,
+              vertices[prev].spline == nil, vertices[i].spline == nil,
               vertices[prev].rule != .rigid, vertices[i].rule != .rigid, vertices[i].fixed != true,
               vertices[prev].lockedLength == nil, vertices[i].lockedLength == nil else {
             throw CADFailure.message("Libera el punto y las dos rectas. Usa una distancia menor que ambos lados.")
@@ -524,7 +547,7 @@ struct PolygonSketch: Codable, Equatable {
         try requireUnlinked([i])
         let prev = previous(i)
         let j = next(i)
-        guard contourRange(i).count > 3, [prev,i,j].allSatisfy({ hasSide($0) && vertices[$0].arcDegrees == nil && vertices[$0].rule != .rigid && vertices[$0].lockedLength == nil && vertices[$0].fixed != true }),
+        guard contourRange(i).count > 3, [prev,i,j].allSatisfy({ hasSide($0) && vertices[$0].arcDegrees == nil && vertices[$0].spline == nil && vertices[$0].rule != .rigid && vertices[$0].lockedLength == nil && vertices[$0].fixed != true }),
               !vertices.contains(where: { $0.reference == i }) else {
             throw CADFailure.message("Elige una recta sin referencias entre otras dos rectas libres.")
         }
@@ -545,6 +568,7 @@ struct PolygonSketch: Codable, Equatable {
         repairReferences(afterRemoving: i)
     }
 
+    private static let curved = CADFailure.message("Una spline no admite reglas ni medidas de segmento.")
     private static let linked = CADFailure.message("La geometría proyectada es de solo lectura. Desvincúlala para editarla.")
 
     private func requireUnlinked(_ points: [Int]) throws {
@@ -591,6 +615,7 @@ struct PolygonSketch: Codable, Equatable {
             vertices[last].reference = nil
             vertices[last].rule = .free
             vertices[last].arcDegrees = nil
+            vertices[last].spline = nil
             if !isOpen(last), let id = vertices[last].id { lost = [id] }
         }
         let same = r.map { vertices[$0.lowerBound] }
@@ -598,11 +623,18 @@ struct PolygonSketch: Codable, Equatable {
         pruneConstraints(lostSides: lost)
     }
 
-    /// The side before the point merges with the removed one: neither keeps its rules.
+    /// The side before the point merges with the removed one: neither keeps its rules. If either is a spline the merged
+    /// side is one, with the points of both.
     mutating func removeVertex(_ i: Int) {
         guard !isProjected(vertex: i) else { return }
         let previous = previous(i)
         let merged = vertices[previous].id
+        var spline: SketchSpline?
+        if previous != i && hasSide(previous) && hasSide(i), let first = vertices[previous].spline ?? vertices[i].spline {
+            spline = SketchSpline(interpolated: first.interpolated,
+                                  points: (vertices[previous].spline?.points ?? []) + (vertices[i].spline?.points ?? []))
+        }
+        vertices[previous].spline = spline
         vertices[previous].lockedLength = nil
         vertices[previous].reference = nil
         vertices[previous].rule = .free
@@ -644,15 +676,16 @@ struct PolygonSketch: Codable, Equatable {
                   bores.isEmpty, support == nil else {
                 throw CADFailure.message("La trayectoria requiere de 2 a 128 puntos en un plano principal sin huecos.")
             }
-        } else if vertices.count > 128 || normal.isEmpty && bores.isEmpty || normal.contains(where: { $0.count < 3 }) {
+        } else if vertices.count > 128 || normal.isEmpty && bores.isEmpty || normal.contains(where: { !encloses($0, count: $0.count) }) {
             throw CADFailure.message("El perfil necesita entre 3 y 128 vértices.")
         }
         for r in ranges where isOpen(r.lowerBound) {
             let end = vertices[r.upperBound-1]
-            guard end.rule == .free, end.arcDegrees == nil, end.lockedLength == nil else {
+            guard end.rule == .free, end.arcDegrees == nil, end.spline == nil, end.lockedLength == nil else {
                 throw CADFailure.message("El último punto de un recorrido abierto no tiene segmento.")
             }
         }
+        try checkSplines()
         try checkConstraintsHold()
         for i in vertices.indices where hasSide(i) {
             if let angle = vertices[i].arcDegrees, !(-180...180).contains(angle) {
@@ -678,7 +711,7 @@ struct PolygonSketch: Codable, Equatable {
                   constraints?.contains(where: { $0.kind == .fixed && $0.refs.first == vertices[i].id }) != true else {
                 throw CADFailure.message("P\(i+1) está fijo. Libéralo para moverlo.")
             }
-            try resolve(drag: (i, point))
+            try resolve(drag: (2*i, point))
             return
         }
         var result = vertices
@@ -707,6 +740,7 @@ struct PolygonSketch: Codable, Equatable {
 
     mutating func orient(_ i: Int, degrees: Double) throws {
         try requireUnlinked([i])
+        guard vertices[i].spline == nil else { throw Self.curved }
         guard degrees.isFinite else { throw CADFailure.message("Ángulo no válido.") }
         let angle = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
         let target = vertices[i].position + SIMD2(cos(angle),sin(angle)) * length(vector(i))
@@ -719,6 +753,7 @@ struct PolygonSketch: Codable, Equatable {
 
     mutating func setSegment(_ i: Int, rule: SegmentRule, length mm: Double) throws {
         try requireUnlinked([i])
+        guard vertices[i].spline == nil else { throw Self.curved }
         guard mm.isFinite, (0.001...30000).contains(mm) else { throw CADFailure.message("Longitud no válida.") }
         let d = vector(i)
         guard length(d) > 0 else { throw CADFailure.message("Separa los vértices coincidentes.") }
@@ -735,7 +770,7 @@ struct PolygonSketch: Codable, Equatable {
         }
         if rule.usesReference {
             if vertices[i].reference == nil {
-                let sides = contourRange(i).filter(hasSide)
+                let sides = contourRange(i).filter { hasSide($0) && vertices[$0].spline == nil }
                 guard sides.count > 1, let at = sides.firstIndex(of: i) else { throw CADFailure.message("Añade otro segmento como referencia.") }
                 vertices[i].reference = sides[(at + sides.count - (rule == .parallel && sides.count > 3 ? 2 : 1)) % sides.count]
             }
@@ -754,14 +789,8 @@ extension PolygonSketch {
     func regionParents() throws -> [Int] {
         let list = loops, holes = bores
         var parents = [Int32](repeating: -1, count: list.count + holes.count), error = FXError()
-        let points = list.flatMap(\.points)
-        let ok = points.withUnsafeBufferPointer { buffer in
-            var start = 0
-            let spans = list.map { loop in
-                defer { start += loop.points.count }
-                return FXLoop(points: buffer.baseAddress! + start, count: loop.points.count, splines: nil, splineCount: 0)
-            }
-            return fx_regions(plane.rawValue, spans, spans.count, holes, holes.count, &parents, &error)
+        let ok = Self.withEngineLoops(list.map(\.points), list.map(\.splines)) { spans in
+            fx_regions(plane.rawValue, spans, spans.count, holes, holes.count, &parents, &error)
         }
         guard ok != 0 else { throw Kernel.failure(&error) }
         return parents.map(Int.init)

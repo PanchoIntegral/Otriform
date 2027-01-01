@@ -107,6 +107,7 @@ extension PolygonSketch {
         case .radius, .diameter: shape == [.segment] || shape == [.circle]
         case .fixed: shape == [.point] || shape == [.circle]
         case .rigid: shape == [.segment]
+        case .smooth, .curvature: shape == [.segment, .segment] || shape == [.segment] && index(sorted[0].id).map { next($0) == $0 } == true
         }
         guard fits else { return nil }
         // What is linked does not move anyway.
@@ -115,6 +116,13 @@ extension PolygonSketch {
         if kind == .symmetric, let i = index(sorted[2].id),
            !Set([vertices[i], vertices[next(i)]].compactMap(\.id)).isDisjoint(with: [sorted[0].id, sorted[1].id]) { return nil }
         var result = SketchConstraint(kind: kind, refs: sorted.map(\.id))
+        if kind == .smooth || kind == .curvature {
+            if result.refs.count == 1 { result.refs += result.refs }
+            var trial = self
+            trial.constraints = [result]
+            trial.pruneConstraints() // Only the solver knows which sides are consecutive.
+            guard trial.constraints != nil else { return nil }
+        }
         switch kind {
         case .distance:
             guard let a = position(result.refs[0]), let b = position(result.refs[1]) else { return nil }
@@ -262,6 +270,7 @@ struct ConstraintPanel: View {
         case .radius, .diameter: "círculo o arco"
         case .fixed: "punto o círculo"
         case .rigid: "segmento"
+        case .smooth, .curvature: "2 lados consecutivos"
         }
     }
 

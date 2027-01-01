@@ -169,7 +169,8 @@ extension PolygonSketch {
         let corners = vertices.compactMap(\.id), holes = openingIDs ?? []
         let circles = Set(holes), points = circles.union(corners)
         guard points.count == corners.count + holes.count else { throw CADFailure.message("El boceto repite identificadores.") }
-        let sides = Set(vertices.indices.filter(hasSide).compactMap { vertices[$0].id })
+        let curves = Set(vertices.indices.filter(hasSide).compactMap { vertices[$0].id })
+        let sides = curves.subtracting(vertices.filter { $0.spline != nil }.compactMap(\.id))
         let arcs = Set(vertices.filter { ($0.arcDegrees ?? 0) != 0 }.compactMap(\.id)).intersection(sides)
         let round = circles.union(arcs)
         var names = Set<UUID>()
@@ -192,9 +193,11 @@ extension PolygonSketch {
             case .diameter: (found, range) = (takes(round), 0.002...20000)
             case .fixed: found = takes(points)
             case .rigid: found = takes(sides)
+            case .smooth, .curvature: found = takes(curves, curves) // The solver checks that they are consecutive.
             }
             // The axis of a symmetry may start at one of its points.
-            let distinct = constraint.kind == .symmetric ? Array(refs.prefix(2)) : refs
+            let continuity = constraint.kind == .smooth || constraint.kind == .curvature
+            let distinct = constraint.kind == .symmetric ? Array(refs.prefix(2)) : continuity ? [] : refs
             guard found, Set(distinct).count == distinct.count else {
                 throw CADFailure.message("La restricción «\(constraint.kind.rawValue)» usa referencias que no existen o no le sirven.")
             }

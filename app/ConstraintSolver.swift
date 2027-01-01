@@ -50,6 +50,8 @@ extension SketchConstraint.Kind {
         case .diameter: "Diámetro"
         case .fixed: "Punto fijo"
         case .rigid: "Rigidez"
+        case .smooth: "Continuidad tangente (G1)"
+        case .curvature: "Continuidad de curvatura (G2)"
         }
     }
 }
@@ -71,8 +73,8 @@ private func turn(_ a: SIMD2<Double>, _ b: SIMD2<Double>, _ angle: Double) -> Do
     return atan2(cross2(t,v),dot(t,v))
 }
 
-// Variables: u, v of every vertex and then u, v, radius of every opening, centered and scaled to
-// unit size, so the tolerances do not depend on the sketch.
+// Variables: u, v of every vertex, then u, v, radius of every opening and then u, v of every spline point,
+// centered and scaled to unit size, so the tolerances do not depend on the sketch.
 private struct System {
     var center = SIMD2<Double>.zero
     var scale = 1.0
@@ -89,6 +91,30 @@ extension PolygonSketch {
         openingIDs?.firstIndex(of: id).flatMap { $0 < openings.count ? $0 : nil }
     }
 
+    /// Where the spline points of side `i` begin among the variables.
+    func splineVariable(_ i: Int) -> Int {
+        2*vertices.count + 3*openings.count + 2*vertices[..<i].reduce(0) { $0 + ($1.spline?.points.count ?? 0) }
+    }
+
+    /// Travel direction and signed curvature where side `i` begins or ends.
+    private func sideEnd(_ i: Int, atEnd: Bool) -> (variables: [Int], value: ([Double]) -> (direction: SIMD2<Double>, curvature: Double)) {
+        let a = 2*i, b = 2*next(i)
+        if let spline = vertices[i].spline {
+            let first = splineVariable(i)
+            let through = [a] + spline.points.indices.map { first + 2*$0 } + [b]
+            return (through.flatMap { [$0,$0+1] }, { q in
+                let curve = SplineCurve(through.map { point(q,$0) }, interpolated: spline.interpolated)
+                let value = curve.evaluate(atEnd ? 1 : 0)
+                return (value.first, SplineCurve.curvature(value.first, value.second))
+            })
+        }
+        let sweep = arc(i), angle = atEnd ? sweep/2 : -sweep/2
+        return ([a,a+1,b,b+1], { q in
+            let v = point(q,b) - point(q,a)
+            return (SIMD2(v.x*cos(angle)-v.y*sin(angle), v.x*sin(angle)+v.y*cos(angle)), 2*sin(sweep/2) / max(length(v), 1e-12))
+        })
+    }
+
     /// Throws if the constraint names something that does not exist or cannot take that rule.
     private func rows(for c: SketchConstraint, in s: System) throws -> [Row] {
         let invalid = CADFailure.message("\(c.kind.title): la restricción apunta a una geometría que no existe o no es válida.")
@@ -98,7 +124,9 @@ extension PolygonSketch {
         default: 2
         }
         // The axis of a symmetry may start at one of its points.
-        let distinct = c.kind == .symmetric ? Array(c.refs.prefix(2)) : c.refs
+        // Continuity of a spline with itself, where it returns to its only vertex, names that side twice.
+        let continuity = c.kind == .smooth || c.kind == .curvature
+        let distinct = c.kind == .symmetric ? Array(c.refs.prefix(2)) : continuity ? [] : c.refs
         guard c.refs.count == count, Set(distinct).count == distinct.count else { throw invalid }
         let base = 2*vertices.count, start = s.start, value = c.value ?? 0
         func make(_ variables: [Int], _ residual: @escaping ([Double]) -> Double) -> Row {
@@ -111,7 +139,8 @@ extension PolygonSketch {
             throw invalid
         }
         func side(_ k: Int) throws -> (index: Int, variables: [Int], vector: ([Double]) -> SIMD2<Double>) {
-            guard let i = vertex(c.refs[k]), hasSide(i) else { throw invalid }
+            // Only continuity takes a spline: the chord of one says nothing about the curve.
+            guard let i = vertex(c.refs[k]), hasSide(i), vertices[i].spline == nil else { throw invalid }
             let a = 2*i, b = 2*next(i)
             return (i, [a,a+1,b,b+1], { point($0,b)-point($0,a) })
         }
@@ -202,6 +231,21 @@ extension PolygonSketch {
         case .rigid:
             let a = try side(0), d = a.vector(start)
             return [0,1].map { k in make(a.variables) { a.vector($0)[k]-d[k] } }
+        case .smooth, .curvature:
+            guard let i = vertex(c.refs[0]), let j = vertex(c.refs[1]), hasSide(i), hasSide(j) else { throw invalid }
+            guard next(i) == j || next(j) == i else {
+                throw CADFailure.message("\(c.kind.title): requiere dos lados consecutivos.")
+            }
+            let (from, to) = next(i) == j ? (i,j) : (j,i)
+            let a = sideEnd(from, atEnd: true), b = sideEnd(to, atEnd: false)
+            let direction = make(a.variables+b.variables) { turn(a.value($0).direction, b.value($0).direction, 0) }
+            guard c.kind == .curvature else { return [direction] }
+            // A straight side and an arc keep their curvature whatever moves: they never meet in G2.
+            if vertices[from].spline == nil && vertices[to].spline == nil && (abs(arc(from)) > 1e-10) != (abs(arc(to)) > 1e-10) {
+                throw CADFailure.message("\(c.kind.title): una recta y un arco no pueden tener la misma curvatura.")
+            }
+            // The arctangent keeps tight bends from outweighing every other rule.
+            return [direction, make(a.variables+b.variables) { atan(a.value($0).curvature) - atan(b.value($0).curvature) }]
         }
     }
 
@@ -218,7 +262,8 @@ extension PolygonSketch {
         }
         var s = System()
         let holes = openings, list = constraints ?? []
-        let centers = vertices.map(\.position) + holes.map { SIMD2($0.x,$0.y) }
+        let splinePoints = vertices.flatMap { $0.spline?.points ?? [] }
+        let centers: [SIMD2<Double>] = vertices.map(\.position) + holes.map { SIMD2($0.x,$0.y) } + splinePoints
         if !centers.isEmpty { s.center = centers.reduce(.zero,+) / Double(centers.count) }
         var sizes = centers.map { length($0-s.center) } + holes.map(\.z) + vertices.compactMap(\.lockedLength)
         for c in list {
@@ -236,8 +281,10 @@ extension PolygonSketch {
             }
         }
         if let size = sizes.max(), size > 0 { s.scale = size }
-        s.start = vertices.flatMap { [($0.position.x-s.center.x)/s.scale, ($0.position.y-s.center.y)/s.scale] }
-            + holes.flatMap { [($0.x-s.center.x)/s.scale, ($0.y-s.center.y)/s.scale, $0.z/s.scale] }
+        func scaled(_ p: SIMD2<Double>) -> [Double] { [(p.x-s.center.x)/s.scale, (p.y-s.center.y)/s.scale] }
+        s.start = vertices.flatMap { scaled($0.position) }
+        s.start += holes.flatMap { scaled(SIMD2($0.x,$0.y)) + [$0.z/s.scale] }
+        s.start += splinePoints.flatMap(scaled)
         let start = s.start
         for i in vertices.indices where vertices[i].fixed == true {
             for k in [2*i,2*i+1] { s.rows.append(Row(variables: [k]) { $0[k]-start[k] }) }
@@ -442,7 +489,7 @@ extension PolygonSketch {
     }
 
     // Only for checking names: the values do not matter, the count of variables does.
-    private var unscaled: [Double] { [Double](repeating: 0,count: 2*vertices.count + 3*openings.count) }
+    private var unscaled: [Double] { [Double](repeating: 0,count: splineVariable(vertices.count)) }
 
     /// Drops the constraints whose geometry is gone. `points` are vertices that stopped being the same point,
     /// and `sides` the ones whose side stopped being the same side.
@@ -473,22 +520,23 @@ extension PolygonSketch {
     // Iterate on a copy. A conflicting cycle must not leave a half-adjusted profile.
     mutating func solveRelations() throws { try resolve() }
 
-    /// `drag` asks a vertex to go to a position: a temporary goal that yields to every rule.
-    mutating func resolve(drag: (vertex: Int, to: SIMD2<Double>)? = nil) throws {
+    /// `drag` asks a point, given by its first variable (`2*vertex` or a spline point), to go to a position: a temporary
+    /// goal that yields to every rule.
+    mutating func resolve(drag: (variable: Int, to: SIMD2<Double>)? = nil) throws {
         let system = try system(), rows = system.rows
         var from = system.start
         if let drag {
-            for k in 0...1 { from[2*drag.vertex+k] = (drag.to[k]-system.center[k])/system.scale }
+            for k in 0...1 { from[drag.variable+k] = (drag.to[k]-system.center[k])/system.scale }
         } else if solved(rows.map { $0.residual(from) }) { return }
 
         // Preferences, dropped one by one: the dragged point stays where asked, and the segments
         // that others copy stay where they are.
         let locked = self.locked
-        let wanted = drag.map { [2*$0.vertex, 2*$0.vertex+1] } ?? []
+        let wanted = drag.map { [$0.variable, $0.variable+1] } ?? []
         var held: Set<Int> = []
         for i in segments where vertices[i].rule.relative {
             let r = referenceSegment(i)
-            for j in [r,next(r)] where j != drag?.vertex { held.formUnion([2*j,2*j+1]) }
+            for j in [r,next(r)] where 2*j != drag?.variable { held.formUnion([2*j,2*j+1]) }
         }
         var best: Fit?
         for list in [wanted+held.sorted(), wanted] where !list.isEmpty {
@@ -520,6 +568,15 @@ extension PolygonSketch {
         for i in vertices.indices {
             for k in 0...1 { candidate.vertices[i].position[k] = value(2*i+k, k, vertices[i].position[k]) }
         }
+        var offset = 2*vertices.count + 3*openings.count
+        for i in vertices.indices {
+            guard var spline = vertices[i].spline else { continue }
+            for k in spline.points.indices {
+                for axis in 0...1 { spline.points[k][axis] = value(offset+axis, axis, spline.points[k][axis]) }
+                offset += 2
+            }
+            candidate.vertices[i].spline = spline
+        }
         let base = 2*vertices.count
         candidate.place(openings.enumerated().map { h, old in
             SIMD3(value(base+3*h,0,old.x), value(base+3*h+1,1,old.y), value(base+3*h+2,nil,old.z))
@@ -533,6 +590,15 @@ extension PolygonSketch {
         }
         guard segments.allSatisfy({ length(candidate.vector($0)) >= 0.001 || length(vector($0)) < 0.001 }) else {
             throw CADFailure.message("Las restricciones reducirían un segmento a cero. Libera alguna.")
+        }
+        // A handle collapsed onto its vertex has no direction: continuity would hold only by name.
+        for c in constraints ?? [] where c.kind == .smooth || c.kind == .curvature {
+            for i in c.refs.compactMap({ id in vertices.firstIndex { $0.id == id } }) {
+                let points = [candidate.vertices[i].position] + (candidate.vertices[i].spline?.points ?? []) + [candidate.vertices[next(i)].position]
+                guard zip(points, points.dropFirst()).allSatisfy({ length($1 - $0) >= 0.001 }) else {
+                    throw CADFailure.message("\(c.kind.title): la curva quedaría degenerada. Se conserva el último estado válido.")
+                }
+            }
         }
         self = candidate
     }
