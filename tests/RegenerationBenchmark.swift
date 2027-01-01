@@ -4,6 +4,7 @@ import OtriformEngine
 
 // Times of a whole regeneration, one history per process so that its peak memory means something:
 //   OTRIFORM_BENCH="cadena 100" workspace-check     also «taladros 100», «ramas 100» and «archivo examples/Transmision.otriform»
+// OTRIFORM_BENCH=boceto measures the sketcher instead (PerformanceBenchmark.swift).
 // OTRIFORM_BENCH_ROUNDS sets the rounds, and OTRIFORM_BENCH_SHARES=0 leaves out where the time goes. OTRIFORM_BENCH_KEPT=1 only
 // compares the size that the kept shapes are thought to have with what they take up.
 
@@ -149,6 +150,7 @@ private func showKept(_ label: String, _ projects: [Project]) throws {
 /// False when nobody asked for it.
 func runRegenerationBenchmark() throws -> Bool {
     guard let request = environment["OTRIFORM_BENCH"] else { return false }
+    if request == "boceto" { try runSketchBenchmark(); return true }
     let words = request.split(separator: " ", maxSplits: 1).map(String.init)
     var project: Project
     switch (words.first, words.count == 2 ? Int(words[1]) : nil) {
