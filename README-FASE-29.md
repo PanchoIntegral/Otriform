@@ -2,7 +2,7 @@
 
 Plan de integración multiagente para piezas mecanizadas y de plástico. Al terminar, el usuario podrá editar una carcasa con desmoldeo, nervaduras, detalles variables y patrones, y crear sólidos por barrido libre o transición guiada. Cada operación tendrá historial, vista previa, reparación de referencias y acceso desde el asistente y MCP.
 
-**01/01/2027 · 29-E2 en pruebas.** El redondeo variable y el chaflán de dos distancias (E1) están en `main` local. El desmoldeo (E2) está en `integracion/29-E2`. Las dos aprobadas en lo automatizado ([dictamen](docs/FASE-29-QA.md), no independiente) y sin probar a mano. E3 a E6 no han empezado.
+**01/01/2027 · 29-E2 en pruebas.** El redondeo variable y el chaflán de dos distancias (E1) están en `main` local. El desmoldeo (E2) también. Las dos aprobadas en lo automatizado ([dictamen](docs/FASE-29-QA.md), no independiente) y sin probar a mano. E3 a E6 no han empezado.
 
 [Arranque y ramas](#arranque) · [Tablero](#3-tablero-de-ejecución) · [Encargos técnicos](#implementacion) · [Pruebas y cierre](#7-integración-pruebas-y-cierre)
 
@@ -335,7 +335,7 @@ ORQ actualizará este tablero y el plan maestro por entrega. Al cerrar, publicar
 | 31/12/2026 | `b520d7f` | 29.01 y contratos de E1 | Línea base en curso; mediciones de referencia de QA | 29.03 y 29.04 |
 | 01/01/2027 | `5712855` | Revisión de planificación por geometría, modelo y QA. Actualizados encargos y reserva de versión | E1 sigue en `b520d7f`. Sin compilar ni validar una base nueva | 29.00 y revalidación de 29.01–02 |
 | 01/01/2027 | `49bb0cf` | 29.00 y 29.03 a 29.07. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.08 |
-| 01/01/2027 | `7a70a3a` | 29.08 a 29.12. Suite completa aprobada; dictamen no independiente | Pruebas a mano y pasar a `main` | 29.13 |
+| 01/01/2027 | `7a70a3a` | 29.08 a 29.12. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.13 |
 
 **Encargo de inicio para una nueva sesión**
 
