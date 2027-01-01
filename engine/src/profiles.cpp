@@ -36,6 +36,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ.hxx>
+#include <gp_Quaternion.hxx>
 #include <gp_Elips.hxx>
 #include <cmath>
 #include <algorithm>
@@ -649,6 +650,58 @@ TopoDS_Shape ribTool(const FXLoop &path, const gp_Ax3 &axes, double thickness, i
     return placed.Shape();
 }
 } // namespace otriform
+
+/// The places along `wire` as motions from its start. The turning is carried from one direction to the next in small
+/// steps, so it does not depend on the curvature and does not jump where a side meets another.
+static int motionsAlong(const TopoDS_Wire &wire, bool closed, int count, bool reversed, bool follow, double *out) {
+    if (!out || count < 2 || count > 128) throw std::runtime_error("Usa entre 2 y 128 instancias");
+    const BRepAdaptor_CompCurve curve(wire);
+    const double first = curve.FirstParameter(), last = curve.LastParameter();
+    const double length = GCPnts_AbscissaPoint::Length(curve);
+    const auto sample = [&](double distance) {
+        const double travelled = reversed ? length - distance : distance;
+        GCPnts_AbscissaPoint at(curve,std::clamp(travelled,0.0,length),first);
+        if (!at.IsDone()) throw std::runtime_error("No se pudo medir la trayectoria");
+        gp_Pnt point;
+        gp_Vec tangent;
+        curve.D1(std::clamp(at.Parameter(),first,last),point,tangent);
+        if (tangent.Magnitude() < 1e-9) throw std::runtime_error("La trayectoria no tiene dirección en algún punto");
+        if (reversed) tangent.Reverse();
+        return std::make_pair(point,tangent.Normalized());
+    };
+    const auto start = sample(0);
+    gp_Quaternion turn;
+    gp_Vec direction = start.second;
+    const double spacing = length / (closed ? count : count - 1);
+    constexpr int steps = 64;
+    for (int i = 0; i < count; ++i) {
+        const auto place = sample(std::min(i * spacing,length));
+        for (int j = 1; i && j <= steps; ++j) {
+            const auto next = sample(std::min((i - 1 + double(j)/steps) * spacing,length)).second;
+            if (direction.Angle(next) > 3.1) throw std::runtime_error("La trayectoria invierte su dirección: no hay orientación definida");
+            turn = gp_Quaternion(direction,next) * turn;
+            direction = next;
+        }
+        gp_Trsf rotation;
+        if (follow) rotation.SetRotation(turn);
+        const gp_Pnt carried = start.first.Transformed(rotation);
+        rotation.SetTranslationPart(rotation.TranslationPart() + (place.first.XYZ() - carried.XYZ()));
+        for (int row = 1; row <= 3; ++row)
+            for (int column = 1; column <= 4; ++column) out[i*12 + (row-1)*4 + column-1] = rotation.Value(row,column);
+    }
+    return 1;
+}
+
+int fx_path_motions(int plane, const FXLoop *path, int closed, int count, int reversed, int follow, double *out, FXError *error) {
+    return guarded(error,[&] {
+        if (!path) throw std::runtime_error("Falta la trayectoria");
+        return motionsAlong(profileWire(plane,*path,closed != 0,!closed),closed != 0,count,reversed != 0,follow != 0,out);
+    });
+}
+
+int fx_path3_motions(const FXPath3 *path, int count, int reversed, int follow, double *out, FXError *error) {
+    return guarded(error,[&] { return motionsAlong(pathWire(path),false,count,reversed != 0,follow != 0,out); });
+}
 
 int fx_validate_curve_path(int plane, const FXLoop *path, FXError *error) {
     return guarded(error,[&] {

@@ -117,6 +117,20 @@ int fx_regions(int plane, const FXLoop *loops, size_t count, const FXBore *bores
 // reversed. height 0 grows until the whole section meets the body.
 FXShape *fx_rib(const FXShape *base, uint32_t face, const FXLoop *path, double thickness, int side, int reversed,
                 double height, FXError *error);
+// The solid a hole, a relief or a rib takes out of or adds to `base`, alone, so that it can be repeated.
+FXShape *fx_hole_tool(const FXShape *base, double u, double v, double diameter, int axis, FXError *error);
+FXShape *fx_relief_tool(const FXShape *base, uint32_t face, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes,
+                        double depth, int subtract, FXError *error);
+// height 0 gives a wall longer than the body, for fx_up_to.
+FXShape *fx_rib_tool(const FXShape *base, uint32_t face, const FXLoop *path, double thickness, int side, int reversed,
+                     double height, FXError *error);
+// What is left of `tool` outside `base` and starts on the plane through `origin`, growing along `way`.
+FXShape *fx_up_to(const FXShape *tool, const FXShape *base, FXVector origin, FXVector way, FXError *error);
+// A rigid motion or a reflection, as the three rows of a 3 x 4 matrix.
+FXShape *fx_move(const FXShape *shape, const double *matrix, FXError *error);
+// The motions that take the start of an open or closed path to `count` places equally spaced along it, as 12 values each.
+// follow turns with the path from its starting direction; otherwise only the position changes.
+int fx_path_motions(int plane, const FXLoop *path, int closed, int count, int reversed, int follow, double *out, FXError *error);
 // bores keep their own hole roles.
 int fx_validate_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, FXError *error);
 FXShape *fx_extrude_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double height, FXError *error);
@@ -150,6 +164,7 @@ typedef struct { size_t side; const FXVector *poles; size_t poleCount; const dou
 typedef struct { const FXVector *points; size_t count; const FXSpline3 *splines; size_t splineCount; } FXPath3;
 int fx_validate_path3(const FXPath3 *path, FXError *error);
 FXShape *fx_sweep3(const FXPath3 *path, double radius, FXError *error);
+int fx_path3_motions(const FXPath3 *path, int count, int reversed, int follow, double *out, FXError *error);
 
 // Open NURBS surface. A separate type on purpose: it has no volume and cannot reach
 // fx_measure, fx_export or boolean operations. Release with fx_free_surface.

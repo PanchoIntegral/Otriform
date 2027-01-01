@@ -217,6 +217,14 @@ extension Operation {
             let first = try detail.kind == .draft ? field("angle", size, .angle) : field(detail.kind == .rib ? "thickness" : "size", size)
             if let other = detail.second { detail.second = try field(detail.kind == .rib ? "height" : "size2", other) }
             result = .detail(id, detail, first)
+        case .featurePattern(let seed, var pattern):
+            switch pattern.kind {
+            case .linear: pattern.spacing = try field("distance", pattern.spacing)
+            case .circular: pattern.angle = try field("angle", pattern.angle, .angle)
+            case .mirror: pattern.offset = try field("offset", pattern.offset)
+            case .curve: break
+            }
+            result = .featurePattern(seed: seed, distribution: pattern)
         case .mirror(let id, let plane, let d): result = try .mirror(id, plane, field("offset", d))
         case .press(let id, let face, let d, let ref): result = try .press(id, face, field("distance", d), ref)
         case .relief(let id, let d, let cut): result = try .relief(id, field("depth", d), cut)

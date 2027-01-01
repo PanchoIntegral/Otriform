@@ -227,6 +227,25 @@ private struct Reader {
             let height = try need(item.heightMm, "heightMm")
             detail.second = height == 0 ? nil : height
             operation = .detail(try target(), detail, try need(item.thicknessMm, "thicknessMm"))
+        case "linear_feature_pattern", "circular_feature_pattern", "curve_feature_pattern", "mirror_feature":
+            var pattern = Distribution()
+            func axis() throws -> RotationAxis { try need(RotationAxis(rawValue: item.axis ?? ""), "axis") }
+            switch item.type {
+            case "linear_feature_pattern":
+                (pattern.kind, pattern.count, pattern.axis) = (.linear, try need(item.count, "count"), try axis())
+                pattern.spacing = try need(item.distanceMm, "distanceMm")
+            case "circular_feature_pattern":
+                (pattern.kind, pattern.count, pattern.axis) = (.circular, try need(item.count, "count"), try axis())
+                (pattern.angle, pattern.center) = (try need(item.degrees, "degrees"), try need(item.pivotMm, "pivotMm"))
+            case "curve_feature_pattern":
+                (pattern.kind, pattern.count, pattern.path) = (.curve, try need(item.count, "count"), try tool())
+                pattern.follow = try need(item.follow, "follow") ? true : nil
+                pattern.reversed = try need(item.reversed, "reversed") ? true : nil
+            default:
+                (pattern.kind, pattern.count, pattern.axis) = (.mirror, 2, try axis())
+                pattern.offset = try need(item.offsetMm, "offsetMm")
+            }
+            operation = .featurePattern(seed: try target(), distribution: pattern)
         case "through_hole":
             operation = .hole(try target(), try drillPlane(), try need(item.xMm, "xMm"), try need(item.yMm, "yMm"),
                               try need(item.diameterMm, "diameterMm"))
@@ -283,6 +302,12 @@ private struct Reader {
         case (.detail(let target, var detail, let size), let name?) where name == detail.kind.secondParameterName:
             detail.second = value
             return .detail(target, detail, size)
+        case (.featurePattern(let seed, var pattern), "distance") where pattern.kind == .linear:
+            pattern.spacing = value
+            return .featurePattern(seed: seed, distribution: pattern)
+        case (.featurePattern(let seed, var pattern), "angle") where pattern.kind == .circular:
+            pattern.angle = value
+            return .featurePattern(seed: seed, distribution: pattern)
         case (.extrude(let sketch, _), "height"): return .extrude(sketch, value)
         case (.hole(let target, let plane, let u, let v, _), "diameter"): return .hole(target, plane, u, v, value)
         default:

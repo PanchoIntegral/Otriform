@@ -123,7 +123,7 @@ private func checkChatSchema() throws {
                 switch name {
                 case "type": value[name] = type
                 case "target": value[name] = (type == "update_copies" ? hole : type == "extrude" || type == "delete_body" ? sketch : body).id.uuidString
-                case "tool": value[name] = (type == "rib" ? path : other).id.uuidString
+                case "tool": value[name] = (type == "rib" || type == "curve_feature_pattern" ? path : other).id.uuidString
                 case "featureId": value[name] = (type == "remove_feature" ? sketch : body).id.uuidString
                 case "parameter": value[name] = "height"
                 case "variables": value[name] = "ancho=60"
@@ -147,10 +147,16 @@ private func checkChatSchema() throws {
                     else { value[name] = ["boolean": true, "string": "x"][field["type"] as! String] ?? 1 as Any }
                 }
             }
-            let operation = try JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: value))
             var start = type == "update_copies" ? Project(features: [body, copy, hole]) : project
             // A rib follows an open path.
-            if type == "rib" { start.features.append(path) }
+            if type == "rib" || type == "curve_feature_pattern" { start.features.append(path) }
+            // Patterns repeat a step, not a body.
+            if ["linear_feature_pattern", "circular_feature_pattern", "curve_feature_pattern", "mirror_feature"].contains(type) {
+                start = Project(features: type == "curve_feature_pattern" ? [body, hole, path] : [body, hole])
+                value["target"] = hole.id.uuidString
+                if type == "mirror_feature" { value["offsetMm"] = 20 }
+            }
+            let operation = try JSONDecoder().decode(AgentOperation.self, from: JSONSerialization.data(withJSONObject: value))
             if type == "rename_configuration" { start = try start.configured(.create("Base")) }
             if type == "activate_configuration" || type == "delete_configuration" {
                 start = try start.configured(.create("x")).configured(.create("Base"))
@@ -164,7 +170,7 @@ private func checkChatSchema() throws {
             covered.insert(type)
         }
     }
-    precondition(covered.count == 56, "\(covered.count) \(covered)")
+    precondition(covered.count == 60, "\(covered.count) \(covered)")
 }
 
 /// Names, batches and what the history lists of them.

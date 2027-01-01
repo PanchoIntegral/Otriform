@@ -1,6 +1,6 @@
 # Modelado de sólidos
 
-Guía de las operaciones de la fase 29. Hoy están las tres primeras entregas.
+Guía de las operaciones de la fase 29. Hoy están las cuatro primeras entregas.
 
 ## Redondeo variable
 
@@ -77,3 +77,26 @@ Levanta una pared a lo largo de un trazado abierto y la une a la pieza.
 - Se rechaza un trazado que se cruza, un espesor que pliega la pared y una pared que no queda unida o no añade material.
 
 El tipo del asistente y de MCP es `rib`: `target`, `tool` (el trazado), `faceNumber`, `thicknessMm`, `side`, `reversed` y `heightMm` (0 es primer contacto). Los documentos con nervaduras usan la versión 19.
+
+## Patrones de operaciones
+
+Repite lo que hizo una perforación, un corte, un relieve o una nervadura, sin volver a dibujarlo.
+
+1. Selecciona el cuerpo cuya **última** operación es la que quieres repetir.
+2. **Detalles → Repetir operación (patrón)…**
+3. Elige el tipo y sus datos, previsualiza y aplica.
+
+| Tipo | Datos |
+|---|---|
+| Lineal | Dirección X, Y o Z y paso. Un paso negativo va en sentido contrario |
+| Circular | Eje, centro y ángulo total. Con 360° no se repite la posición del original |
+| Sobre curva | Trayectoria o perfil de un contorno. Reparte por longitud, con o sin giro, desde un extremo u otro |
+| Simetría | Plano perpendicular a un eje. Crea una sola copia |
+
+- El número de instancias incluye el original: de 2 a 128.
+- Las posiciones sobre curva son relativas al inicio: la primera copia queda donde está el original y las demás se desplazan como avanza la curva.
+- Si una copia se sale de la pieza o no la cambia, no se crea ninguna y el mensaje dice cuál.
+- Cambiar el original cambia todas las copias. Al reducir el número, lo que usaba una cara o arista de una copia eliminada queda detenido.
+- Una perforación en patrón de agujeros (las rejillas y coronas) no es un original admitido.
+
+Los tipos del asistente y de MCP son `linear_feature_pattern`, `circular_feature_pattern`, `curve_feature_pattern` y `mirror_feature`. Los documentos con patrones de operaciones usan la versión 20.

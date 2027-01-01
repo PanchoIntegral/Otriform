@@ -33,6 +33,7 @@ struct AgentOperation: Codable, Equatable {
     let inward: Bool?
     let side: String?
     let reversed: Bool?
+    let follow: Bool?
     let dxMm: Double?
     let dyMm: Double?
     let dzMm: Double?
@@ -192,6 +193,15 @@ extension Feature {
         case .mate(_, _, _, let gap): parameters = ["gap": gap]
         case .twoSided(_, let h, let r): parameters = ["height": h, "reverse": r]
         case .extrude(_, let h): parameters = ["height": h]
+        case .featurePattern(_, let pattern):
+            var values = ["count": Double(pattern.total)]
+            switch pattern.kind {
+            case .linear: values["distance"] = pattern.spacing
+            case .circular: values["angle"] = pattern.angle
+            case .mirror: values["offset"] = pattern.offset
+            case .curve: break
+            }
+            parameters = values
         case .detail(_, let detail, let size):
             var values = [detail.kind.parameterName: size]
             if let name = detail.kind.secondParameterName, let second = detail.second { values[name] = second }

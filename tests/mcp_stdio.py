@@ -67,7 +67,10 @@ try:
                dict(type="create_box", name="Base", resultRef="b", widthMm=60, lengthMm=40, heightMm=5),
                dict(type="create_path", name="Trazado", resultRef="t", plane="XY", pointsMm=[[-20, 0], [20, 0]], arcsDegrees=[0]),
                dict(type="rib", target="b", tool="t", faceNumber=6, thicknessMm=2, side="center", reversed=False, heightMm=10,
-                    resultRef="r", name="Base")]
+                    resultRef="r", name="Base"),
+               dict(type="create_box", name="Brida", resultRef="f", widthMm=100, lengthMm=60, heightMm=10),
+               dict(type="through_hole", target="f", xMm=20, yMm=30, diameterMm=6, axis="+Z", resultRef="h", name="Brida"),
+               dict(type="linear_feature_pattern", target="h", count=4, axis="X", distanceMm=20, resultRef="l", name="Brida")]
     for op in details:
         assert op.keys() == schema[op["type"]]["properties"].keys(), op
     assert set(schema["variable_fillet"]["required"]) == {"type", "target", "resultRef", "name", "edgeNumber", "startMm",
@@ -77,7 +80,7 @@ try:
     assert not proposal.get("isError"), proposal
     plan = json.loads(proposal["content"][0]["text"])
     volumes = sorted(item["volumeMm3"] for item in plan["measurements"])
-    assert abs(volumes[0] - 12800) < 0.01 and abs(volumes[1] - 23479.5843) < 0.01 and abs(volumes[2] - 23960) < 0.01, plan
+    assert all(abs(a - b) < 0.01 for a, b in zip(volumes, [12800, 23479.5843, 23960, 58869.0266])), plan
     result = call("tools/call", {"name": "discard_plan", "arguments": dict(documentId=document, planId=plan["planId"])}, 21)
     assert json.loads(result["content"][0]["text"])["status"] == "discarded", result
     request.update(baseRevision=-1, requestId="stale", operations=[

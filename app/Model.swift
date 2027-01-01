@@ -192,6 +192,8 @@ enum Operation: Codable, Equatable {
     case twoSided(UUID, Double, Double)
     case relief(UUID, Double, Bool)
     case press(UUID, UInt32, Double, FaceReference? = nil)
+    /// Repeats what the step `seed` did, on the body it left.
+    case featurePattern(seed: UUID, distribution: Distribution)
     case loft(UUID, UUID, Double)
     case sweep(UUID, Double)
     /// A path in space for a sweep to follow. It has no body of its own.
@@ -408,6 +410,7 @@ struct Feature: Codable, Identifiable {
         case .polygon(let profile): profile.isPath ? "Trayectoria" : (profile.support == nil ? "Perfil libre" : "Boceto en cara")
         case .relief(_, _, let cut): cut ? "Corte extruido" : "Relieve"
         case .press: "Extruir cara"
+        case .featurePattern(_, let pattern): "Patrón " + pattern.kind.title.lowercased() + " · \(pattern.total)"
         case .loft: "Transición"
         case .sweep: "Barrido"
         case .path3D: "Trayectoria 3D"
@@ -435,7 +438,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 19 // Older builds cannot read a detail with two measures.
+    static let currentVersion = 20 // Older builds cannot read a detail with two measures.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -474,7 +477,7 @@ extension Operation {
         case .polygon(let profile): profile.support?.body
         case .transmission(_, let id, _), .joint(_, let id, _), .press(let id, _, _, _), .mate(_, let id, _, _), .drill(let id, _),
              .mirror(let id, _, _), .relief(let id, _, _), .detail(let id, _, _), .transform(let id, _), .hole(let id, _, _, _, _),
-             .cut(let id, _), .pattern(let id, _, _), .fuse(let id, _), .common(let id, _): id
+             .cut(let id, _), .pattern(let id, _, _), .fuse(let id, _), .common(let id, _), .featurePattern(let id, _): id
         default: nil
         }
     }
@@ -1346,6 +1349,101 @@ enum Kernel {
                         }
                     }
                     visible.removeAll { $0 == id }
+                case .featurePattern(let seedID, let pattern):
+                    guard let seed = project.features.first(where: { $0.id == seedID }), seed.operation.repeatable else {
+                        throw StepStop(cause: .unsupported, message: "Solo se repiten perforaciones, cortes, relieves y nervaduras.")
+                    }
+                    // The body the original was made on. It depends on it, so a change there reaches this step too.
+                    func before(_ id: UUID?) throws -> Shape {
+                        guard let id, let shape = shapes[id] else { throw CADFailure.message("Falta la pieza de la operación original.") }
+                        return shape
+                    }
+                    func made(_ pointer: OpaquePointer?) throws -> OpaquePointer {
+                        guard let pointer else { throw failure(&error) }
+                        return pointer
+                    }
+                    /// The outward normal and the origin of a face.
+                    func frame(_ shape: Shape, _ face: UInt32) throws -> (origin: SIMD3<Double>, normal: SIMD3<Double>) {
+                        var frame = FXFrame()
+                        guard fx_frame(shape.pointer, face, &frame, &error) != 0 else { throw failure(&error) }
+                        let u = SIMD3(frame.u.x, frame.u.y, frame.u.z), v = SIMD3(frame.v.x, frame.v.y, frame.v.z)
+                        return (SIMD3(frame.origin.x, frame.origin.y, frame.origin.z), simd_cross(u, v))
+                    }
+                    let pre: Shape, raw: OpaquePointer
+                    var cuts = true, way = SIMD3<Double>.zero, upTo: SIMD3<Double>?
+                    switch seed.operation {
+                    case .hole(let id, let plane, let u, let v, let diameter):
+                        pre = try before(id)
+                        raw = try made(fx_hole_tool(pre.pointer, u, v, diameter, plane.rawValue, &error))
+                    case .relief(let sketch, let depth, let subtract):
+                        guard case .polygon(let profile) = sketches[sketch], let support = profile.support
+                        else { throw CADFailure.message("El boceto del original no está disponible.") }
+                        pre = try before(support.body)
+                        let target = pre.pointer, cut: Int32 = subtract ? 1 : 0
+                        if let solid = try profile.solid(seed.regions) {
+                            raw = try made(solid.withLoops { fx_relief_tool(target, support.face, $0, $1, solid.bores, solid.bores.count, depth, cut, &error) })
+                        } else {
+                            let bores = profile.bores
+                            raw = try made(PolygonSketch.withEngineLoops([profile.points], [[]]) {
+                                fx_relief_tool(target, support.face, $0, 1, bores, bores.count, depth, cut, &error)
+                            })
+                        }
+                        cuts = subtract
+                        way = try frame(pre, support.face).normal * (subtract ? -1 : 1)
+                    case .detail(let id, let detail, let size):
+                        pre = try before(id)
+                        guard let pathID = detail.path, case .polygon(let path) = sketches[pathID] else {
+                            throw CADFailure.message("El trazado del original no está disponible.")
+                        }
+                        let target = pre.pointer
+                        raw = try made(PolygonSketch.withEngineLoops([path.points], [path.pathSplines]) {
+                            fx_rib_tool(target, detail.face, $0, size, Int32(detail.side ?? 0), detail.reversed == true ? 1 : 0, detail.second ?? 0, &error)
+                        })
+                        let support = try frame(pre, detail.face)
+                        way = support.normal * (detail.reversed == true ? -1 : 1)
+                        cuts = false
+                        if detail.second == nil { upTo = support.origin }
+                    default: preconditionFailure("Checked above")
+                    }
+                    let original = named(raw, base: nil)
+                    let motions = try pattern.motions(curve: pattern.path.flatMap { sketches[$0] })
+                    var result = try body(seedID)
+                    var reference = 0.0
+                    for (i, motion) in motions.enumerated() {
+                        do {
+                            var placed = named(try made(fx_move(original.pointer, motion, &error)), base: original)
+                            let turned = { (p: SIMD3<Double>, point: Double) in SIMD3<Double>(
+                                motion[0] * p.x + motion[1] * p.y + motion[2] * p.z + motion[3] * point,
+                                motion[4] * p.x + motion[5] * p.y + motion[6] * p.z + motion[7] * point,
+                                motion[8] * p.x + motion[9] * p.y + motion[10] * p.z + motion[11] * point) }
+                            let direction = turned(way, 0)
+                            if let upTo {
+                                let origin = turned(upTo, 1)
+                                placed = named(try made(fx_up_to(placed.pointer, pre.pointer,
+                                                                 FXVector(x: origin.x, y: origin.y, z: origin.z),
+                                                                 FXVector(x: direction.x, y: direction.y, z: direction.z), &error)), base: placed)
+                            }
+                            // How much of the part is behind it: a copy that hangs off the edge has less than the original.
+                            let back = cuts ? .zero : direction * -0.01
+                            let probe = Shape(try made(fx_move(placed.pointer, [1, 0, 0, back.x, 0, 1, 0, back.y, 0, 0, 1, back.z], &error)))
+                            var shared = 0.0
+                            guard fx_overlap(probe.pointer, pre.pointer, &shared, &error) != 0 else { throw failure(&error) }
+                            if i == 0 { reference = shared; continue }
+                            guard shared >= reference * (1 - 1e-6) - 1e-9 else { throw CADFailure.message("La copia se sale de la pieza.") }
+                            let previous = result
+                            let next = try made(withExtendedLifetime((previous, placed)) {
+                                cuts ? fx_cut(previous.pointer, placed.pointer, &error) : fx_fuse(previous.pointer, placed.pointer, &error)
+                            })
+                            result = named(next, base: previous, tool: placed, index: i)
+                            var old = FXMeasure(), new = FXMeasure()
+                            guard fx_measure(previous.pointer, &old, &error) != 0, fx_measure(result.pointer, &new, &error) != 0
+                            else { throw failure(&error) }
+                            guard abs(new.volume - old.volume) > 1e-9 else { throw CADFailure.message("La copia no cambia la pieza.") }
+                        } catch { throw StepStop(cause: .unsupported, message: "Instancia \(i + 1): \(error.localizedDescription)") }
+                    }
+                    pointer = fx_move(result.pointer, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], &error)
+                    base = result
+                    visible.removeAll { $0 == seedID }
                 case .pattern(let baseID, let toolID, let pattern):
                     guard baseID != toolID else { throw CADFailure.message("Selecciona dos cuerpos distintos.") }
                     guard (2...128).contains(pattern.count) else { throw CADFailure.message("Usa entre 2 y 128 repeticiones.") }

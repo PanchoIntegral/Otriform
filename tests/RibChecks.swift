@@ -22,7 +22,7 @@ func checkRib() async throws {
     let rib = Feature(operation: .detail(box.id, detail, 2))
     let ribbed = try open(Project(features: [box, line, rib]))
     let first = ribbed.bodies.first { $0.id == rib.id }!
-    expect(near(first.volume, 12800) && first.isClosedMesh() && ribbed.bodies.count == 1 && ribbed.project.schemaVersion == 19,
+    expect(near(first.volume, 12800) && first.isClosedMesh() && ribbed.bodies.count == 1 && ribbed.project.schemaVersion == Project.currentVersion,
            "volume \(first.volume) \(ribbed.bodies.count)")
     guard case .detail(_, let pinned, _) = ribbed.project.features[2].operation else { fatalError() }
     expect(pinned.faceReference != nil, "the support is kept by name")

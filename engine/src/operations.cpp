@@ -750,6 +750,41 @@ FXShape *fx_draft_faces(const FXShape *base, uint32_t neutral, const uint32_t *f
     });
 }
 
+/// Up to the next face: what is left of a long wall once the body is taken out, from the plane where it starts.
+static TopoDS_Shape upTo(const TopoDS_Shape &tool, const TopoDS_Shape &body, const gp_Pnt &origin, const gp_Vec &way,
+                         double reach, Faces &faces) {
+    BRepAlgoAPI_Cut open(tool,body);
+    if (!open.IsDone() || open.HasErrors()) throw std::runtime_error("No se pudo recortar la nervadura");
+    faces = followed(faces,open);
+    const auto along = [&](const TopoDS_Shape &vertex) {
+        return gp_Vec(origin,BRep_Tool::Pnt(TopoDS::Vertex(vertex))).Dot(way);
+    };
+    BRep_Builder builder;
+    TopoDS_Compound kept;
+    builder.MakeCompound(kept);
+    TopoDS_Shape only;
+    int count = 0;
+    for (TopExp_Explorer solid(open.Shape(),TopAbs_SOLID); solid.More(); solid.Next()) {
+        double nearest = reach, farthest = 0;
+        for (TopExp_Explorer v(solid.Current(),TopAbs_VERTEX); v.More(); v.Next()) {
+            nearest = std::min(nearest,along(v.Current()));
+            farthest = std::max(farthest,along(v.Current()));
+        }
+        if (nearest > 1e-6) continue;
+        if (farthest > reach - 1e-6)
+            throw std::runtime_error("No hay una cara que detenga toda la sección. Usa una altura fija o cambia el trazado");
+        builder.Add(kept,solid.Current());
+        only = solid.Current();
+        ++count;
+    }
+    if (!count) throw std::runtime_error("La nervadura empieza dentro de la pieza: invierte la dirección");
+    return count == 1 ? only : TopoDS_Shape(kept);
+}
+
+static double ribReach(const FXMeasure &size) {
+    return 2 * std::hypot(size.max[0]-size.min[0], size.max[1]-size.min[1], size.max[2]-size.min[2]) + 10;
+}
+
 FXShape *fx_rib(const FXShape *base, uint32_t face, const FXLoop *path, double thickness, int side, int reversed,
                 double height, FXError *error) {
     return guarded(error,[&] {
@@ -761,43 +796,77 @@ FXShape *fx_rib(const FXShape *base, uint32_t face, const FXLoop *path, double t
         const auto axes = faceAxes(body.shape,face);
         const auto size = measured(body);
         // Longer than anything the wall could still meet.
-        const double reach = height != 0 ? height
-            : 2 * std::hypot(size.max[0]-size.min[0], size.max[1]-size.min[1], size.max[2]-size.min[2]) + 10;
+        const double reach = height != 0 ? height : ribReach(size);
         Faces faces;
         auto tool = ribTool(*path,axes,thickness,side,reversed != 0,reach,faces);
-        if (height == 0) {
-            // Up to the next face: what is left of the wall once the body is taken out, from where it starts.
-            BRepAlgoAPI_Cut open(tool,body.shape);
-            if (!open.IsDone() || open.HasErrors()) throw std::runtime_error("No se pudo recortar la nervadura");
-            const auto named = followed(faces,open);
-            const gp_Vec way = gp_Vec(axes.Direction()) * (reversed ? -1 : 1);
-            const auto along = [&](const TopoDS_Shape &vertex) {
-                return gp_Vec(axes.Location(),BRep_Tool::Pnt(TopoDS::Vertex(vertex))).Dot(way);
-            };
-            BRep_Builder builder;
-            TopoDS_Compound kept;
-            builder.MakeCompound(kept);
-            bool any = false;
-            for (TopExp_Explorer solid(open.Shape(),TopAbs_SOLID); solid.More(); solid.Next()) {
-                double nearest = reach, farthest = 0;
-                for (TopExp_Explorer v(solid.Current(),TopAbs_VERTEX); v.More(); v.Next()) {
-                    nearest = std::min(nearest,along(v.Current()));
-                    farthest = std::max(farthest,along(v.Current()));
-                }
-                if (nearest > 1e-6) continue;
-                if (farthest > reach - 1e-6)
-                    throw std::runtime_error("No hay una cara que detenga toda la sección. Usa una altura fija o cambia el trazado");
-                builder.Add(kept,solid.Current());
-                any = true;
-            }
-            if (!any) throw std::runtime_error("La nervadura empieza dentro de la pieza: invierte la dirección");
-            tool = kept;
-            faces = named;
-        }
+        if (height == 0) tool = upTo(tool,body.shape,axes.Location(),gp_Vec(axes.Direction()) * (reversed ? -1 : 1),reach,faces);
         join(faces,numbered(body.shape,1));
         std::unique_ptr<FXShape> result(fuse(body,tool,faces));
         if (measured(*result).volume - size.volume <= 1e-9) throw std::runtime_error("La nervadura no añade material");
         return result.release();
+    });
+}
+
+FXShape *fx_hole_tool(const FXShape *base, double u, double v, double diameter, int axis, FXError *error) {
+    return guarded(error,[&] {
+        coordinate(u); coordinate(v); dimension(diameter);
+        const auto direction = normal(axis);
+        const auto &bounds = measured(*base);
+        const int component = 2 - axis;
+        // Long enough both ways to go through wherever the copy ends up.
+        const double reach = ribReach(bounds), middle = (bounds.min[component] + bounds.max[component]) / 2;
+        BRepPrimAPI_MakeCylinder tool(gp_Ax2(point(axis,u,v,middle - reach/2),direction),diameter/2,reach);
+        Faces faces;
+        nameRound(faces,tool.Cylinder());
+        return checked(tool.Shape(),faces);
+    });
+}
+
+FXShape *fx_relief_tool(const FXShape *base, uint32_t face, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes,
+                        double depth, int subtract, FXError *error) {
+    return guarded(error,[&] {
+        dimension(depth);
+        const auto axes = faceAxes(shapeOf(base),face);
+        gp_Trsf placement;
+        placement.SetDisplacement(gp_Ax3(),axes);
+        const auto profile = BRepBuilderAPI_Transform(regionFace(0,loops,count,bores,holes),placement,true).Shape();
+        BRepPrimAPI_MakePrism tool(profile,gp_Vec(axes.Direction())*(subtract ? -depth : depth));
+        return checked(tool.Shape(),swept(tool.Prism(),profile,{},count),false,splined(loops,count));
+    });
+}
+
+FXShape *fx_rib_tool(const FXShape *base, uint32_t face, const FXLoop *path, double thickness, int side, int reversed,
+                     double height, FXError *error) {
+    return guarded(error,[&] {
+        if (!path) throw std::runtime_error("Falta el trazado");
+        dimension(thickness);
+        if (height != 0) dimension(height);
+        Faces faces;
+        const auto tool = ribTool(*path,faceAxes(shapeOf(base),face),thickness,side,reversed != 0,
+                                  height != 0 ? height : ribReach(measured(*base)),faces);
+        return checked(tool,faces,false,splined(path,1));
+    });
+}
+
+FXShape *fx_up_to(const FXShape *tool, const FXShape *base, FXVector origin, FXVector way, FXError *error) {
+    return guarded(error,[&] {
+        const auto wall = detached(tool), body = detached(base);
+        auto faces = numbered(wall.shape,1);
+        const double reach = ribReach(measured(body));
+        const auto result = upTo(wall.shape,body.shape,gp_Pnt(origin.x,origin.y,origin.z),gp_Vec(way.x,way.y,way.z),reach,faces);
+        return checked(result,faces,true,wall.spline);
+    });
+}
+
+FXShape *fx_move(const FXShape *shape, const double *m, FXError *error) {
+    return guarded(error,[&] {
+        if (!m) throw std::runtime_error("Falta el movimiento");
+        for (int i = 0; i < 12; ++i) if (!std::isfinite(m[i])) throw std::runtime_error("Movimiento no válido");
+        gp_Trsf motion;
+        motion.SetValues(m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7], m[8],m[9],m[10],m[11]);
+        const auto &input = shapeOf(shape);
+        BRepBuilderAPI_Transform copy(input,motion,true);
+        return checked(copy.Shape(),followed(numbered(input,1),copy),shape->assembly,shape->spline);
     });
 }
 

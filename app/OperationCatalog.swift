@@ -84,6 +84,10 @@ enum OperationCatalog {
                                                 "angleDegrees": number, "inward": flag], target: true))
         list.append(operation(["rib"], ["tool": text, "faceNumber": integer, "thicknessMm": number, "side": choice("left", "center", "right"),
                                         "reversed": flag, "heightMm": number], target: true))
+        list.append(operation(["linear_feature_pattern"], ["count": integer, "axis": axis, "distanceMm": number], target: true))
+        list.append(operation(["circular_feature_pattern"], ["count": integer, "axis": axis, "degrees": number, "pivotMm": numbers], target: true))
+        list.append(operation(["curve_feature_pattern"], ["count": integer, "tool": text, "follow": flag, "reversed": flag], target: true))
+        list.append(operation(["mirror_feature"], ["axis": axis, "offsetMm": number], target: true))
         return list
     }()
 
@@ -150,6 +154,7 @@ enum OperationCatalog {
     - Cada operación debe dejar un único sólido: lo que unas tiene que tocarse o solaparse, y un corte no puede partir la pieza. Varias piezas separadas son varios cuerpos.
     - fillet y chamfer actúan sobre una arista, sobre el contorno de una cara (incluidos sus agujeros) o sobre todas las aristas con allEdges true. shell abre una cara y deja paredes de thicknessMm. El radio debe caber en la geometría vecina.
     - variable_fillet redondea una sola arista recta o en arco, abierta y sin continuación tangente, con radio radiusMm en el extremo startMm y endRadiusMm en el otro, variando de forma lineal. startMm son las coordenadas [x,y,z] de uno de sus dos extremos en edgeEnds. asymmetric_chamfer bisela una arista igual de simple: distanceMm se mide sobre faceNumber, que debe ser una de sus dos caras, y distance2Mm sobre la otra.
+    - linear_feature_pattern, circular_feature_pattern, curve_feature_pattern y mirror_feature repiten lo que hizo un through_hole, emboss, engrave o rib: target es el id o resultRef de ese paso, que debe ser el último de su cuerpo. count incluye el original, de 2 a 128. linear_feature_pattern avanza distanceMm (puede ser negativo) por axis. circular_feature_pattern reparte degrees alrededor de axis en pivotMm; 360 no repite el final. curve_feature_pattern reparte por longitud a lo largo de tool (trayectoria o perfil de un contorno en un plano principal), desde su inicio o su final si reversed; follow true gira con la curva. mirror_feature refleja una vez respecto al plano perpendicular a axis en offsetMm. Usa estas y no pattern_union para agujeros, cortes y nervaduras.
     - rib levanta una pared a lo largo de un trazado abierto: tool es el id o resultRef de un create_path, cuyos puntos se leen en el marco de la cara plana faceNumber del target (origen en su centro). side elige el lado del espesor según el sentido del trazado. heightMm es la altura fija, o 0 para crecer hasta el primer contacto; reversed true crece hacia dentro de la cara, como desde el borde de una caja abierta hasta su fondo.
     - draft_faces inclina las paredes faceNumbers respecto a la cara plana neutralFaceNumber, que no cambia de tamaño. angleDegrees mayor que 0 y menor que 90; inward true quita material al alejarse de la neutra y false lo añade. Envía todas las paredes en una sola operación.
     - Los números de cara y arista empiezan en 1 y solo valen para los cuerpos del estado CAD: cambian con cada operación. No los uses sobre un resultRef, salvo en estos dos casos: las seis caras de create_box son 1 X mínima, 2 X máxima, 3 Y mínima, 4 Y máxima, 5 Z mínima, 6 Z máxima.

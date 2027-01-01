@@ -194,6 +194,33 @@ static void checkRib() {
     }
 }
 
+// The tools of the repeated operations and the motions along a path.
+static void checkRepeat() {
+    FXError error{};
+    auto plate = own(fx_box(100, 60, 10, &error));
+    FXMeasure m{};
+    check(fx_measure(plate.get(), &m, &error), "repeat: plate");
+    auto tool = own(fx_hole_tool(plate.get(), (m.min[0] + m.max[0]) / 2, (m.min[1] + m.max[1]) / 2, 6, 0, &error));
+    double shared = 0;
+    check(tool && fx_overlap(tool.get(), plate.get(), &shared, &error) && std::abs(shared - 90 * std::numbers::pi) < 0.01,
+          "repeat: hole tool");
+    const double shift[12] = {1, 0, 0, 20, 0, 1, 0, 0, 0, 0, 1, 0};
+    auto moved = own(fx_move(tool.get(), shift, &error));
+    FXMeasure a{}, b{};
+    check(moved && fx_measure(tool.get(), &a, &error) && fx_measure(moved.get(), &b, &error)
+          && std::abs(b.min[0] - a.min[0] - 20) < 1e-6, "repeat: moved");
+    // A quarter turn: following it turns the last copy by 90 degrees.
+    const FXPoint arc[] = {{0, 0, std::tan(std::numbers::pi / 8)}, {10, 10, 0}};
+    const FXLoop path{arc, 2, nullptr, 0};
+    double out[36];
+    check(fx_path_motions(0, &path, 0, 3, 0, 1, out, &error), "repeat: motions");
+    check(std::abs(out[0] - 1) < 1e-9 && std::abs(out[3]) < 1e-9 && std::abs(out[24]) < 1e-6 && std::abs(out[28] - 1) < 1e-6,
+          "repeat: follows the path");
+    check(std::abs(out[27] - 10) < 1e-6 && std::abs(out[31] - 10) < 1e-6, "repeat: ends at the end");
+    check(fx_path_motions(0, &path, 0, 3, 0, 0, out, &error) && std::abs(out[24] - 1) < 1e-9, "repeat: fixed");
+    check(!fx_path_motions(0, &path, 0, 1, 0, 0, out, &error), "repeat: one instance");
+}
+
 void checkDetails() {
     auto box = own(fx_box(60, 40, 10, &error));
     FXMeasure size{};
@@ -272,4 +299,5 @@ void checkDetails() {
     refused(fx_chamfer_distances(rounded.get(), chain.number, facing(rounded.get(), {0, 0, 1}).first, 1, 2, &error), "details: chain chamfer");
     checkDraft();
     checkRib();
+    checkRepeat();
 }

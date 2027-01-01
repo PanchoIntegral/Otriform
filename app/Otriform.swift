@@ -500,6 +500,8 @@ struct EditFields: View {
     var click: FaceClick? = nil
     /// The open paths a rib can follow.
     var paths: [(id: UUID, name: String)] = []
+    /// The curves a pattern can follow.
+    var curves: [(id: UUID, name: String)] = []
     @State private var sides: [DetailSide] = []
     @State private var entries: [String: String]
     @State private var errors: [String: String] = [:]
@@ -521,8 +523,9 @@ struct EditFields: View {
          reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
          invalidatePreview: @escaping () -> Void, findSides: @escaping (Feature) async -> [DetailSide] = { _ in [] },
          mark: @escaping ([ViewportMark]) -> Void = { _ in }, click: FaceClick? = nil, paths: [(id: UUID, name: String)] = [],
-         apply: @escaping (Feature) -> Void) {
+         curves: [(id: UUID, name: String)] = [], apply: @escaping (Feature) -> Void) {
         self.paths = paths
+        self.curves = curves
         self.click = click
         self.findSides = findSides
         self.mark = mark
@@ -803,6 +806,40 @@ struct EditFields: View {
                 }.pickerStyle(.segmented)
                 number("depth", "Profundidad", depth)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
+            case .featurePattern(_, let pattern):
+                Picker("Tipo", selection: Binding(get: { pattern.kind }, set: { kind in
+                    ["distance", "angle", "offset"].forEach(clearEntry)
+                    update { $0.kind = kind }
+                })) {
+                    ForEach(Distribution.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                if pattern.kind != .mirror {
+                    Stepper("Instancias, con la original: \(pattern.count)", value: Binding(get: { pattern.count }, set: { n in update { $0.count = n } }), in: 2...128)
+                }
+                if pattern.kind != .curve {
+                    Picker(pattern.kind == .linear ? "Dirección" : pattern.kind == .circular ? "Eje" : "Plano perpendicular a",
+                           selection: Binding(get: { pattern.axis }, set: { axis in update { $0.axis = axis } })) {
+                        ForEach(RotationAxis.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                }
+                switch pattern.kind {
+                case .linear: number("distance", "Paso (mm)", pattern.spacing)
+                case .circular:
+                    number("angle", "Ángulo total (°)", pattern.angle)
+                    ForEach(0..<3, id: \.self) { i in
+                        TextField("Centro " + ["X", "Y", "Z"][i], value: Binding(get: { pattern.center[i] }, set: { value in update { $0.center[i] = value } }),
+                                  format: .number)
+                    }
+                case .mirror: number("offset", "Posición del plano (mm)", pattern.offset)
+                case .curve:
+                    Picker("Curva", selection: Binding(get: { pattern.path }, set: { path in update { $0.path = path } })) {
+                        Text("Sin elegir").tag(UUID?.none)
+                        ForEach(curves, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    Toggle("Girar con la curva", isOn: Binding(get: { pattern.follow == true }, set: { on in update { $0.follow = on ? true : nil } }))
+                    Toggle("Empezar por el otro extremo", isOn: Binding(get: { pattern.reversed == true }, set: { on in update { $0.reversed = on ? true : nil } }))
+                }
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || (pattern.kind == .curve && pattern.path == nil))
             case .hole(let id, let plane, let u, let v, let diameter):
                 planePicker(plane) { .hole(id, $0, u, v, diameter) }
                 number("u", "Centro U", u)
@@ -973,6 +1010,12 @@ struct EditFields: View {
         guard case .detail(let id, var detail, let size) = operation else { return }
         edit(&detail)
         operation = .detail(id, detail, size)
+    }
+
+    private func update(_ edit: (inout Distribution) -> Void) {
+        guard case .featurePattern(let seed, var pattern) = operation else { return }
+        edit(&pattern)
+        operation = .featurePattern(seed: seed, distribution: pattern)
     }
 
     private func chose(_ old: Operation, _ new: Operation) {
@@ -1267,6 +1310,22 @@ struct WorkspaceView: View {
             guard case .polygon(let profile) = feature.operation, profile.isPath else { return nil }
             return (feature.id, feature.title)
         }
+    }
+
+    /// Paths and sketches a pattern can follow, made before this step.
+    private func curves(before step: UUID) -> [(id: UUID, name: String)] {
+        store.project.features.prefix { $0.id != step }.compactMap { feature in
+            switch feature.operation {
+            case .path3D: return (feature.id, feature.title)
+            case .polygon(let profile) where profile.support == nil && (profile.isPath || profile.loops.count == 1): return (feature.id, feature.title)
+            default: return nil
+            }
+        }
+    }
+
+    /// The selected body when the step that made it can be repeated.
+    private var seed: Feature? {
+        store.project.features.first { $0.id == store.selected && $0.operation.repeatable }
     }
 
     private func startDetail(_ kind: DetailKind, all: Bool = false) {
@@ -1704,7 +1763,8 @@ struct WorkspaceView: View {
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) },
                                findSides: store.sides, mark: { store.marks = $0 },
                                click: wallClick,
-                               paths: openPaths(before: feature.id)) { edited in
+                               paths: openPaths(before: feature.id),
+                               curves: curves(before: feature.id)) { edited in
                         switch edited.operation {
                         case .polygon, .path3D: openProfile(edited)
                         default: store.apply(edited) { draft = nil }
@@ -1838,6 +1898,9 @@ struct WorkspaceView: View {
                         }
                     }
                 }
+                Button("Repetir operación (patrón)…") {
+                    if let seed { draft = Feature(operation: .featurePattern(seed: seed.id, distribution: Distribution())) }
+                }.disabled(seed == nil)
                 Section("Todas las aristas") {
                     Button("Redondear todas…") { startDetail(.fillet, all: true) }
                     Button("Chaflán en todas…") { startDetail(.chamfer, all: true) }

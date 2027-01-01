@@ -154,6 +154,14 @@ extension Project {
         let changed = Set(features.map(\.id).filter { consumers[$0]?.contains { $0.operation.repeated == nil } == true })
         let updated = below(pieces), kept = below(Array(changed))
 
+        // A pattern repeats one particular step, which cannot move to another body and stay its original.
+        let patterned = features.contains { feature in
+            if case .featurePattern(let seed, _) = feature.operation { return feature.id == id || seed == id }
+            return false
+        }
+        guard !patterned else {
+            throw CADFailure.message("Un patrón y su operación original no se trasladan a copias ya hechas. Cámbialos en la pieza y vuelve a copiarla.")
+        }
         var next = self
         // What was already built on the step stays with the piece it was made on.
         if piece != source {
