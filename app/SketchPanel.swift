@@ -76,7 +76,7 @@ extension PolygonSketch {
         guard let i = index(pick.id) else { return "?" }
         let auxiliary = isProjected(vertex: i) ? " (referencia vinculada)" : vertices[i].construction == true ? " (auxiliar)" : ""
         if pick.element == .point { return "P\(i+1)" + auxiliary }
-        return (arc(on: i) == nil ? "" : "Arco ") + segmentName(i) + auxiliary
+        return (vertices[i].spline != nil ? "Spline " : arc(on: i) == nil ? "" : "Arco ") + segmentName(i) + auxiliary
     }
 
     /// What each reference of a constraint stands for.
@@ -156,6 +156,7 @@ extension PolygonSketch {
                 if angle * arc.sweep < 0 { angle += arc.sweep > 0 ? 2 * .pi : -2 * .pi }
                 distance = abs(angle) <= abs(arc.sweep) ? abs(length(to) - arc.radius) : min(length(p - a), length(p - b))
             }
+            if vertices[i].spline != nil { distance = nearest(side: i, to: p).distance }
             curves.append((SketchPick(element: .segment, id: id), distance))
         }
         for (id, hole) in zip(openingIDs ?? [], openings) {
@@ -236,6 +237,8 @@ struct ConstraintPanel: View {
                 Text("Elegido: " + picks.map(sketch.name).joined(separator: ", ")).font(.callout)
                 Button("Quitar selección") { picks = [] }
             }
+            Text("Continuidad entre lados seguidos: G0, comparten vértice (ya lo hacen); G1, además llegan con la misma dirección, sin esquina; G2, además con la misma curvatura.")
+                .font(.caption).foregroundStyle(.secondary)
             Menu("Añadir restricción") {
                 ForEach(SketchConstraint.Kind.allCases, id: \.self) { kind in
                     let candidate = sketch.constraint(kind, from: picks)

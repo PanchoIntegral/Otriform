@@ -714,6 +714,7 @@ struct WorkspaceChecks {
         checkSplines()
         try checkSplineDocuments()
         try await checkSplineContext()
+        try checkSplineEditor()
         try checkSketchPanel()
         try checkRegionPanel()
         try checkConstruction()
