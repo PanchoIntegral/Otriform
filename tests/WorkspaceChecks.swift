@@ -878,6 +878,7 @@ struct WorkspaceChecks {
         print("Workspace, MCP revisions, revocation, parameter edit and printability passed.")
         try checkSketchRegressions()
         try await checkContourRegressions()
+        try await checkProjectionRegressions()
     }
     @MainActor
     static func checkSheet() throws {

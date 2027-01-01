@@ -1,5 +1,62 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E3 · commit `686c75a`
+
+**Resultado: devuelta.** Fallan F1 y F2. La interfaz a mano queda omitida, así que la entrega tampoco podría cerrarse.
+
+Equipo: Apple M5, macOS 27.2.1. Pantalla desbloqueada.
+
+| Comando | Resultado |
+|---|---|
+| `cmake` + `ctest` (sección 13) | 2/2 |
+| `swift build` del MCP | Aprobado |
+| `scripts/build-app.sh --test` | Aprobado completo sobre `686c75a`, incluido `checkMetalSheet` |
+| `OTRIFORM_TEST_CODEX=1 scripts/build-app.sh --test` | Aprobado completo sobre `686c75a`; con las regresiones nuevas falla solo en las 10 comprobaciones de F1 y F2 |
+| `codesign --verify --deep --strict` | Aprobado |
+| `tests/async_frames.py` (app, helper, pruebas) | 0 fuera de marco |
+| Documentos anteriores (46) | Mismos cuerpos, volúmenes y dimensiones que `main` `b520d7f` |
+
+### Criterios de la sección 6 (modelo, `tests/ProjectionChecks.swift`)
+
+| Paso | Estado |
+|---|---|
+| 1 a 4. Placa, proyectar arista, agujero a 10 mm, ancho 150 | Aprobado |
+| 5. El agujero conserva los 10 mm | Aprobado (también a 70, 120 y 3000 mm) |
+| 6 y 7. Quitar la arista e identificar la referencia perdida | Aprobado: el boceto y lo que depende de él se detienen |
+| 8. Reasignar y regenerar | Aprobado |
+
+También aprobados: proyección sobre cara, vistas de canto (cara y arista), círculos, cadena de dos proyecciones (incremental igual que completa), suprimir y reactivar el origen, reordenar (rechazado), deshacer, rehacer, guardar, reabrir y desvincular.
+
+### Fallos, por gravedad
+
+Regresiones en `tests/ProjectionRegressionChecks.swift`.
+
+**F1 · Alta. Las entidades proyectadas cambian de geometría de origen sin avisar.** Se emparejan por orden (contorno, círculo y punto), no por la arista de la que salen. Las cotas pasan a otra pieza de la geometría.
+1. Placa 100 × 60 con huecos A (20, 30, radio 5) y B (70, 30, radio 8); extruye.
+2. En otro boceto, proyecta el contorno de la cara superior y pon una cota al centro de A.
+3. En el primer boceto, elimina el hueco A y vuelve a añadirlo igual.
+4. La geometría es la misma, pero el círculo que era A es ahora B y el punto acotado salta de x = 30 a x = 80. Sin paso detenido.
+
+Igual con: quitar A y añadir otro hueco; huecos rectangulares; el asistente al enviar `holesMm` en otro orden; y el contorno exterior (eliminar P1 y añadirlo al final en el mismo sitio gira las esquinas).
+
+**F2 · Alta. Un arco que cruza 180° detiene la proyección.** La misma arista pasa de una a dos piezas en el boceto y se da por otra forma.
+1. Placa 100 × 60 × 5; agujero de diámetro 20 con centro en u = 95, v = 30.
+2. Proyecta la cara superior (o el arco) en un boceto.
+3. Mueve el agujero a u = 105 (o al revés, o de 100 a 97).
+4. «La cara proyectada ya no tiene la misma forma». Reasignar da nombres nuevos y pierde las cotas.
+
+### Observaciones (no bloquean)
+
+- La cara lateral de un cilindro vista por su eje escribe dos círculos iguales superpuestos; vista de lado, solo los dos segmentos de las tapas, sin generatrices.
+- Eliminar el paso de origen reescribe la referencia hacia lo que había debajo; tras eliminar una extrusión apunta a su boceto y el panel lo muestra como origen. El paso queda detenido y reparable.
+- Un cuerpo primitivo (caja, cilindro) proyectado no se puede eliminar sin desvincular antes: «otra operación depende de Caja».
+- Un boceto con solo geometría proyectada no se puede aplicar: necesita además un perfil o un hueco.
+- El paso de 16 tramos de `follow` no falló en traslaciones, giros, espejos ni cambios de 5 a 3000 mm.
+
+### Omitido
+
+Interfaz a mano (ratón, teclado, VoiceOver): sin control de pantalla; panel y lienzo revisados solo en código. STEP en aplicación externa y asistente con un modelo real.
+
 ## 28-E2, segunda validación · `684f208` y `6985ee6`
 
 **Resultado: aprobada**, con una prueba obligatoria pendiente: la interfaz a mano (omitida). Según la sección 13, la entrega no puede declararse cerrada hasta ejecutarla.

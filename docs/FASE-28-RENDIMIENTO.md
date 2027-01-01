@@ -1,5 +1,17 @@
 # Fase 28 · Rendimiento
 
+## 28-E3 (commit `686c75a`)
+
+Apple M5, macOS 27.2.1, `-O`. Placa de polígono regular; contorno de cara proyectado y cotas a puntos libres. Una medición por fila.
+
+| Puntos del boceto / cotas | Proyectar | Regenerar sin cambios | Regenerar tras cambiar el origen | Diagnóstico |
+|---|---|---|---|---|
+| 37 / 16 | 7 ms | 4 ms | 6 ms | 0,1 ms |
+| 69 / 32 | 14 ms | 8 ms | 12 ms | 0,3 ms |
+| 120 / 55 | 26 ms | 16 ms | 26 ms | 1,2 ms |
+
+Marcos asíncronos: 0 fuera (app 122, helper 1012, pruebas 304). No medido: memoria, apertura, giro del visor, fluidez del editor y boceto con 512 restricciones.
+
 ## 28-E2 corregida (`684f208`)
 
 Sin cambios apreciables: clasificar 128 vértices y 32 círculos, 16 ms; extruir esa región, 68 ms. Marcos asíncronos: 0 fuera (app 122, helper 1012, pruebas 302).
