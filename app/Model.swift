@@ -368,7 +368,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 15 // Older builds would discard splines on save, and the continuities that use them.
+    static let currentVersion = 16 // Older builds cannot read a path in space.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -565,6 +565,8 @@ private extension Operation {
                 // Sides are numbered among the points given to the engine; a path has no loops.
                 let ids = region?.vertexIDs ?? profile.loops.first?.vertexIDs ?? profile.vertices.map(\.id)
                 return ids.indices.contains(i) ? "s" + digest([ids[i]?.uuidString ?? "\(i)"]) : "\(i)"
+            case .path3D(let path):
+                return path.points.indices.contains(i) ? "s" + digest([path.points[i].id.uuidString]) : "\(i)"
             case .sketch(_, let circle, _, _, _, _): return (circle ? "circle" : "rectangle") + "\(i)"
             default: return "\(i)"
             }
@@ -995,7 +997,8 @@ enum Kernel {
                     }
                     sketches[feature.id] = feature.operation
                     continue
-                case .path3D:
+                case .path3D(let path):
+                    guard path.withEnginePath({ fx_validate_path3($0, &error) }) != 0 else { throw failure(&error) }
                     sketches[feature.id] = feature.operation
                     continue
                 case .sketch(_, let circle, let u, let v, let a, let b):
@@ -1125,6 +1128,10 @@ enum Kernel {
                     let first = a.loops[0].points, last = b.loops[0].points
                     pointer = fx_loft(a.plane.rawValue,first,first.count,last,last.count,height,&error)
                 case .sweep(let id, let radius):
+                    if case .path3D(let path) = sketches[id] {
+                        pointer = path.withEnginePath { fx_sweep3($0, radius, &error) }
+                        break
+                    }
                     guard case .polygon(let path) = sketches[id], path.support == nil, path.bores.isEmpty
                     else { throw CADFailure.message("Elige un perfil libre sin huecos en un plano principal.") }
                     guard path.isPath || path.loops.count == 1 else {

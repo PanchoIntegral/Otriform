@@ -154,7 +154,7 @@ func checkProjectionRegressions() async throws {
     let reopened = Workspace()
     reopened.open(from: file)
     while reopened.busy { try await Task.sleep(for: .milliseconds(10)) }
-    expect(reach() == 150 && reopened.project.schemaVersion == 15
+    expect(reach() == 150 && reopened.project.schemaVersion == 16
            && profile(reopened.project, window.sketch) == profile(store.project, window.sketch) && reopened.stops.isEmpty,
            "Ventana: rehacer, guardar y reabrir")
 

@@ -76,7 +76,7 @@ func checkProjections() throws {
         project = result.project
     }
     let saved = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
-    try expect(saved.schemaVersion == 15 && saved.features[2].operation == project.features[2].operation)
+    try expect(saved.schemaVersion == 16 && saved.features[2].operation == project.features[2].operation)
     try check(Kernel.regenerate(saved), width: 70)
 
     // The editor: what can be projected, how the link is named and what it does not offer.

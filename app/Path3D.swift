@@ -12,6 +12,8 @@ struct Path3DSpline: Codable, Equatable {
 }
 
 struct Path3DPoint: Codable, Equatable {
+    /// Names the side that begins here, so that a face of a sweep is not taken for another when points come and go.
+    var id = UUID()
     var position: SIMD3<Double>
     /// Replaces the straight side that starts here.
     var spline: Path3DSpline?

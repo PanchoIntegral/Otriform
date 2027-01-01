@@ -414,6 +414,8 @@ extension Project {
                         try profile.keepConstraints(of: old)
                         try profile.checkKeptSplines(of: old)
                         added[0].operation = .polygon(profile)
+                    case (.path3D, _):
+                        throw CADFailure.message("Esta operación eliminaría la trayectoria 3D. Pide al usuario que la edite.")
                     case (.polygon(let old), _) where old.hasSplines:
                         throw CADFailure.message("El boceto tiene splines y esta operación las eliminaría. Envía un perfil que las conserve.")
                     case (.polygon(let old), _) where old.constraints?.isEmpty == false:
