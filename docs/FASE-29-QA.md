@@ -123,3 +123,49 @@ También: cambiar el trazado, fórmulas y configuraciones, copias enlazadas, des
 
 - Probar a mano en la app: menú, campos, marcas, teclado y VoiceOver.
 - STEP en otro CAD.
+
+## 29-E4 · Patrones de operaciones · `9f184ee`
+
+**Resultado: aprobada en lo automatizado. No es un dictamen independiente:** la misma sesión implementó y validó. Falta probar la ventana a mano.
+
+### Verificado
+
+| Comprobación | Resultado |
+|---|---|
+| Motor | 2/2 |
+| Compilación de la app y del ayudante MCP, y firma | Aprobado |
+| Las 56 comprobaciones de la app, con MCP y Codex simulado | Aprobado. El grupo 5 (36) se repitió solo: en paralelo falló «La hoja de Metal se ve vacía», como en la E1 |
+| `tests/async_frames.py` | 0 fuera de marco (app 128, ayudante 1012, pruebas 329) |
+
+### Medidas
+
+Placa de 100 × 60 × 10 mm.
+
+| Caso | Esperado | Resultado |
+|---|---|---|
+| Cuatro taladros de 6 mm en línea | 60 000 − 360π mm³ | Aprobado |
+| Cambiar el diámetro a 8 y el grosor a 20 | Las cuatro copias siguen | Aprobado |
+| Seis en vuelta completa, simetría, cuatro sobre un contorno rectangular | Volumen y posición | Aprobado |
+| 2, 32 y 128 instancias | Volumen | 0,01 s, 0,3 s y 2,6–3,0 s |
+| Relieve, corte, nervaduras de altura fija y hasta el primer contacto | Volumen | Aprobado |
+| Copia que se sale de la pieza | Se rechaza el patrón y se dice cuál | Aprobado |
+| Reducir el número con un chaflán en una copia eliminada | Queda detenido, no salta a otra | Aprobado |
+
+También: trayectoria espacial (motor), suprimir el original o la curva, copias posteriores que siguen al original, fórmulas, guardar, reabrir, STEP, deshacer, editor y propuestas del asistente y MCP.
+
+### Cambios y límites respecto al contrato
+
+| | Detalle |
+|---|---|
+| L1 | Un patrón y su original no se trasladan con «Cambiar también en las copias»: se rechaza con un mensaje |
+| L2 | No se admiten como original las rejillas y coronas de agujeros, ni otro patrón |
+| L3 | Como trayectoria plana valen trayectorias y perfiles de un contorno en un plano principal, no bocetos sobre una cara |
+| L4 | La misma simetría aplicada dos veces no se comprueba por separado: la simetría crea una sola copia |
+
+### Omitido
+
+- Probar a mano en la app: menú, campos, teclado y VoiceOver.
+- STEP en otro CAD.
+- Espaciado sobre una spline no uniforme y patrón por trayectoria espacial desde la app.
+- Rendimiento completo del contrato: mediana de cinco ejecuciones, memoria, latencia de la vista previa e historial de 512 pasos. Queda para 29.28.
+- Dictamen de 28.25 sobre las trayectorias espaciales, que el contrato exige antes de aprobar patrones sobre ellas: sigue pendiente.

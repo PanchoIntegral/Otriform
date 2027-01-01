@@ -2,7 +2,7 @@
 
 Plan de integración multiagente para piezas mecanizadas y de plástico. Al terminar, el usuario podrá editar una carcasa con desmoldeo, nervaduras, detalles variables y patrones, y crear sólidos por barrido libre o transición guiada. Cada operación tendrá historial, vista previa, reparación de referencias y acceso desde el asistente y MCP.
 
-**01/01/2027 · 29-E3 en pruebas.** Redondeo variable y chaflán de dos distancias (E1), desmoldeo (E2) y nervaduras (E3) están en `main` local, aprobados en lo automatizado ([dictamen](docs/FASE-29-QA.md), no independiente) y sin probar a mano. E4 en desarrollo; E5 y E6 no han empezado.
+**01/01/2027 · 29-E4 en pruebas.** Redondeo variable y chaflán de dos distancias (E1), desmoldeo (E2), nervaduras (E3) y patrones de operaciones (E4) están en `main` local, aprobados en lo automatizado ([dictamen](docs/FASE-29-QA.md), no independiente) y sin probar a mano. E5 en desarrollo; E6 no ha empezado.
 
 [Arranque y ramas](#arranque) · [Tablero](#3-tablero-de-ejecución) · [Encargos técnicos](#implementacion) · [Pruebas y cierre](#7-integración-pruebas-y-cierre)
 
@@ -69,11 +69,11 @@ Solo ORQ cambia los estados. Usar la leyenda del [tablero maestro](README-INTEGR
 | 29.15 | B, K | Enlace al boceto, selección y edición del refuerzo | 29.13–14 | 🟣 |
 | 29.16 | L | Propuesta y prueba MCP de nervadura | 29.15 | 🟣 |
 | 29.17 | QA | Dictamen E3 | 29.16 | 🟣 |
-| 29.18 | D | Repetición de operaciones y distribuciones | 29.17 | ⬜ |
-| 29.19 | B | Dependencias e identidad estable de instancias | 29.17 | ⬜ |
-| 29.20 | A, K | Posiciones sobre curva, simetría y editor de patrón | 29.18–19 | ⬜ |
-| 29.21 | L | Propuestas y pruebas MCP de los cuatro patrones | 29.20 | ⬜ |
-| 29.22 | QA | Dictamen E4, incluidos caminos espaciales | 29.21, 28-E4/E5 | ⬜ |
+| 29.18 | D | Repetición de operaciones y distribuciones | 29.17 | 🟣 |
+| 29.19 | B | Dependencias e identidad estable de instancias | 29.17 | 🟣 |
+| 29.20 | A, K | Posiciones sobre curva, simetría y editor de patrón | 29.18–19 | 🟣 |
+| 29.21 | L | Propuestas y pruebas MCP de los cuatro patrones | 29.20 | 🟣 |
+| 29.22 | QA | Dictamen E4, incluidos caminos espaciales | 29.21, 28-E4/E5 | 🟣 |
 | 29.23 | A | Barrido libre y transporte de la sección | 29.22 | ⬜ |
 | 29.24 | D | Transición de varias secciones con guías | 29.22 | ⬜ |
 | 29.25 | B, K | Orden y orientación de perfiles, guías, historial y edición | 29.23–24 | ⬜ |
@@ -337,6 +337,7 @@ ORQ actualizará este tablero y el plan maestro por entrega. Al cerrar, publicar
 | 01/01/2027 | `49bb0cf` | 29.00 y 29.03 a 29.07. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.08 |
 | 01/01/2027 | `7a70a3a` | 29.08 a 29.12. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.13 |
 | 01/01/2027 | `2c2592a` | 29.13 a 29.17. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.18 |
+| 01/01/2027 | `9f184ee` | 29.18 a 29.22. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano y el dictamen de 28.25 | 29.23 |
 
 **Encargo de inicio para una nueva sesión**
 
