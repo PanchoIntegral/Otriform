@@ -883,6 +883,7 @@ struct WorkspaceChecks {
         try checkSketchRegressions()
         try await checkContourRegressions()
         try await checkProjectionRegressions()
+        try checkSplineRegressions()
     }
     @MainActor
     static func checkSheet() throws {

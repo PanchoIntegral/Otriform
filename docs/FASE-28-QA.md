@@ -1,5 +1,61 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E4 · `e68933e`
+
+**Resultado: devuelta** por F1, F2 y F3. Regresiones en `tests/SplineRegressionChecks.swift`, al final de la suite (fallan las cinco comprobaciones).
+
+Equipo: Apple M5, macOS 27.2.
+
+| Comando (sin las regresiones nuevas) | Resultado |
+|---|---|
+| `cmake` + `ctest`, `swift build` del MCP | Aprobado |
+| `scripts/build-app.sh --test` | Aprobado completo, incluido `checkMetalSheet` |
+| `OTRIFORM_TEST_CODEX=1 scripts/build-app.sh --test` | Falla solo en `checkMetalSheet`: «La hoja de Metal se ve vacía» (**bloqueada**) |
+| Lo mismo con una copia de `tests/` sin esa llamada | Aprobado completo, con cliente MCP de Codex |
+| `codesign --verify --deep --strict` | Aprobado |
+| `tests/async_frames.py` (app, helper, pruebas) | 0 fuera de marco |
+
+### Criterios de la sección 7
+
+| Criterio | Estado |
+|---|---|
+| La interpolada pasa por sus puntos | Aprobado (1e-9) |
+| G0, G1 y G2 numéricos | Aprobado: recta, arco y spline contra spline, a escalas 0,01, 1 y 50; costura cerrada; 4 uniones G2 tras arrastrar punto y vértice e insertar. G0 ≤ 6e-14 mm, dirección ≤ 3e-8, curvatura relativa ≤ 2e-8 |
+| Un perfil cerrado con splines se extruye | Aprobado hasta el rendimiento y el límite de puntos (F1, F2) |
+| Un punto de control regenera lo dependiente | Aprobado (suite) |
+| Guardar y reabrir conserva curva y restricciones | Aprobado (suite) |
+
+### Volúmenes contra cálculo independiente
+
+Área y centroide por muestreo de 4000 puntos por lado (Pappus para revolución), longitud por muestreo en barrido. Error relativo: extrusión, dos lados, revolución de 90° y 360°, hueco spline, resta, taladro, reflejo, relieve y saliente ≤ 2e-6; barrido con radios 0,5, 2 y 8 mm ≤ 6e-7. STEP exportado y reimportado con el mismo motor: 3512,799958 contra 3512,799480 mm³, con 5 `B_SPLINE_CURVE_WITH_KNOTS`.
+
+Rechazados con mensaje: cruces, lazos, toque, cúspide, retroceso colineal, ocho, área nula, polos repetidos, colisión del barrido y proyección de una cara con spline.
+
+### Fallos
+
+**F1 · Alta. El rendimiento con muchas splines congela la app.** Medidas en `FASE-28-RENDIMIENTO.md`.
+1. Rectángulo 300 × 100; convierte el lado inferior en spline con 64 puntos alternando v = −1 y −3.
+2. Abre una operación sobre él: la lista de regiones (`regionChoices`, hilo principal, en el cuerpo de la vista) tarda 0,58 s; con 126 puntos, 5,4 s. Extruir: 2,1 s y 23 s.
+3. Spline cerrada de 64 puntos (radio 100 ± 3, centro u = 200): revolución de 360°, 93 s. La misma forma con 64 arcos, 1 s.
+
+Causas observadas: comparación por parejas de todos los trozos sin descarte por cajas (`simple` en `profiles.cpp`), `regionChoices` sin atajo para un solo contorno, y el mallado de las superficies B-spline.
+
+**F2 · Media. El editor acepta 127 y 128 puntos de spline que el motor rechaza.** El boceto admite 128 (contrato), pero un lado son `puntos + 2` polos y el motor admite 128. Con 127 puntos en un lado (126 en una cerrada de un vértice), «Aplicar» falla con «necesita entre grado + 1 y 128 polos».
+
+**F3 · Media. «Eliminar punto» deja un boceto inválido.**
+1. Contorno de dos puntos: un lado spline con 1 punto y otro recto.
+2. Elimina P2. Queda un vértice con una spline de 1 punto, que vuelve a P1 sin área.
+3. «Aplicar» sigue activo y falla con «El perfil necesita entre 3 y 128 vértices». Deshacer lo recupera.
+
+### Observaciones (no bloquean)
+
+- Documentos anteriores (46) contra `main` `6896666`: mismas detenciones y mallas del mismo tamaño; 39 con el mismo volumen y 7 distintos, hasta 0,19 mm³ (9e-6 relativo), porque la integración nueva se aplica a cualquier B-spline. En `cilindro-tumbado` el valor nuevo (6142,212434) está más cerca del analítico (6142,212371) que el de `main` (6142,194045). Si el criterio es «idénticos», hay que decidirlo y anotarlo.
+- `fx_overlap` (interferencia) conserva la integración por defecto: 3512,04 contra 3512,80 mm³ en un cuerpo con spline.
+
+### Omitido
+
+Interfaz a mano, teclado y VoiceOver (no se pidió control de pantalla); asistente con modelo real; STEP en una aplicación externa. **La entrega no puede cerrarse sin ellos.**
+
 ## 28-E3, segunda validación · `6106277`
 
 **Resultado: aprobada**, con una observación media (F3) y una prueba obligatoria pendiente: la interfaz a mano (omitida). Según la sección 13, la entrega no puede declararse cerrada hasta ejecutarla.

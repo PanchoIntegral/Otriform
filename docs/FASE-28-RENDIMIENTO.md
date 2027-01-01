@@ -1,5 +1,29 @@
 # Fase 28 · Rendimiento
 
+## 28-E4 (`e68933e`)
+
+Apple M5, macOS 27.2, `-O`, una medición por fila.
+
+### Spline cerrada (radio 100 ± 3 mm, un vértice)
+
+| Puntos | Regiones | Extruir | Revolución 360° | Resolver G2 de costura | Arrastre con G2 |
+|---|---|---|---|---|---|
+| 16 | 5 ms | 28 ms | 2,2 s | 12 ms | 6 ms |
+| 64 | 0,84 s | 2,9 s | 93 s | 0,18 s | 91 ms |
+| 128 | motor lo rechaza (QA F2) | — | — | 0,91 s | 0,45 s |
+
+Referencia sin splines: revolución de 64 arcos, 1,0 s. En la revolución el motor construye el sólido en 0,8 s; el resto es mallado.
+
+### Rectángulo 300 × 100 con un lado spline en zigzag
+
+| Puntos | `regionChoices` (hilo principal) | Extruir |
+|---|---|---|
+| 32 | 58 ms | 0,20 s |
+| 64 | 0,58 s | 2,1 s |
+| 126 | 5,4 s | 23 s |
+
+Marcos asíncronos: 0 fuera (app 122, helper 1012, pruebas 305). No medido: memoria, apertura, giro del visor y fluidez del editor.
+
 ## 28-E3 corregida (`6106277`)
 
 Marcos asíncronos: 0 fuera (app, helper y pruebas). Tiempos de proyección no repetidos.
