@@ -5,7 +5,7 @@ private enum Panel { case draw, constrain, project }
 
 private enum DrawTool: String, CaseIterable {
     case vertex = "Añadir vértices", contour = "Nuevo contorno", point = "Punto auxiliar"
-    case line = "Línea o eje auxiliar", circle = "Círculo auxiliar"
+    case line = "Línea o eje auxiliar", circle = "Círculo auxiliar", spline = "Spline"
 }
 
 struct PolygonEditor: View {
@@ -33,7 +33,15 @@ struct PolygonEditor: View {
     @State private var problemTicket = 0
     @State private var picks: [SketchPick] = []
     /// Where the dragged point is asked to go next, while another position is being solved.
-    @State private var dragTarget: (vertex: Int, to: SIMD2<Double>)?
+    @State private var dragTarget: (vertex: Int, point: Int?, to: SIMD2<Double>)?
+    /// The spline point being dragged; `vertex` is its side.
+    @State private var draggingPoint: (vertex: Int, point: Int)?
+    /// The points of the spline being drawn.
+    @State private var draft: [SIMD2<Double>] = []
+    @State private var closedSpline = false
+    @State private var interpolated = true
+    @State private var controlPolygon = false
+    @State private var comb = false
     @State private var solving = false
     @State private var released = true
     @State private var edition = 0
@@ -77,7 +85,7 @@ struct PolygonEditor: View {
     }
 
     private static func extent(_ profile: PolygonSketch, _ triangles: [SIMD2<Double>]) -> Double {
-        let radius = (profile.vertices.map(\.position) + triangles).map { max(abs($0.x), abs($0.y)) }.max() ?? 60
+        let radius = (profile.vertices.map(\.position) + profile.vertices.flatMap { $0.spline?.points ?? [] } + triangles).map { max(abs($0.x), abs($0.y)) }.max() ?? 60
         return max(1, radius * 1.15)
     }
 
@@ -109,7 +117,8 @@ struct PolygonEditor: View {
         DispatchQueue.global(qos: .userInteractive).async {
             let result = Result {
                 var next = base
-                try next.move(goal.vertex, to: goal.to)
+                if let k = goal.point { try next.moveSplinePoint(goal.vertex, k, to: goal.to) }
+                else { try next.move(goal.vertex, to: goal.to) }
                 try next.solveRelations()
                 return next
             }
@@ -236,6 +245,7 @@ struct PolygonEditor: View {
                     if let previous = history.popLast() {
                         sketch = previous
                         lineStart = nil
+                        draft = []
                         selected = max(0, previous.vertices.count - 1)
                         store.issue = nil
                         warning = nil
@@ -254,7 +264,7 @@ struct PolygonEditor: View {
                     store.issue = nil
                     warning = nil
                     store.apply(result) { dismiss() }
-                }.buttonStyle(.borderedProminent).disabled(solving || !complete)
+                }.buttonStyle(.borderedProminent).disabled(solving || !complete || !draft.isEmpty)
             }
         }
         .padding(20).frame(minWidth: 810, idealWidth: 940, minHeight: 530, idealHeight: 620)
@@ -264,8 +274,8 @@ struct PolygonEditor: View {
             let existing = Set(next.pickable)
             picks.removeAll { !existing.contains($0) }
         }
-        .onChange(of: tool) { _, _ in lineStart = nil }
-        .onChange(of: panel) { _, _ in lineStart = nil }
+        .onChange(of: tool) { _, _ in (lineStart, draft) = (nil, []) }
+        .onChange(of: panel) { _, _ in (lineStart, draft) = (nil, []) }
         .onChange(of: sketch.projections, initial: true) { _, _ in checkReferences() }
         // What is about to be projected has to be in view.
         .onChange(of: preview) { _, next in if let next { span = max(span, Self.extent(next, triangles)) } }
@@ -274,7 +284,7 @@ struct PolygonEditor: View {
     private var complete: Bool {
         let solid = sketch.contours.filter { sketch.vertices[$0.lowerBound].construction != true }
         if sketch.isPath { return solid.first.map { $0.count >= 2 } ?? false }
-        return solid.allSatisfy { $0.count >= 3 } && (!solid.isEmpty || !sketch.bores.isEmpty)
+        return solid.allSatisfy { $0.count >= 3 || $0.contains { sketch.vertices[$0].spline != nil } } && (!solid.isEmpty || !sketch.bores.isEmpty)
     }
 
     /// The contour that new vertices go to: the one of the chosen point, unless it is auxiliary.
@@ -293,16 +303,28 @@ struct PolygonEditor: View {
     private func place(_ p: SIMD2<Double>) {
         guard abs(p.x) <= 10000, abs(p.y) <= 10000 else { warning = "Coordenadas fuera de rango."; return }
         if tool == .line && lineStart == nil { lineStart = p; return }
+        if tool == .spline {
+            guard draft.count < PolygonSketch.maxSplinePoints else { warning = "Demasiados puntos en la spline."; return }
+            guard draft.last.map({ length($0 - p) >= 0.001 }) ?? true else { warning = "Separa los puntos coincidentes de la spline."; return }
+            draft.append(p)
+            warning = nil
+            return
+        }
         let old = Set(sketch.vertices.map(\.id)), target = target
         change {
             switch tool {
             case .vertex:
                 guard $0.vertices.count < 128 else { throw CADFailure.message("Máximo de 128 vértices.") }
+                // The new point would split the closing side, and a spline there would be lost.
+                if let last = $0.vertices.indices.last(where: { i in sketch.contourID(i) == target }), $0.hasSide(last), $0.vertices[last].spline != nil {
+                    throw CADFailure.message("El lado de cierre es una spline. Inserta puntos en ella o conviértela en recta.")
+                }
                 $0.appendVertex(p, to: target)
             case .contour: try $0.addContour([p])
             case .point: try $0.addPoint(p)
             case .line: try $0.addLine(lineStart ?? p, p)
             case .circle: try $0.addCircle(p, radius: radius, construction: true)
+            case .spline: break // Collected above until it is finished.
             }
         }
         guard warning == nil else { return }
@@ -310,6 +332,38 @@ struct PolygonEditor: View {
         if let new = sketch.vertices.firstIndex(where: { !old.contains($0.id) }) {
             selected = new
             if tool == .contour { tool = .vertex }
+        }
+    }
+
+    private func finishSpline() {
+        var made: UUID?
+        change { made = try $0.drawSpline(draft, closed: closedSpline, interpolated: interpolated) }
+        guard warning == nil, let made else { return }
+        draft = []
+        selected = sketch.vertices.firstIndex { $0.id == made } ?? selected
+        tool = .vertex
+    }
+
+    @ViewBuilder private var splineTool: some View {
+        Picker("Forma", selection: $interpolated) {
+            Text("Por puntos de paso").tag(true)
+            Text("Por puntos de control").tag(false)
+        }
+        Toggle("Cerrada", isOn: $closedSpline).disabled(sketch.isPath)
+        Text(sketch.isPath ? "Continúa la trayectoria desde su último punto."
+             : closedSpline ? "Crea un contorno." : "Abierta crea una curva auxiliar. Para que forme parte de un contorno, convierte uno de sus lados.")
+            .font(.caption).foregroundStyle(.secondary)
+        ForEach(Array(draft.enumerated()), id: \.offset) { k, p in
+            HStack {
+                Text("\(k+1): U \(p.x.formatted()) · V \(p.y.formatted())").font(.callout)
+                Spacer()
+                Button("Quitar punto \(k+1) de la spline nueva", systemImage: "trash") { draft.remove(at: k) }.labelStyle(.iconOnly)
+            }
+        }
+        HStack {
+            Button("Terminar spline") { finishSpline() }.keyboardShortcut(.return, modifiers: .command).disabled(draft.count < 3)
+                .help("Con 3 puntos o más. ⌘↩")
+            Button("Descartar") { draft = [] }.disabled(draft.isEmpty)
         }
     }
 
@@ -325,6 +379,7 @@ struct PolygonEditor: View {
             Picker("Herramienta", selection: $tool) {
                 ForEach(DrawTool.allCases.filter { !sketch.isPath || $0 != .contour }, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            if tool == .spline { splineTool }
             if tool == .vertex { Text("Se añaden a: \(targetName)").font(.caption) }
             if tool == .circle {
                 LabeledContent("Radio (mm)") { TextField("Radio del círculo nuevo", value: $radius, format: .number).labelsHidden() }
@@ -336,6 +391,19 @@ struct PolygonEditor: View {
                     .accessibilityLabel(tool.rawValue + (tool == .line ? (lineStart == nil ? ", primer extremo" : ", segundo extremo") : "")
                                         + " en las coordenadas escritas")
             }.labelsHidden()
+            if sketch.isPath {
+                ForEach(sketch.sharpCurveCorners, id: \.to) { corner in
+                    Text("La esquina en P\(corner.to+1), junto a una curva, puede impedir el barrido.").font(.callout)
+                    Button("Suavizar P\(corner.to+1) (G1)") { change { try $0.smoothCorner(corner.from, corner.to) } }
+                        .help("Añade continuidad tangente: las dos curvas llegan con la misma dirección.")
+                }
+            }
+            if sketch.hasSplines {
+                Toggle("Polígono de control", isOn: $controlPolygon)
+                Toggle("Peine de curvatura", isOn: $comb)
+                Text("Arrastra los puntos de una spline; junto a un extremo cambian su tangente. ⌥ + clic en la curva inserta un punto.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Divider()
             Text("Vértices · \(sketch.vertices.count)").font(.headline)
             if sketch.vertices.indices.contains(selected) {
@@ -441,6 +509,14 @@ struct PolygonEditor: View {
         if sketch.hasSide(i) {
             Divider()
             Text("P\(i + 1) → P\(sketch.next(i) + 1)").font(.headline)
+        }
+        if vertex.spline != nil {
+            SplineControls(sketch: sketch, side: i) { change($0) }
+        } else if sketch.hasSide(i) {
+            Menu("Convertir en spline") {
+                Button("Por puntos de paso") { change { try $0.makeSpline(i) } }
+                Button("Por puntos de control") { change { try $0.makeSpline(i, interpolated: false) } }
+            }
             let mm = length(sketch.vector(i))
             Picker("Regla", selection: Binding(get: { vertex.rule }, set: { rule in
                 change { try $0.setSegment(i, rule: rule, length: mm) }
@@ -451,7 +527,7 @@ struct PolygonEditor: View {
                 Picker("Referencia", selection: Binding(get: { vertex.reference ?? -1 }, set: { ref in
                     change { $0.vertices[i].reference = ref }
                 })) {
-                    ForEach(sketch.sides.filter { $0 != i }, id: \.self) { j in
+                    ForEach(sketch.sides.filter { $0 != i && sketch.vertices[$0].spline == nil }, id: \.self) { j in
                         Text("P\(j+1) → P\(sketch.next(j)+1)").tag(j)
                     }
                 }
@@ -518,7 +594,7 @@ struct PolygonEditor: View {
                 }
                 context.fill(background, with: .color(.secondary.opacity(0.28)))
                 grid.draw(in: &context, size: size, step: step)
-                render(&context, points)
+                render(&context, points, grid)
                 for (h, opening) in sketch.openings.enumerated() where (0.001...10000).contains(opening.z) &&
                    abs(opening.x) <= 10000 && abs(opening.y) <= 10000 {
                     let center = grid.point(u: opening.x,v: opening.y)
@@ -540,6 +616,7 @@ struct PolygonEditor: View {
                 }
                 if panel == .project { drawPreview(&context, grid) }
                 if constraining { highlight(&context, grid) }
+                drawSplines(&context, grid)
                 if let lineStart {
                     let at = grid.point(u: lineStart.x, v: lineStart.y)
                     context.draw(Text("+ inicio").font(.caption.bold()), at: at, anchor: .leading)
@@ -555,15 +632,27 @@ struct PolygonEditor: View {
                     if let i = dragging, i >= 0 {
                         selected = i
                         dragStart = sketch
+                    } else if panel != .project, tool != .spline || constraining,
+                              let hit = splinePoint(near: drag.startLocation, grid) {
+                        selected = hit.vertex
+                        draggingPoint = hit
+                        dragStart = sketch
                     }
+                }
+                if let hit = draggingPoint {
+                    guard drag.translation != .zero, hypot(drag.translation.width, drag.translation.height) >= (constraining ? 4 : 1) else { return }
+                    let (u,v) = grid.position(at: drag.location, step: snap ? step : 0)
+                    dragTarget = (hit.vertex, hit.point, SIMD2(u,v))
+                    solveDrag()
+                    return
                 }
                 guard let i = dragging, i >= 0, !sketch.isProjected(vertex: i), drag.translation != .zero,
                       !constraining || hypot(drag.translation.width, drag.translation.height) >= 4 else { return }
                 let (u,v) = grid.position(at: drag.location, step: snap ? step : 0)
-                dragTarget = (i, SIMD2(u,v))
+                dragTarget = (i, nil, SIMD2(u,v))
                 solveDrag()
             }.onEnded { drag in
-                defer { dragging = nil }
+                defer { dragging = nil; draggingPoint = nil }
                 released = true
                 if !solving && dragTarget == nil { endDrag() }
                 if constraining {
@@ -573,7 +662,16 @@ struct PolygonEditor: View {
                     if let at = picks.firstIndex(of: pick) { picks.remove(at: at) } else { picks.append(pick) }
                     return
                 }
-                guard dragging == -1, panel == .draw else { return }
+                guard panel == .draw else { return }
+                // A spline may start or end at an existing point, which need not be on the grid.
+                if tool == .spline, let i = dragging, i >= 0, sketch.vertices.indices.contains(i) { place(sketch.vertices[i].position); return }
+                guard dragging == -1, draggingPoint == nil else { return }
+                let (x,y) = grid.position(at: drag.location, step: 0)
+                if tool != .spline, let i = sketch.spline(near: SIMD2(x,y), tolerance: 6 / grid.scale) {
+                    selected = i
+                    if NSEvent.modifierFlags.contains(.option) { change { try $0.insertSplinePoint(i, at: SIMD2(x,y)) } }
+                    return
+                }
                 let (u,v) = grid.position(at: drag.location, step: snap ? step : 0)
                 place(SIMD2(u,v))
             })
@@ -581,8 +679,60 @@ struct PolygonEditor: View {
                 Text("\(sketch.planeName)   ·   \(step.formatted()) mm").font(.caption.monospacedDigit())
                     .padding(6).background(.regularMaterial).allowsHitTesting(false)
             }
-            .accessibilityLabel("Perfil en \(sketch.planeName), \(sketch.contours.count) contornos, \(points.count) vértices, \(sketch.openings.count) círculos. \(SketchStatus(diagnosis, discarded: rejected != nil).text)")
+            .accessibilityLabel("Perfil en \(sketch.planeName), \(sketch.contours.count) contornos, \(points.count) vértices, \(sketch.vertices.count { $0.spline != nil }) splines, \(sketch.openings.count) círculos. \(SketchStatus(diagnosis, discarded: rejected != nil).text)")
         }.background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).clipped()
+    }
+
+    private func splinePoint(near location: CGPoint, _ grid: SketchGrid) -> (vertex: Int, point: Int)? {
+        for i in sketch.vertices.indices {
+            for (k, p) in (sketch.vertices[i].spline?.points ?? []).enumerated() {
+                let at = grid.point(u: p.x, v: p.y)
+                if hypot(at.x - location.x, at.y - location.y) < 9 { return (i, k) }
+            }
+        }
+        return nil
+    }
+
+    /// Control polygon, comb, points and tangent handles of the splines, and the one being drawn.
+    private func drawSplines(_ context: inout GraphicsContext, _ grid: SketchGrid) {
+        func point(_ p: SIMD2<Double>) -> CGPoint { grid.point(u: p.x, v: p.y) }
+        func line(_ list: [SIMD2<Double>]) -> Path { var path = Path(); path.addLines(list.map(point)); return path }
+        if comb {
+            for teeth in sketch.combs(size: 40 / grid.scale) {
+                for tooth in teeth { context.stroke(line([tooth.on, tooth.tip]), with: .color(.teal.opacity(0.5))) }
+                context.stroke(line(teeth.map(\.tip)), with: .color(.teal), lineWidth: 1.5)
+            }
+        }
+        if panel != .project {
+            for i in sketch.vertices.indices {
+                guard let spline = sketch.vertices[i].spline else { continue }
+                if controlPolygon, let curve = sketch.curve(side: i) {
+                    context.stroke(line(curve.poles), with: .color(.secondary), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+                if i == selected {
+                    let ends = [sketch.vertices[i].position, sketch.vertices[sketch.next(i)].position]
+                    for (end, neighbor) in zip(ends, [spline.points.first, spline.points.last]) {
+                        if let neighbor { context.stroke(line([end, neighbor]), with: .color(.orange), lineWidth: 1.5) }
+                    }
+                }
+                for p in spline.points {
+                    let at = point(p), box = CGRect(x: at.x-4, y: at.y-4, width: 8, height: 8)
+                    // Squares are control points; circles, points the curve goes through.
+                    context.fill(spline.interpolated ? Path(ellipseIn: box) : Path(box), with: .color(i == selected ? .orange : .accentColor))
+                }
+            }
+        }
+        if let first = draft.first {
+            let through = closedSpline && draft.count > 2 ? draft + [first] : draft
+            if through.count > 1 {
+                let curve = SplineCurve(through, interpolated: interpolated)
+                context.stroke(line((0...128).map { curve.evaluate(Double($0) / 128).position }), with: .color(.orange), lineWidth: 2)
+                if !interpolated { context.stroke(line(through), with: .color(.secondary), style: StrokeStyle(lineWidth: 1, dash: [3, 3])) }
+            }
+            for (k, p) in draft.enumerated() {
+                context.draw(Text("\(Image(systemName: "circle.fill")) \(k+1)").font(.caption2.bold()), at: point(p))
+            }
+        }
     }
 
     private static let auxiliaryDash: [CGFloat] = [10, 4, 2, 4]
@@ -631,7 +781,9 @@ struct PolygonEditor: View {
                 path.addEllipse(in: CGRect(x: c.x-r, y: c.y-r, width: 2*r, height: 2*r))
             } else if let i = sketch.vertices.firstIndex(where: { $0.id == pick.id }) {
                 path.move(to: point(sketch.vertices[i].position))
-                if let arc = sketch.arc(on: i) {
+                if sketch.vertices[i].spline != nil {
+                    for p in sketch.samples(side: i).dropFirst() { path.addLine(to: point(p)) }
+                } else if let arc = sketch.arc(on: i) {
                     let c = point(arc.center), from = sketch.vertices[i].position - arc.center
                     path.addRelativeArc(center: c, radius: arc.radius * grid.scale,
                                         startAngle: .radians(-atan2(from.y, from.x)), delta: .radians(-arc.sweep))
@@ -641,8 +793,14 @@ struct PolygonEditor: View {
         }
     }
 
-    private func render(_ context: inout GraphicsContext, _ points: [CGPoint]) {
+    private func render(_ context: inout GraphicsContext, _ points: [CGPoint], _ grid: SketchGrid) {
         func segment(_ i: Int, _ path: inout Path) {
+            if let spline = sketch.vertices[i].spline {
+                for p in sketch.samples(side: i, count: max(64, 8 * (spline.points.count + 1))).dropFirst() {
+                    path.addLine(to: grid.point(u: p.x, v: p.y))
+                }
+                return
+            }
             let a = points[i], b = points[sketch.next(i)]
             let angle = (sketch.vertices[i].arcDegrees ?? 0) * .pi / 180
             guard abs(angle) > 1e-10 else { path.addLine(to: b); return }
@@ -653,7 +811,7 @@ struct PolygonEditor: View {
                                 startAngle: .radians(atan2(a.y-center.y,a.x-center.x)), delta: .radians(-angle))
         }
         var fill = Path()
-        for r in sketch.contours where !sketch.isPath && r.count >= 3 && sketch.vertices[r.lowerBound].construction != true {
+        for r in sketch.contours where !sketch.isPath && (r.count >= 3 || r.contains { sketch.vertices[$0].spline != nil }) && sketch.vertices[r.lowerBound].construction != true {
             fill.move(to: points[r.lowerBound])
             for i in r { segment(i,&fill) }
             fill.closeSubpath()
@@ -674,9 +832,12 @@ struct PolygonEditor: View {
                                style: StrokeStyle(lineWidth: active ? 3 : 2, dash: auxiliary ? Self.auxiliaryDash : closing ? [6,4] : []))
                 if auxiliary {
                     let mark = reference.map { referenceMark($0) } ?? Text("aux")
-                    context.draw(mark.font(.caption2.bold()), at: CGPoint(x: (a.x+b.x)/2, y: (a.y+b.y)/2))
+                    // A closed spline begins and ends at one point: its mark goes on the curve.
+                    let on = sketch.vertices[i].spline == nil ? nil : sketch.evaluate(side: i, at: 0.5).position
+                    context.draw(mark.font(.caption2.bold()), at: on.map { grid.point(u: $0.x, v: $0.y) }
+                                 ?? CGPoint(x: (a.x+b.x)/2, y: (a.y+b.y)/2))
                 }
-                if dimensions && !auxiliary && hypot(a.x-b.x, a.y-b.y) > 40 {
+                if dimensions && !auxiliary && sketch.vertices[i].spline == nil && hypot(a.x-b.x, a.y-b.y) > 40 {
                     let value = length(sketch.vector(i)).formatted(.number.precision(.fractionLength(0...2)))
                     let prefix = sketch.vertices[i].rule == .free ? "" : String(sketch.vertices[i].rule.rawValue.prefix(1)) + " "
                     let steep = abs(a.y-b.y) > abs(a.x-b.x)

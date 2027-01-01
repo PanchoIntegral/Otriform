@@ -9,10 +9,21 @@ En **Dibujar**, **Herramienta** decide qué hace un clic. Sin ratón, escribe U 
 | Punto auxiliar | 1 clic |
 | Línea o eje auxiliar | 2 clics |
 | Círculo auxiliar | 1 clic en el centro, con el radio indicado |
+| Spline | 3 clics o más y **Terminar spline** (⌘↩) |
 
 La lista **Contornos** permite elegir, borrar y marcar cada uno como **Auxiliar** (también cada círculo). La geometría auxiliar se dibuja con trazo y punto y la palabra «aux»: admite restricciones, pero no genera sólidos.
 
 Si el perfil tiene varias regiones, extrusión y revolución permiten elegir varias al crearlas y generan un paso y un cuerpo por región, en un solo **Deshacer**. Relieve, corte y la edición de un paso existente usan una sola. Un paso detenido porque su región ya no existe se repara eligiendo otra en el inspector.
+
+# Splines
+
+Con la herramienta **Spline**, elige **Por puntos de paso** (la curva pasa por ellos) o **Por puntos de control** (le dan forma) y haz clic o escribe U y V. **Cerrada** crea un contorno; abierta crea una curva auxiliar y, en una trayectoria, continúa el recorrido desde su último punto.
+
+- Un lado recto o arco se cambia con **Convertir en spline**; **Convertir en recta** deshace el cambio de forma.
+- Los puntos se arrastran o se editan en la lista, donde también se insertan y eliminan. ⌥ + clic en la curva inserta uno.
+- La tangente de un extremo se ajusta moviendo el punto vecino: arrástralo o escribe su ángulo y distancia. Con puntos de control, el ángulo es la tangente.
+- **Polígono de control** y **Peine de curvatura** muestran cómo está construida y cómo se curva cada spline. El radio mínimo aparece escrito.
+- En **Restringir**, G1 (misma dirección) y G2 (además misma curvatura) unen dos lados consecutivos; G0 es el vértice que ya comparten. En una trayectoria se propone G1 donde una esquina junto a una curva puede impedir el barrido.
 
 # Geometría proyectada
 
