@@ -1,4 +1,8 @@
 #include "internal.hpp"
+#include <Geom_Curve.hxx>
+#include <TopoDS.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <BRep_Tool.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
@@ -31,8 +35,21 @@ FXMeasure measure(const TopoDS_Shape &shape) {
     bounds.Get(result.min[0], result.min[1], result.min[2],
                result.max[0], result.max[1], result.max[2]);
     GProp_GProps properties;
+    // The default integration misses by several percent across the knots of a B-spline.
+    bool knotted = false;
+    for (TopExp_Explorer edge(shape, TopAbs_EDGE); !knotted && edge.More(); edge.Next()) {
+        double first, last;
+        const auto curve = BRep_Tool::Curve(TopoDS::Edge(edge.Current()), first, last);
+        const auto spline = opencascade::handle<Geom_BSplineCurve>::DownCast(curve);
+        knotted = !spline.IsNull() && spline->NbKnots() > 2;
+    }
     BRepGProp::VolumeProperties(shape, properties);
     result.volume = properties.Mass();
+    if (knotted) { // Volume only: asking Gauss-Kronrod for the centre too takes seconds.
+        GProp_GProps exact;
+        BRepGProp::VolumePropertiesGK(shape, exact, 1e-5);
+        result.volume = exact.Mass();
+    }
     const auto center = properties.CentreOfMass();
     center.Coord(result.center[0], result.center[1], result.center[2]);
     return result;
