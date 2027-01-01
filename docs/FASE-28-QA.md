@@ -1,5 +1,38 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E4, tercera validación · `6664d81`
+
+**Resultado: devuelta** por F7, que ya estaba en la entrega y las dos validaciones anteriores no vieron. F4, F5 y F6 están corregidos: sus comprobaciones pasan y no cambiaron.
+
+| Comando (antes de añadir F7) | Resultado |
+|---|---|
+| `cmake` + `ctest`, `swift build` del MCP | Aprobado |
+| `scripts/build-app.sh --test`, con y sin `OTRIFORM_TEST_CODEX=1` | Falla solo en `checkMetalSheet` (**bloqueada**, pantalla) |
+| Lo mismo con una copia de `tests/` sin esa llamada, con Codex | Aprobado completo, regresiones 28.05 a 28.20 (F1 a F6) incluidas |
+| `codesign`, `tests/async_frames.py` | Aprobado; 0 fuera de marco |
+| Documentos anteriores (46) | Idénticos a `main` `6896666` |
+
+### Fallo que bloquea
+
+**F7 · Alta. El STEP de un redondeo o chaflán sobre una spline cerrada sale mal.**
+1. Extruye 8 mm la spline cerrada de 18 puntos de las regresiones.
+2. Redondeo de 0,5 mm en la cara 3 y exporta STEP: Otriform no puede importarlo («El resultado B-Rep no es válido»). Con chaflán importa, pero mide 23116 en lugar de 22689 mm³ y su malla 20631.
+
+En 40 splines cerradas al azar: redondeo, 35 de 38 no se pueden leer o miden mal; chaflán, 24 de 39. Con lados rectos o un solo lado spline, 0 de 160. Igual con el motor de `d1c304d`. No se probó en otro CAD. La exportación no avisa.
+
+### Límites que basta documentar
+
+- **Barrido con spline reimportado desde STEP:** se mide con la integración por defecto, como cualquier STEP con superficies libres en `main`. En 44 barridos: mediana 0,04 %, percentil 90 0,75 %, máximo 18 % (tubo fino, 23 puntos); 17 superan el 0,1 %. El documento original mide bien. Conviene corregirlo.
+- **Splines de 1 o 2 puntos y barridos reimportados** pierden la marca y se dejan vaciar. No hubo ningún cierre: 102 vaciados correctos sobre las formas generadas y 120 formas al azar, cada caso en su propio proceso.
+- Ningún cuerpo con splines se vacía, aunque la resta haya quitado toda la parte curva.
+- El panel del paso detenido por este motivo ofrece «Elegir otra cara», que no lo resuelve (leído en el código, no probado en la app).
+- Con caras libres se usa el mallador lento. Revolución de 90° de 64 puntos con chaflán: 25 s, fuera del hilo principal. La revolución cerrada sigue en 5,4 s.
+- 808 casos al azar: 4 mallas abiertas (2 redondeos y 2 barridos finos), con el mallador de siempre.
+
+### Omitido
+
+Interfaz a mano, teclado y VoiceOver; asistente con modelo real; STEP en una aplicación externa. **La entrega no puede cerrarse sin ellos.**
+
 ## 28-E4, segunda validación · `d882804`
 
 **Resultado: devuelta** por F4, F5 y F6. F1, F2 y F3 de la primera validación están corregidos y sus comprobaciones no cambiaron.

@@ -87,6 +87,21 @@ func checkSplineRegressions() throws {
     let hollow = Feature(operation: .detail(block.id, Detail(kind: .shell, face: 3, edge: 0), 0.5))
     _ = try Kernel.regenerate(Project(features: solid.features + [hollow]))
 
+    // F7: the STEP of a filleted or chamfered spline body can be read back with the same volume.
+    for (kind, title) in [(DetailKind.fillet, "redondeo"), (.chamfer, "chaflán")] {
+        let detail = Feature(operation: .detail(block.id, Detail(kind: kind, face: 3, edge: 0), 0.5))
+        let made = try Kernel.regenerate(Project(features: solid.features + [detail]))
+        let volume = made.bodies[0].volume
+        do {
+            let step = try Kernel.export(made.project, body: detail.id, stl: false, deflection: 0.05)
+            let read = Feature(operation: .imported(try Kernel.importSTEP(step)))
+            let again = try Kernel.regenerate(Project(features: [read])).bodies[0].volume
+            if abs(again - volume) > 1e-3 * volume {
+                failures.append("F7: STEP de un \(title) sobre spline mide \(again) mm³ y el original \(volume)")
+            }
+        } catch { failures.append("F7: STEP de un \(title) sobre spline no se puede importar: \(error.localizedDescription)") }
+    }
+
     if !failures.isEmpty { throw CADFailure.message("QA 28.20:\n" + failures.joined(separator: "\n")) }
     print("QA 28.20 regressions passed.")
 }
