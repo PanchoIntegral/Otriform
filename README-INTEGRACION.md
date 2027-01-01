@@ -6,7 +6,7 @@ Este documento dirige las fases 27 a 35 con agentes especializados, un orquestad
 
 > Lee README-INTEGRACION.md, actúa como orquestador, despliega los agentes necesarios y comienza la primera fase pendiente. Integra cada entrega únicamente después de superar las pruebas.
 
-**Trabajo en curso:** entrega 27-E2, regeneración incremental. Falta validar la integración con las pruebas de QA y publicar.
+**Trabajo en curso:** cierre de las fases 27 y 28. El código de ambas está en `main`. Las validaciones automáticas están aprobadas y en `main` local. Faltan las [pruebas manuales](README-ESTADO.md#pruebas-a-mano). No empieces 27.08 a 27.11: ya están implementadas.
 
 1. [Tablero de progreso](#1-tablero-de-progreso)
 2. [Agentes y turnos](#2-agentes-y-turnos)
@@ -40,19 +40,19 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 | 27.04 Integración en las operaciones | E1 | A, B | 🟢 | `fase27/27.04-motor`, `fase27/27.04-documento` | `72a490e`: 75 de 75 ediciones y suite completa con Codex |
 | 27.05 Diagnóstico y reparación | E1 | K, B | 🟢 | `fase27/27.05-calculo`, `fase27/27.05-interfaz` | `27b937a`. QA aprobó E1 con 647 ediciones al azar sin cambios silenciosos |
 | 27.06 Grafo de dependencias | E2 | B | 🟢 | `fase27/27.06-grafo` | `6d387c0`: 604 ediciones sin omitir ningún paso afectado. Unos 1 ms con 512 pasos |
-| 27.07 Regeneración incremental | E2 | M, A | 🟣 | `fase27/27.07-incremental`, `fase27/27.07-motor` | `77bf810`: editar el último de 100 pasos encadenados baja de 1,68 s a 0,20 s y solo rehace ese paso |
-| 27.08 Suprimir, reactivar y reordenar | E3 | B, K | ⬜ | | |
-| 27.09 Variables y ecuaciones | E3 | B, K | ⬜ | | |
-| 27.10 Configuraciones de piezas | E4 | B, K | ⬜ | | |
-| 27.11 Asistente y MCP | E4 | L | ⬜ | | |
-| 27.12 Validación completa | E4 | QA | ⬜ | | |
+| 27.07 Regeneración incremental | E2 | M, A | 🟢 | `fase27/27.07-incremental`, `fase27/27.07-motor` | `77bf810`: editar el último de 100 pasos encadenados baja de 1,68 s a 0,20 s y solo rehace ese paso. QA aprobó la entrega en `16fdeb7` |
+| 27.08 Suprimir, reactivar y reordenar | E3 | B, K | 🟣 | `main` | `f0e6160`. Prueba en `tests/HistoryChecks.swift`. Aprobada en lo automatizado en `ea9e876` |
+| 27.09 Variables y ecuaciones | E3 | B, K | 🟣 | `main` | `f0e6160`. Prueba en `tests/EquationChecks.swift`. Aprobada en lo automatizado en `ea9e876` |
+| 27.10 Configuraciones de piezas | E4 | B, K | 🟣 | `main` | `f0e6160`. Prueba en `tests/ConfigurationChecks.swift`. Aprobada en lo automatizado en `ea9e876` |
+| 27.11 Asistente y MCP | E4 | L | 🟣 | `main` | `f0e6160`. Pruebas en `tests/ChatChecks.swift` y `tests/mcp_stdio.py`. Aprobada en lo automatizado en `ea9e876` |
+| 27.12 Validación completa | E4 | QA | 🟣 | `fase28/28.25-validacion` | `ea9e876`, junto con 28.28. Faltan las pruebas manuales |
 
 ### Fases posteriores
 
 | Fase | Agentes principales | Depende de | Estado |
 |---|---|---|---|
 | 28 Sketcher profesional | C, K, B | 27-E1 | 🟡 [Plan](README-FASE-28.md) |
-| 29 Modelado avanzado de sólidos | A, D, K | 27-E1. Las curvas 3D esperan a la 28 | ⬜ |
+| 29 Modelado avanzado de sólidos | A, D, K | 27-E1. Las curvas 3D requieren validar 28.25 | 🟡 [Preparación](README-FASE-29.md) |
 | 30 Ensamblajes profesionales | E, B, M | 27-E2 | ⬜ |
 | 31 Planos de fabricación | F, K, B | 27-E1. La lista de materiales espera a la 30 | ⬜ |
 | 32 Interoperabilidad CAD | G, A, E | La jerarquía STEP espera a la 30 | ⬜ |
@@ -73,6 +73,9 @@ Añade una fila al terminar cada sesión, también si se interrumpe.
 | 28/12/2026 | `f0f5b41` | 27.06, 27.07 y corrección del vaciado, ya publicada en `main` (`4d75476`) | Motor 2/2 y suite de cada rama. Una cadena de 512 pasos no cabe entera en el límite: editar el último tarda 8,6 s y el pico llega a 1063 MiB | Validación de E2 |
 | 28/12/2026 | `e3154bb` | QA rechazó E2: un canto podía alterar un cuerpo guardado, y al renombrar un paso detenido los avisos conservaban el nombre anterior. Corregidos en `18d6050` | Motor 2/2, 5 series largas nuevas y batería de la app sin la captura de ventana, que necesita la pantalla desbloqueada | Segunda validación de E2 |
 | 28/12/2026 | `ab18e79` | Documentos de `870d43e` y pruebas de `2e3b63c` en `ca0d227` | AppKit recolocó la hoja fuera de lugar en el primer intento. Detrás del escritorio se detectó la vista vacía y se capturó dos veces la superficie real | Repetir QA y batería completa, pedir autorización antes de publicar |
+| 28/12/2026 | `16fdeb7` | **27-E2 aprobada por QA** y publicada. La fila estaba solo en la rama `integracion/27-E3` | Motor 2/2, 4830 casos sin alterar entradas y 3 series de 120 ediciones sin diferencias | 27.08 y 27.09 |
+| 31/12/2026 | `f0e6160` | 27.08 a 27.11, con otra implementación que la de `integracion/27-E3`. Esa rama se conserva y no se fusiona | Suite completa sin Codex como línea base de la fase 28 | 27.12 pendiente. La fase 28 se registra en [su plan](README-FASE-28.md#registro-de-sesiones) |
+| 01/01/2027 | `5712855` | Validación de 27.12, 28.25 y 28.28. La suite de `main` no pasaba: una prueba de la 28.26 era imposible y otra, la de Metal, estaba desactivada. La app no cambió | Motor, 52 comprobaciones con MCP, Codex y Metal, firma y marcos | En `main` local, sin publicar. Faltan las pruebas manuales |
 
 ## 2. Agentes y turnos
 
@@ -388,6 +391,8 @@ Cada bloque se puede entregar por separado. Antes de comenzar una fase, ORQ conv
 **Aceptación.** Un rectángulo con esquinas compartidas pasa de 8 grados de libertad a 4 con dos reglas horizontales y dos verticales, a 2 al fijar una esquina y a 0 con dos cotas. Una quinta regla redundante no baja de 0. Las restricciones incompatibles se identifican y se conserva el último estado válido. Una arista proyectada sigue a su original al editarla.
 
 ### Fase 29 · Modelado avanzado de sólidos
+
+[Plan de integración multiagente de la fase 29](README-FASE-29.md) · Tablero de tareas, turnos, contratos y pruebas de aceptación.
 
 - **Objetivo.** Las operaciones habituales de una pieza de plástico o mecanizada.
 - **Agentes.** A, D, K. **Depende de** 27-E1; los barridos por curvas 3D, de 28.5.
