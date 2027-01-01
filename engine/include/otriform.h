@@ -164,6 +164,15 @@ typedef struct { size_t side; const FXVector *poles; size_t poleCount; const dou
 typedef struct { const FXVector *points; size_t count; const FXSpline3 *splines; size_t splineCount; } FXPath3;
 int fx_validate_path3(const FXPath3 *path, FXError *error);
 FXShape *fx_sweep3(const FXPath3 *path, double radius, FXError *error);
+
+// Phase 29: a closed section in its plane, a contour or else a circle. start is the vertex where it begins, or -1.
+typedef struct { FXFrame frame; FXLoop loop; FXBore circle; int round, start, reversed; } FXSection;
+// An open path: in a principal plane (flat) or in space.
+typedef struct { int plane; const FXLoop *flat; const FXPath3 *space; } FXRoute;
+// The section is moved so that its centre is at the start of the path, where its plane must be normal to it.
+FXShape *fx_profile_sweep(const FXSection *section, const FXRoute *path, FXError *error);
+// Without guides, a surface through all the sections. With guides, patches that contain them.
+FXShape *fx_guided_loft(const FXSection *sections, size_t count, const FXRoute *guides, size_t lines, FXError *error);
 int fx_path3_motions(const FXPath3 *path, int count, int reversed, int follow, double *out, FXError *error);
 
 // Open NURBS surface. A separate type on purpose: it has no volume and cannot reach

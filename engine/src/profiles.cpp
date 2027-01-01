@@ -160,8 +160,10 @@ void simple(int plane, const TopoDS_Wire &wire, bool closed) {
     }
 }
 
+} // namespace
+namespace otriform {
 /// `closed` false is a path: count points and one side less. Paths with `exact` are checked for self-intersection even without splines.
-TopoDS_Wire profileWire(int plane, const FXLoop &loop, bool closed, bool exact = false) {
+TopoDS_Wire profileWire(int plane, const FXLoop &loop, bool closed, bool exact) {
     const FXPoint *points = loop.points;
     const size_t count = loop.count;
     const size_t least = !closed ? 2 : loop.splineCount ? 1 : 3;
@@ -214,12 +216,16 @@ TopoDS_Wire profileWire(int plane, const FXLoop &loop, bool closed, bool exact =
     if (loop.splineCount || exact) simple(plane,wire.Wire(),closed);
     return wire.Wire();
 }
+} // namespace otriform
+namespace {
 
 gp_Pnt spatial(const FXVector &p) {
     coordinate(p.x); coordinate(p.y); coordinate(p.z);
     return {p.x,p.y,p.z};
 }
 
+} // namespace
+namespace otriform {
 /// An open path in space that does not cross, touch or run over itself.
 TopoDS_Wire pathWire(const FXPath3 *path) {
     if (!path || !path->points || path->count<2 || path->count>128)
@@ -257,6 +263,8 @@ TopoDS_Wire pathWire(const FXPath3 *path) {
     if (!BRepAlgoAPI_Check(pieces.Wire()).IsValid()) throw std::runtime_error("La trayectoria se cruza o se toca a sí misma");
     return wire.Wire();
 }
+} // namespace otriform
+namespace {
 
 TopoDS_Face contourFace(int plane, const FXLoop &loop) {
     BRepBuilderAPI_MakeFace face(profileWire(plane,loop,true), true);

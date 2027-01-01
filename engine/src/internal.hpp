@@ -78,6 +78,8 @@ gp_Pnt point(int plane, double u, double v, double d = 0);
 TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes);
 /// One validated region, its wires in the order given: first the loops and then the bores.
 TopoDS_Face regionFace(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes);
+TopoDS_Wire profileWire(int plane, const FXLoop &loop, bool closed, bool exact = false);
+TopoDS_Wire pathWire(const FXPath3 *path);
 bool splined(const FXLoop *loops, size_t count);
 FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides = {}, size_t loops = 1, bool spline = false);
 void triangulate(const TopoDS_Shape &shape, double deflection, bool spline);

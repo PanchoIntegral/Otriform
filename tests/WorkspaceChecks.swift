@@ -739,6 +739,7 @@ struct WorkspaceChecks {
         try await checkDraft()
         try await checkRib()
         try await checkPatterns()
+        try await checkFreeform()
         try await checkSurfaces()
         try await checkDocuments()
         try await checkHistoryEditing()

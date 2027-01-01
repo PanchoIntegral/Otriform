@@ -27,7 +27,7 @@ func checkPatterns() async throws {
     let drill = hole(20, 30, 6)
     let line = repeated(drill) { ($0.count, $0.spacing) = (4, 20) }
     let four = try open(Project(features: [plate, drill, line]))
-    expect(near(four.bodies.last!.volume, 60000 - 360 * pi) && four.bodies.count == 1 && four.project.schemaVersion == 20,
+    expect(near(four.bodies.last!.volume, 60000 - 360 * pi) && four.bodies.count == 1 && four.project.schemaVersion == Project.currentVersion,
            "four holes \(four.bodies.last!.volume)")
     var wider = four.project
     wider.features[1].operation = hole(20, 30, 8).operation

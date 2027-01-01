@@ -196,6 +196,10 @@ enum Operation: Codable, Equatable {
     case featurePattern(seed: UUID, distribution: Distribution)
     case loft(UUID, UUID, Double)
     case sweep(UUID, Double)
+    /// A closed section carried along an open path.
+    case profileSweep(section: SectionUse, path: UUID)
+    /// A solid through sections in order; the guides are contained in its surface.
+    case guidedLoft(sections: [SectionUse], guides: [UUID])
     /// A path in space for a sweep to follow. It has no body of its own.
     case path3D(Path3D)
     case bend(SheetBend)
@@ -413,6 +417,8 @@ struct Feature: Codable, Identifiable {
         case .featurePattern(_, let pattern): "Patrón " + pattern.kind.title.lowercased() + " · \(pattern.total)"
         case .loft: "Transición"
         case .sweep: "Barrido"
+        case .profileSweep: "Barrido libre"
+        case .guidedLoft(let sections, let guides): "Transición guiada · \(sections.count) secciones" + (guides.isEmpty ? "" : ", \(guides.count) guías")
         case .path3D: "Trayectoria 3D"
         case .bend(let bend): "Chapa plegada " + bend.folds.map { $0.degrees.formatted() + "°" }.joined(separator:" y ")
         case .bearing: "Rodamiento de bolas"
@@ -438,7 +444,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 20 // Older builds cannot read a detail with two measures.
+    static let currentVersion = 21 // Older builds cannot read a detail with two measures.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -684,6 +690,16 @@ private extension Operation {
         let i = Int(role) - 100, hole = Int(role) - 100_000
         switch self {
         case .loft(let a, let b, _) where i >= 0: return side(i / 128, of: a) + side(i % 128, of: b)
+        // Side of the section and piece along the path.
+        case .profileSweep(let section, _) where i >= 0: return side(i / 256, of: section.sketch) + ".\(i % 256)"
+        // Named by what they lie between, so that another order or another guide is another face.
+        case .guidedLoft(let sections, let guides):
+            if role == 1 { return "a" + digest([sections.first!.sketch.uuidString]) }
+            if role == 2 { return "b" + digest([sections.last!.sketch.uuidString]) }
+            if guides.isEmpty { return "t\(i)" + digest(sections.map(\.sketch.uuidString)) }
+            let pair = i / 4096, guide = i % 4096 / 256
+            guard pair + 1 < sections.count, guides.indices.contains(guide) else { return "\(role)" }
+            return "g\(i % 256)" + digest([sections[pair].sketch.uuidString, sections[pair + 1].sketch.uuidString, guides[guide].uuidString])
         case .extrude(let id, _), .twoSided(let id, _, _), .relief(let id, _, _), .revolve(let id, _), .sweep(let id, _):
             if hole >= 0 {
                 guard case .polygon(let profile) = sketches[id] else { return "\(role)" }
@@ -1237,6 +1253,30 @@ enum Kernel {
                     }
                     let first = a.loops[0].points, last = b.loops[0].points
                     pointer = fx_loft(a.plane.rawValue,first,first.count,last,last.count,height,&error)
+                case .profileSweep, .guidedLoft:
+                    let placed = try operation.sections.map { use in
+                        try Freeform.place(use, in: sketches) { support in
+                            var frame = FXFrame()
+                            guard let shape = shapes[support.body], fx_frame(shape.pointer, support.face, &frame, &error) != 0
+                            else { throw CADFailure.message("Falta la cara de apoyo de una sección.") }
+                            return frame
+                        }
+                    }
+                    if case .profileSweep(_, let path) = operation {
+                        pointer = try Freeform.withSections(placed, starts: [-1]) { sections in
+                            try Freeform.withRoutes([path], in: sketches) { routes in
+                                var section = sections[0], route = routes[0]
+                                return fx_profile_sweep(&section, &route, &error)
+                            }
+                        }
+                    } else if case .guidedLoft(_, let guides) = operation {
+                        guard Set(guides).count == guides.count else { throw CADFailure.message("Una guía está repetida.") }
+                        pointer = try Freeform.withSections(placed, starts: placed.starts()) { sections in
+                            try Freeform.withRoutes(guides, in: sketches) { routes in
+                                fx_guided_loft(sections, sections.count, routes, routes.count, &error)
+                            }
+                        }
+                    } else { preconditionFailure("Checked by the case") }
                 case .sweep(let id, let radius):
                     if case .path3D(let path) = sketches[id] {
                         pointer = path.withEnginePath { fx_sweep3($0, radius, &error) }

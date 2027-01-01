@@ -150,6 +150,15 @@ private func checkChatSchema() throws {
             var start = type == "update_copies" ? Project(features: [body, copy, hole]) : project
             // A rib follows an open path.
             if type == "rib" || type == "curve_feature_pattern" { start.features.append(path) }
+            // A free sweep takes a section across the start of the path; a transition, sketches in order.
+            if type == "profile_sweep" {
+                let section = Feature(operation: .sketch(.yz, false, 0, 0, 2, 2))
+                start = Project(features: [section, path])
+                (value["target"], value["tool"], value["offsetMm"]) = (section.id.uuidString, path.id.uuidString, 0)
+            }
+            if type == "guided_loft" {
+                (value["sectionIds"], value["offsetsMm"], value["guideIds"]) = ([sketch.id.uuidString, sketch.id.uuidString], [0, 10], [String]())
+            }
             // Patterns repeat a step, not a body.
             if ["linear_feature_pattern", "circular_feature_pattern", "curve_feature_pattern", "mirror_feature"].contains(type) {
                 start = Project(features: type == "curve_feature_pattern" ? [body, hole, path] : [body, hole])
@@ -170,7 +179,7 @@ private func checkChatSchema() throws {
             covered.insert(type)
         }
     }
-    precondition(covered.count == 60, "\(covered.count) \(covered)")
+    precondition(covered.count == 62, "\(covered.count) \(covered)")
 }
 
 /// Names, batches and what the history lists of them.

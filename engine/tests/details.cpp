@@ -228,6 +228,87 @@ static void checkRepeat() {
           "repeat: follows it");
 }
 
+// A section along a path and a solid through three squares, with and without guides.
+static void checkFreeform() {
+    FXError error{};
+    const auto volume = [&](const auto &shape) {
+        FXMeasure m{};
+        if (!shape || !fx_measure(shape.get(), &m, &error)) { std::fprintf(stderr, "freeform: %s\n", error.message); return -1.0; }
+        return m.volume;
+    };
+    const FXPoint rect[] = {{0, 0, 0}, {8, 0, 0}, {8, 5, 0}, {0, 5, 0}};
+    FXSection section{{{0, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {rect, 4, nullptr, 0}, {0, 0, 0}, 0, -1, 0};
+    const FXVector straight[] = {{0, 0, 0}, {100, 0, 0}};
+    const FXPath3 line{straight, 2, nullptr, 0};
+    FXRoute path{0, nullptr, &line};
+    check(std::abs(volume(own(fx_profile_sweep(&section, &path, &error))) - 4000) < 0.001, "freeform: straight sweep");
+    const FXVector poles[] = {{0, 0, 0}, {30, 0, 0}, {60, 20, 10}, {90, 20, 30}};
+    const double knots[] = {0, 1};
+    const int mults[] = {4, 4};
+    const FXSpline3 bend{0, poles, 4, knots, mults, 2, 3};
+    const FXVector ends[] = {poles[0], poles[3]};
+    const FXPath3 curved{ends, 2, &bend, 1};
+    path.space = &curved;
+    // Area by length: longer than the chord (97 mm) and shorter than the control polygon (104 mm).
+    const double swept = volume(own(fx_profile_sweep(&section, &path, &error)));
+    check(swept > 40 * 97 && swept < 40 * 104, "freeform: spline sweep");
+    section.frame = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    path.space = &line;
+    check(!fx_profile_sweep(&section, &path, &error), "freeform: section along the path");
+
+    std::vector<std::vector<FXPoint>> squares;
+    std::vector<FXSection> sections;
+    for (int i = 0; i < 3; ++i) {
+        const double h = 5 + 2.5 * i;
+        squares.push_back({{-h, -h, 0}, {h, -h, 0}, {h, h, 0}, {-h, h, 0}});
+    }
+    for (int i = 0; i < 3; ++i)
+        sections.push_back({{{0, 0, 15.0 * i}, {1, 0, 0}, {0, 1, 0}}, {squares[i].data(), 4, nullptr, 0}, {0, 0, 0}, 0, -1, 0});
+    check(std::abs(volume(own(fx_guided_loft(sections.data(), 3, nullptr, 0, &error))) - 7000) < 100, "freeform: plain loft");
+    std::vector<std::vector<FXVector>> corners;
+    for (auto [x, y] : {std::pair{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})
+        corners.push_back({{5.0 * x, 5.0 * y, 0}, {7.5 * x, 7.5 * y, 15}, {10.0 * x, 10.0 * y, 30}});
+    std::vector<FXPath3> paths;
+    for (const auto &c : corners) paths.push_back({c.data(), c.size(), nullptr, 0});
+    std::vector<FXRoute> guides;
+    for (const auto &p : paths) guides.push_back({0, nullptr, &p});
+    check(std::abs(volume(own(fx_guided_loft(sections.data(), 3, guides.data(), 4, &error))) - 7000) < 0.01, "freeform: four guides");
+    check(std::abs(volume(own(fx_guided_loft(sections.data(), 3, guides.data(), 1, &error))) - 7000) < 0.5, "freeform: one guide");
+
+    // The same crossings with a bulge between them: the surface changes and holds the guide.
+    const FXVector bulged[] = {{5, 5, 0}, {8, 8, 7.5}, {7.5, 7.5, 15}, {10, 10, 30}};
+    const FXPath3 bulge{bulged, 4, nullptr, 0};
+    auto moved = guides;
+    moved[2].space = &bulge;
+    auto swollen = own(fx_guided_loft(sections.data(), 3, moved.data(), 4, &error));
+    check(volume(swollen) > 7010, "freeform: a moved guide");
+    // A cube of 0.002 mm round each point of the guide straddles the surface: it is within 0.001 mm of it.
+    for (int i = 0; i + 1 < 4; ++i) {
+        const FXVector a = bulged[i], b = bulged[i + 1];
+        auto dot = own(fx_box(0.002, 0.002, 0.002, &error));
+        FXMeasure m{};
+        check(dot && fx_measure(dot.get(), &m, &error), "freeform: dot");
+        const double shift[12] = {1, 0, 0, (a.x + b.x) / 2 - (m.min[0] + m.max[0]) / 2, 0, 1, 0, (a.y + b.y) / 2 - (m.min[1] + m.max[1]) / 2,
+                                  0, 0, 1, (a.z + b.z) / 2 - (m.min[2] + m.max[2]) / 2};
+        auto at = own(fx_move(dot.get(), shift, &error));
+        double shared = 0;
+        check(at && fx_overlap(at.get(), swollen.get(), &shared, &error) && shared > 1e-10 && shared < 7.9e-9, "freeform: guide on the surface");
+    }
+    const FXVector away[] = {{20, 20, 0}, {30, 30, 30}};
+    const FXPath3 missing{away, 2, nullptr, 0};
+    const FXRoute wrong{0, nullptr, &missing};
+    check(!fx_guided_loft(sections.data(), 3, &wrong, 1, &error), "freeform: guide that misses");
+    const FXVector twice[] = {{5, 5, 0}, {-5, -5, 0.0001}, {7.5, 7.5, 15}, {10, 10, 30}};
+    const FXPath3 again{twice, 4, nullptr, 0};
+    const FXRoute back{0, nullptr, &again};
+    check(!fx_guided_loft(sections.data(), 3, &back, 1, &error), "freeform: guide that crosses twice");
+    const FXVector knot[] = {{0, 0, 0}, {20, 0, 0}, {20, 10, 0}, {10, -10, 0}};
+    const FXPath3 crossing{knot, 4, nullptr, 0};
+    path.space = &crossing;
+    section.frame = {{0, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    check(!fx_profile_sweep(&section, &path, &error), "freeform: path that crosses itself");
+}
+
 void checkDetails() {
     auto box = own(fx_box(60, 40, 10, &error));
     FXMeasure size{};
@@ -307,4 +388,5 @@ void checkDetails() {
     checkDraft();
     checkRib();
     checkRepeat();
+    checkFreeform();
 }

@@ -1,6 +1,6 @@
 # Modelado de sólidos
 
-Guía de las operaciones de la fase 29. Hoy están las cuatro primeras entregas.
+Guía de las operaciones de la fase 29. Hoy están las cinco primeras entregas.
 
 ## Redondeo variable
 
@@ -100,3 +100,26 @@ Repite lo que hizo una perforación, un corte, un relieve o una nervadura, sin v
 - Una perforación en patrón de agujeros (las rejillas y coronas) no es un original admitido.
 
 Los tipos del asistente y de MCP son `linear_feature_pattern`, `circular_feature_pattern`, `curve_feature_pattern` y `mirror_feature`. Los documentos con patrones de operaciones usan la versión 20.
+
+## Barrido libre
+
+Lleva un contorno cerrado cualquiera a lo largo de una trayectoria abierta. El barrido circular de antes sigue igual.
+
+1. Dibuja la trayectoria (plana o 3D) y el boceto de la sección, en un plano **perpendicular al inicio** de la trayectoria.
+2. Selecciona el boceto: **Crear → Barrido libre** y elige la trayectoria.
+3. El centro de la sección se coloca en el inicio. La sección no puede tener huecos.
+
+## Transición guiada
+
+Une en orden dos o más bocetos cerrados, sin huecos, con guías opcionales.
+
+1. Selecciona el primer boceto: **Crear → Transición guiada** y elige el segundo.
+2. En el inspector añade, quita y reordena secciones; cada una tiene su **desfase**, su **punto inicial** y su sentido. Los números del visor marcan dónde empieza cada una.
+3. Las **guías** son trayectorias abiertas que tocan cada sección una vez, en orden. Quedan contenidas en la superficie.
+
+- Sin guías se crea una superficie por todas las secciones.
+- Si una guía no cruza una sección, la toca dos veces o se cruza con otra, no se crea nada: nunca se sustituye por una transición sin guías.
+- Con guías, los puntos iniciales no cuentan: la correspondencia la dan las guías.
+- Reordenar las secciones o quitar una guía cambia los nombres de las caras; lo que las usaba queda detenido.
+
+Los tipos del asistente y de MCP son `profile_sweep` y `guided_loft`. Estos documentos usan la versión 21.

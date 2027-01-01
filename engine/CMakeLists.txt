@@ -6,6 +6,7 @@ add_library(OtriformEngine STATIC
     src/engine.cpp
     src/history.cpp
     src/profiles.cpp
+    src/freeform.cpp
     src/operations.cpp
     src/mechanical.cpp
     src/mesh.cpp

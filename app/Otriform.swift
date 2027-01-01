@@ -500,6 +500,11 @@ struct EditFields: View {
     var click: FaceClick? = nil
     /// The open paths a rib can follow.
     var paths: [(id: UUID, name: String)] = []
+    /// The closed sketches and open paths a free sweep or a transition can use.
+    var sectionSketches: [FreeformFields.Sketch] = []
+    var routes: [FreeformFields.Sketch] = []
+    /// The sketches sections are drawn in, to mark where each starts.
+    var drawn: [UUID: Operation] = [:]
     /// The curves a pattern can follow.
     var curves: [(id: UUID, name: String)] = []
     @State private var sides: [DetailSide] = []
@@ -523,9 +528,12 @@ struct EditFields: View {
          reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
          invalidatePreview: @escaping () -> Void, findSides: @escaping (Feature) async -> [DetailSide] = { _ in [] },
          mark: @escaping ([ViewportMark]) -> Void = { _ in }, click: FaceClick? = nil, paths: [(id: UUID, name: String)] = [],
-         curves: [(id: UUID, name: String)] = [], apply: @escaping (Feature) -> Void) {
+         curves: [(id: UUID, name: String)] = [], sectionSketches: [FreeformFields.Sketch] = [], routes: [FreeformFields.Sketch] = [], drawn: [UUID: Operation] = [:], apply: @escaping (Feature) -> Void) {
         self.paths = paths
         self.curves = curves
+        self.sectionSketches = sectionSketches
+        self.routes = routes
+        self.drawn = drawn
         self.click = click
         self.findSides = findSides
         self.mark = mark
@@ -806,6 +814,9 @@ struct EditFields: View {
                 }.pickerStyle(.segmented)
                 number("depth", "Profundidad", depth)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
+            case .profileSweep, .guidedLoft:
+                FreeformFields(operation: $operation, sketches: sectionSketches, paths: routes)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview)
             case .featurePattern(_, let pattern):
                 Picker("Tipo", selection: Binding(get: { pattern.kind }, set: { kind in
                     ["distance", "angle", "offset"].forEach(clearEntry)
@@ -1060,8 +1071,21 @@ struct EditFields: View {
                 ViewportMark(text: "Crece", at: face.centre + normal * (detail.reversed == true ? -reach : reach), from: face.centre)]
     }
 
+    /// Where each section starts, joined in order. Sections drawn on a face are left out: their frame is in the engine.
+    private var sectionMarks: [ViewportMark] {
+        let placed = operation.sections.compactMap { use in try? Freeform.place(use, in: drawn) { _ in throw CADFailure.message("") } }
+        var previous: SIMD3<Float>?
+        return zip(placed, placed.starts()).enumerated().map { i, pair in
+            let (section, start) = pair
+            let at = SIMD3<Float>(section.corners.indices.contains(start) ? section.corners[start] : section.centre)
+            defer { previous = at }
+            return ViewportMark(text: "\(i + 1)", at: at, from: previous)
+        }
+    }
+
     /// Start and end, or faces A and B, of a detail with two measures; or those of a draft or a rib.
     private var marks: [ViewportMark] {
+        if !sectionMarks.isEmpty { return sectionMarks }
         if !ribMarks.isEmpty { return ribMarks }
         if !draftMarks.isEmpty { return draftMarks }
         guard let selection = operation.selection, let anchoring = selection.anchoring else { return [] }
@@ -1309,6 +1333,26 @@ struct WorkspaceView: View {
         store.project.features.prefix { $0.id != step }.compactMap { feature in
             guard case .polygon(let profile) = feature.operation, profile.isPath else { return nil }
             return (feature.id, feature.title)
+        }
+    }
+
+    private func sectionSketches(before step: UUID) -> [FreeformFields.Sketch] {
+        store.project.features.prefix { $0.id != step }.compactMap { feature in
+            if case .polygon(let profile) = feature.operation, !profile.isPath {
+                return FreeformFields.Sketch(id: feature.id, name: feature.title, regions: profile.regionChoices,
+                                             points: profile.loops.count == 1 && profile.bores.isEmpty ? profile.loops[0].points.count : 0)
+            }
+            return feature.operation.section == nil ? nil : FreeformFields.Sketch(id: feature.id, name: feature.title)
+        }
+    }
+
+    private func routeSketches(before step: UUID) -> [FreeformFields.Sketch] {
+        store.project.features.prefix { $0.id != step }.compactMap { feature in
+            switch feature.operation {
+            case .path3D: return FreeformFields.Sketch(id: feature.id, name: feature.title)
+            case .polygon(let path) where path.isPath && path.support == nil: return FreeformFields.Sketch(id: feature.id, name: feature.title)
+            default: return nil
+            }
         }
     }
 
@@ -1764,7 +1808,9 @@ struct WorkspaceView: View {
                                findSides: store.sides, mark: { store.marks = $0 },
                                click: wallClick,
                                paths: openPaths(before: feature.id),
-                               curves: curves(before: feature.id)) { edited in
+                               curves: curves(before: feature.id), sectionSketches: sectionSketches(before: feature.id),
+                               routes: routeSketches(before: feature.id),
+                               drawn: Dictionary(store.project.features.map { ($0.id, $0.operation) }, uniquingKeysWith: { $1 })) { edited in
                         switch edited.operation {
                         case .polygon, .path3D: openProfile(edited)
                         default: store.apply(edited) { draft = nil }
@@ -2050,6 +2096,21 @@ struct WorkspaceView: View {
         }
         Button("Trayectoria 3D…") {
             openProfile(Feature(operation: .path3D(Path3DEditor.start)))
+        }
+        if let selection, (selection.operation.section != nil || { if case .polygon(let p) = selection.operation { !p.isPath } else { false } }()) {
+            let paths = routeSketches(before: UUID())
+            Menu("Barrido libre") {
+                ForEach(paths) { path in
+                    Button(path.name) { draft = Feature(operation: .profileSweep(section: SectionUse(sketch: selection.id), path: path.id)) }
+                }
+            }.disabled(paths.isEmpty)
+            Menu("Transición guiada") {
+                ForEach(sectionSketches(before: UUID()).filter { $0.id != selection.id }) { other in
+                    Button("→ \(other.name)") {
+                        draft = Feature(operation: .guidedLoft(sections: [SectionUse(sketch: selection.id), SectionUse(sketch: other.id, offset: 20)], guides: []))
+                    }
+                }
+            }
         }
         if let selection, case .path3D = selection.operation {
             Button("Barrido circular · Sweep…") { draft = Feature(operation: .sweep(selection.id,1)) }

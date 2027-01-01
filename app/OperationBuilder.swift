@@ -175,6 +175,15 @@ private struct Reader {
         case "revolve": operation = .revolve(try target(), try need(item.degrees, "degrees"))
         case "loft": operation = .loft(try target(), try tool(), try need(item.heightMm, "heightMm"))
         case "sweep": operation = .sweep(try target(), try need(item.radiusMm, "radiusMm"))
+        case "profile_sweep":
+            operation = .profileSweep(section: SectionUse(sketch: try target(), offset: try need(item.offsetMm, "offsetMm")), path: try tool())
+        case "guided_loft":
+            let ids = try need(item.sectionIds, "sectionIds"), offsets = try need(item.offsetsMm, "offsetsMm")
+            guard (2...32).contains(ids.count), offsets.count == ids.count else {
+                throw CADFailure.message("guided_loft necesita de 2 a 32 secciones y un desfase por cada una.")
+            }
+            operation = .guidedLoft(sections: try ids.indices.map { SectionUse(sketch: try reference(ids[$0], "sectionIds"), offset: offsets[$0]) },
+                                    guides: try need(item.guideIds, "guideIds").map { try reference($0, "guideIds") })
         case "emboss", "engrave":
             let support = SketchSupport(body: try target(), face: try need(item.faceNumber, "faceNumber"))
             let sketch = Feature(operation: .polygon(try profile(on: support)))

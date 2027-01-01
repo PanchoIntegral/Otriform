@@ -355,7 +355,7 @@ extension PolygonSketch {
     }
 
     /// Calls `body` with the loops as the engine takes them; the pointers live only during the call.
-    static func withEngineLoops<T>(_ points: [[FXPoint]], _ splines: [[SplineSide]], _ body: ([FXLoop]) -> T) -> T {
+    static func withEngineLoops<T>(_ points: [[FXPoint]], _ splines: [[SplineSide]], _ body: ([FXLoop]) throws -> T) rethrows -> T {
         var release: [() -> Void] = []
         defer { release.forEach { $0() } }
         func keep<E>(_ list: [E]) -> UnsafePointer<E> {
@@ -374,6 +374,6 @@ extension PolygonSketch {
             return FXLoop(points: keep(points[n]), count: points[n].count,
                           splines: spans.isEmpty ? nil : keep(spans), splineCount: spans.count)
         }
-        return body(loops)
+        return try body(loops)
     }
 }

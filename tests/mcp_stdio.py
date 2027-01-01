@@ -70,7 +70,12 @@ try:
                     resultRef="r", name="Base"),
                dict(type="create_box", name="Brida", resultRef="f", widthMm=100, lengthMm=60, heightMm=10),
                dict(type="through_hole", target="f", xMm=20, yMm=30, diameterMm=6, axis="+Z", resultRef="h", name="Brida"),
-               dict(type="linear_feature_pattern", target="h", count=4, axis="X", distanceMm=20, resultRef="l", name="Brida")]
+               dict(type="linear_feature_pattern", target="h", count=4, axis="X", distanceMm=20, resultRef="l", name="Brida"),
+               dict(type="create_sketch", name="Seccion", resultRef="se", plane="YZ", profile="circle", xMm=0, yMm=0, radiusMm=2),
+               dict(type="create_path", name="Eje", resultRef="ej", plane="XY", pointsMm=[[0, 0], [50, 0]], arcsDegrees=[]),
+               dict(type="profile_sweep", target="se", tool="ej", offsetMm=0, resultRef="sw", name="Conducto"),
+               dict(type="create_sketch", name="Boca", resultRef="bo", plane="XY", profile="circle", xMm=0, yMm=0, radiusMm=5),
+               dict(type="guided_loft", sectionIds=["bo", "bo"], offsetsMm=[0, 10], guideIds=[], resultRef="tr", name="Tolva")]
     for op in details:
         assert op.keys() == schema[op["type"]]["properties"].keys(), op
     assert set(schema["variable_fillet"]["required"]) == {"type", "target", "resultRef", "name", "edgeNumber", "startMm",
@@ -80,7 +85,7 @@ try:
     assert not proposal.get("isError"), proposal
     plan = json.loads(proposal["content"][0]["text"])
     volumes = sorted(item["volumeMm3"] for item in plan["measurements"])
-    assert all(abs(a - b) < 0.01 for a, b in zip(volumes, [12800, 23479.5843, 23960, 58869.0266])), plan
+    assert all(abs(a - b) < 0.01 for a, b in zip(volumes, [628.3185, 785.3982, 12800, 23479.5843, 23960, 58869.0266])), plan
     result = call("tools/call", {"name": "discard_plan", "arguments": dict(documentId=document, planId=plan["planId"])}, 21)
     assert json.loads(result["content"][0]["text"])["status"] == "discarded", result
     request.update(baseRevision=-1, requestId="stale", operations=[

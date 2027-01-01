@@ -34,6 +34,9 @@ struct AgentOperation: Codable, Equatable {
     let side: String?
     let reversed: Bool?
     let follow: Bool?
+    let sectionIds: [String]?
+    let offsetsMm: [Double]?
+    let guideIds: [String]?
     let dxMm: Double?
     let dyMm: Double?
     let dzMm: Double?
@@ -190,6 +193,7 @@ extension Feature {
                           (part == .nut ? size.dimensions.nut : size.dimensions.thickness)]
         case .loft(_, _, let h): parameters = ["height": h]
         case .sweep(_, let r): parameters = ["radius": r]
+        case .profileSweep, .guidedLoft: parameters = Dictionary(uniqueKeysWithValues: operation.sections.enumerated().map { ("offset\($0.offset + 1)", $0.element.offset) })
         case .mate(_, _, _, let gap): parameters = ["gap": gap]
         case .twoSided(_, let h, let r): parameters = ["height": h, "reverse": r]
         case .extrude(_, let h): parameters = ["height": h]
