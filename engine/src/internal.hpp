@@ -42,7 +42,7 @@ using Faces = NCollection_IndexedDataMap<TopoDS_Shape, std::vector<FXOrigin>, To
 //   fx_press                     Start, End. Its sides are generated from the pressed face and each neighbour
 //   fx_gear                      Start, End, Side + 6 * tooth + (0 root line, 1 flank, 2 tip, 3 flank, 4 root line, 5 root), Hole
 //   fx_loft                      Start, End, Side + 128 * side of the first profile + side of the last one
-//   fx_sweep                     Start, End, Side + segment of the path
+//   fx_sweep, _curve, 3          Start, End, Side + segment of the path
 //   fx_countersink               the hole, then the cone with Second added
 //   fx_thread                    the stock, then the groove: Second + Start, Second + End, Side + 4 * turn + (0 lower flank, 1 outside the stock, 2 upper flank, 3 root)
 //   fx_bearing                   per race (0 inner, 10 outer): Start, End, Wall outside, Second + Wall bore, 7 track. Side + index of the ball

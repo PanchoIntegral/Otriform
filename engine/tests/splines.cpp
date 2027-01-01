@@ -1,7 +1,9 @@
 #include "otriform.h"
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <set>
@@ -51,6 +53,95 @@ std::multiset<uint32_t> roles(const Shape &shape) {
     return result;
 }
 bool near(double a, double b) { return std::abs(a-b) < 1e-6*std::max(1.0,std::abs(b)); }
+
+// Enclosed volume of the mesh; every side of a triangle has to be met by another going the other way.
+double closedMesh(const Shape &shape) {
+    FXMesh mesh{};
+    expect(fx_mesh(shape.get(),0.05,&mesh,&error), "path3: mesh");
+    std::map<std::array<long,6>,int> sides;
+    double sum = 0;
+    for (size_t i = 0; i+2 < mesh.count; i += 3) {
+        const auto &a = mesh.vertices[i], &b = mesh.vertices[i+1], &c = mesh.vertices[i+2];
+        sum += (a.x*(double(b.y)*c.z-double(b.z)*c.y) - a.y*(double(b.x)*c.z-double(b.z)*c.x) + a.z*(double(b.x)*c.y-double(b.y)*c.x))/6;
+        std::array<long,3> p[3];
+        for (int k = 0; k < 3; ++k) { const auto &v = mesh.vertices[i+k]; p[k] = {std::lround(v.x*2000),std::lround(v.y*2000),std::lround(v.z*2000)}; }
+        if (p[0]==p[1] || p[1]==p[2] || p[2]==p[0]) continue;
+        for (int k = 0; k < 3; ++k) {
+            const auto &from = p[k], &to = p[(k+1)%3];
+            const bool forward = from < to;
+            const auto &low = forward ? from : to, &high = forward ? to : from;
+            sides[{low[0],low[1],low[2],high[0],high[1],high[2]}] += forward ? 1 : -1;
+        }
+    }
+    fx_free_mesh(mesh);
+    for (const auto &[side,balance] : sides) check(!balance, "path3: closed mesh");
+    return sum;
+}
+
+void checkPath3() {
+    const auto sweep = [](const std::vector<FXVector> &points, const std::vector<FXSpline3> &splines, double radius) {
+        const FXPath3 path{points.data(),points.size(),splines.data(),splines.size()};
+        return own(fx_sweep3(&path,radius,&error));
+    };
+    const auto valid = [](const std::vector<FXVector> &points, const std::vector<FXSpline3> &splines = {}) {
+        const FXPath3 path{points.data(),points.size(),splines.data(),splines.size()};
+        return fx_validate_path3(&path,&error) == 1;
+    };
+    const double knots[] = {0,1};
+    const int mults[] = {4,4};
+    const auto bezier = [&](size_t side, const std::vector<FXVector> &poles) { return FXSpline3{side,poles.data(),4,knots,mults,2,3}; };
+
+    const auto rod = sweep({{0,0,0},{100,0,0}},{},5);
+    check(near(volume(rod,"path3: rod"),2500*std::numbers::pi) && !fx_has_splines(rod.get()), "path3: 100 mm rod of radius 5");
+    check(roles(rod) == std::multiset<uint32_t>{1,2,100}, "path3: roles");
+    // Mitred corners in three directions keep area times length.
+    const auto bent = sweep({{0,0,0},{40,0,0},{40,30,0},{40,30,20}},{},3);
+    check(near(volume(bent,"path3: corners"),9*std::numbers::pi*90), "path3: mitred corners");
+    closedMesh(bent);
+
+    // A straight spline with uneven poles, off the axes: its curvature is only rounding noise.
+    const std::vector<FXVector> uneven = {{0,0,0},{6,4,2},{21,14,7},{30,20,10}};
+    const auto straight = sweep({{0,0,0},{30,20,10}},{bezier(0,uneven)},2);
+    check(near(volume(straight,"path3: straight spline"),4*std::numbers::pi*std::sqrt(1400.0)), "path3: straight spline volume");
+
+    // Line, spline and spline in space, tangent at both joints.
+    const std::vector<FXVector> points = {{0,0,0},{30,0,0},{60,20,15},{80,50,40}};
+    const std::vector<FXVector> first = {{30,0,0},{42,0,0},{50,12,9},{60,20,15}}, second = {{60,20,15},{70,28,21},{80,40,28},{80,50,40}};
+    const std::vector<FXSpline3> sides = {bezier(1,first),bezier(2,second)};
+    expect(valid(points,sides), "path3: spatial path");
+    const auto tube = sweep(points,sides,2);
+    const double size = volume(tube,"path3: spatial sweep");
+    check(fx_has_splines(tube.get()) && !own(fx_shell(tube.get(),1,0.5,&error)), "path3: marked and not shelled");
+    const auto thick = sweep(points,sides,4);
+    check(std::abs(volume(thick,"path3: thick")-4*size) < 1e-4*4*size && size > 4*std::numbers::pi*95, "path3: area times length");
+    check(std::abs(closedMesh(tube)-size) < 0.02*size, "path3: mesh volume");
+    const auto step = (std::filesystem::temp_directory_path() / "otriform-path3.step").string();
+    expect(fx_export(tube.get(),step.c_str(),0,0.05,&error), "path3: export STEP");
+    const auto read = own(fx_import(step.c_str(),0,&error));
+    check(std::abs(volume(read,"path3: STEP")-size) < 1e-3*size, "path3: STEP volume");
+    std::filesystem::remove(step);
+    const FXOrigin *rows = nullptr; size_t count = 0;
+    check(fx_origins(tube.get(),&rows,&count,&error), "path3: origins");
+    for (size_t i = 0; i < count; ++i) if (rows[i].source == 1 || rows[i].source == 2)
+        for (int chamfer : {0,1}) {
+            const auto eased = own(fx_edges(tube.get(),rows[i].face,0,chamfer,0.4,&error));
+            check(volume(eased,"path3: rounded cap") < size, "path3: cap takes material away");
+            closedMesh(eased);
+        }
+
+    rejected(bool(sweep({{0,0,0},{10,0,0}},{},0)),"dimensión","path3: zero radius");
+    rejected(bool(sweep({{0,0,0},{10,0,0}},{},NAN)),"dimensión","path3: radius not finite");
+    rejected(valid({{0,0,0},{0,0,0}}),"coinciden","path3: side of no length");
+    rejected(valid({{0,0,0}}),"entre 2","path3: one point");
+    rejected(valid({{0,0,0},{20,0,0},{20,10,0},{10,-10,0}}),"misma","path3: crossing lines");
+    rejected(valid({{0,0,0},{20,0,0},{5,0,0}}),"misma","path3: folds back");
+    const std::vector<FXVector> loop = {{0,0,0},{80,60,0},{-40,60,0},{40,0,0}};
+    rejected(valid({{0,0,0},{40,0,0}},{bezier(0,loop)}),"misma","path3: looping spline");
+    rejected(bool(sweep({{0,0,0},{30,0,0},{30,2,0},{0,2,1}},{},1.5)),"barrido","path3: stretches too close");
+    rejected(bool(sweep({{0,0,0},{30,0,0},{30,3,0}},{},5)),"","path3: radius longer than a side");
+    rejected(bool(sweep(points,sides,30)),"barrido","path3: radius over the curvature");
+    check(!fx_validate_path3(nullptr,&error) && !fx_sweep3(nullptr,1,&error), "path3: no path");
+}
 }
 
 void checkSplines() {
@@ -289,4 +380,5 @@ void checkSplines() {
     check(!fx_has_splines(box.get()), "spline: a box has none");
 
     check(!fx_validate_curve_path(0,nullptr,&error) && !fx_sweep_curve(3,&curve,1,&error), "spline: bad arguments");
+    checkPath3();
 }

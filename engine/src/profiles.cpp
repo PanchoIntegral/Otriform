@@ -50,7 +50,9 @@ bool near(const TopoDS_Shape &a, const TopoDS_Shape &b) {
     return distance.Value()<0.001;
 }
 
-Curve splineCurve(int plane, const FXSpline &spline, const FXPoint &from, const FXPoint &to) {
+/// A spline of either kind, from `a` to `b`; `at` checks and places one of its poles.
+template<class Spline, class At>
+Curve splineCurve(const Spline &spline, const gp_Pnt &a, const gp_Pnt &b, At at) {
     const auto bad = [](const char *what) { throw std::runtime_error(std::string("Spline no válida: ")+what); };
     const int degree = spline.degree;
     if (!spline.poles || !spline.knots || !spline.mults) bad("faltan polos o nudos");
@@ -60,8 +62,7 @@ Curve splineCurve(int plane, const FXSpline &spline, const FXPoint &from, const 
     const int poleCount = static_cast<int>(spline.poleCount), knotCount = static_cast<int>(spline.knotCount);
     NCollection_Array1<gp_Pnt> poles(1,poleCount);
     for (int i=0; i<poleCount; ++i) {
-        coordinate(spline.poles[i].u); coordinate(spline.poles[i].v);
-        poles.SetValue(i+1,point(plane,spline.poles[i].u,spline.poles[i].v));
+        poles.SetValue(i+1,at(spline.poles[i]));
     }
     NCollection_Array1<double> knots(1,knotCount);
     NCollection_Array1<int> mults(1,knotCount);
@@ -76,7 +77,6 @@ Curve splineCurve(int plane, const FXSpline &spline, const FXPoint &from, const 
         sum += spline.mults[i];
     }
     if (sum!=spline.poleCount+degree+1) bad("las multiplicidades no corresponden a los polos");
-    const auto a = point(plane,from.u,from.v), b = point(plane,to.u,to.v);
     if (poles.Value(1).Distance(a)>1e-6 || poles.Value(poleCount).Distance(b)>1e-6)
         bad("sus extremos no coinciden con los vértices del lado");
     poles.SetValue(1,a); poles.SetValue(poleCount,b);
@@ -188,7 +188,10 @@ TopoDS_Wire profileWire(int plane, const FXLoop &loop, bool closed, bool exact =
         auto a = point(plane,p.u,p.v), b = point(plane,q.u,q.v);
         if (splines[i]) {
             if (p.bulge != 0) throw std::runtime_error("Spline no válida: un lado no puede ser arco y spline");
-            const auto curve = splineCurve(plane,*splines[i],p,q);
+            const auto curve = splineCurve(*splines[i],a,b,[plane](const FXPoint &pole) {
+                coordinate(pole.u); coordinate(pole.v);
+                return point(plane,pole.u,pole.v);
+            });
             if (GCPnts_AbscissaPoint::Length(GeomAdaptor_Curve(curve))<0.001) throw std::runtime_error("Segmento demasiado corto");
             BRepBuilderAPI_MakeEdge edge(curve);
             if (!edge.IsDone()) throw std::runtime_error("Spline no válida");
@@ -207,6 +210,49 @@ TopoDS_Wire profileWire(int plane, const FXLoop &loop, bool closed, bool exact =
     }
     if (!wire.IsDone()) throw std::runtime_error("No se pudo cerrar el perfil");
     if (loop.splineCount || exact) simple(plane,wire.Wire(),closed);
+    return wire.Wire();
+}
+
+gp_Pnt spatial(const FXVector &p) {
+    coordinate(p.x); coordinate(p.y); coordinate(p.z);
+    return {p.x,p.y,p.z};
+}
+
+/// An open path in space that does not cross, touch or run over itself.
+TopoDS_Wire pathWire(const FXPath3 *path) {
+    if (!path || !path->points || path->count<2 || path->count>128)
+        throw std::runtime_error("La trayectoria necesita entre 2 y 128 puntos");
+    const size_t sides = path->count-1;
+    if (path->splineCount>sides || (path->splineCount && !path->splines)) throw std::runtime_error("Spline no válida: sobran o faltan splines");
+    std::vector<const FXSpline3 *> splines(sides);
+    for (size_t i=0; i<path->splineCount; ++i) {
+        const size_t side = path->splines[i].side;
+        if (side>=sides || splines[side]) throw std::runtime_error("Spline no válida: lado inexistente o repetido");
+        splines[side] = &path->splines[i];
+    }
+    std::vector<gp_Pnt> points;
+    for (size_t i=0; i<path->count; ++i) {
+        points.push_back(spatial(path->points[i]));
+        for (size_t j=0; j<i; ++j)
+            if (points[i].Distance(points[j])<0.001)
+                throw std::runtime_error("Dos puntos coinciden o están a menos de 0.001 mm");
+    }
+    // `pieces` is the same path with its splines cut, so that one that crosses itself shows up between two of them.
+    BRepBuilderAPI_MakeWire wire, pieces;
+    for (size_t i=0; i<sides; ++i) {
+        if (!splines[i]) {
+            const auto edge = BRepBuilderAPI_MakeEdge(points[i],points[i+1]).Edge();
+            wire.Add(edge); pieces.Add(edge);
+        } else {
+            const auto curve = splineCurve(*splines[i],points[i],points[i+1],spatial);
+            if (GCPnts_AbscissaPoint::Length(GeomAdaptor_Curve(curve))<0.001) throw std::runtime_error("Segmento demasiado corto");
+            wire.Add(BRepBuilderAPI_MakeEdge(curve).Edge());
+            const auto at = cuts(*opencascade::handle<Geom_BSplineCurve>::DownCast(curve));
+            for (size_t k=1; k<at.size(); ++k) pieces.Add(BRepBuilderAPI_MakeEdge(curve,at[k-1],at[k]).Edge());
+        }
+        if (!wire.IsDone() || !pieces.IsDone()) throw std::runtime_error("Trayectoria discontinua");
+    }
+    if (!BRepAlgoAPI_Check(pieces.Wire()).IsValid()) throw std::runtime_error("La trayectoria se cruza o se toca a sí misma");
     return wire.Wire();
 }
 
@@ -286,7 +332,7 @@ void roomFor(const TopoDS_Wire &spine, double radius) {
     }
 }
 
-FXShape *pipe(const TopoDS_Wire &spine, double radius, bool spline = false) {
+FXShape *pipe(const TopoDS_Wire &spine, double radius, bool spline = false, bool discrete = false) {
     TopExp_Explorer edges(spine,TopAbs_EDGE);
     BRepAdaptor_Curve start(TopoDS::Edge(edges.Current()));
     gp_Pnt origin;
@@ -297,6 +343,8 @@ FXShape *pipe(const TopoDS_Wire &spine, double radius, bool spline = false) {
     auto section = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire();
     BRepOffsetAPI_MakePipeShell sweep(spine);
     sweep.SetTransitionMode(BRepBuilderAPI_RightCorner);
+    // Frenet turns with rounding noise where a spline in space is almost straight; a circle does not care how it turns.
+    if (discrete) sweep.SetDiscreteMode();
     sweep.Add(section);
     sweep.Build();
     // Open CASCADE cannot mitre some corners next to a curve; that shows up as an invalid solid.
@@ -307,6 +355,16 @@ FXShape *pipe(const TopoDS_Wire &spine, double radius, bool spline = false) {
     nameRole(faces,sweep.LastShape(),End);
     nameGrid(faces,sweep,spine,section,1);
     return checked(sweep.Shape(),faces,false,spline);
+}
+
+/// A sweep that is also checked against running into itself.
+FXShape *checkedPipe(const TopoDS_Wire &spine, double radius, bool spline, bool discrete = false) {
+    roomFor(spine,radius);
+    std::unique_ptr<FXShape> result(pipe(spine,radius,spline,discrete));
+    // Corners are mitred: a radius longer than a side leaves faces that cross.
+    if (!BRepAlgoAPI_Check(result->shape).IsValid())
+        throw std::runtime_error("El barrido se cruza a sí mismo: reduce el radio o suaviza la trayectoria");
+    return result.release();
 }
 
 TopoDS_Wire circleWire(int plane, const FXBore &bore, const gp_Dir &axis) {
@@ -568,12 +626,21 @@ FXShape *fx_sweep_curve(int plane, const FXLoop *path, double radius, FXError *e
     return guarded(error,[&] {
         dimension(radius);
         if (!path) throw std::runtime_error("Falta la trayectoria");
-        const auto spine = profileWire(plane,*path,false,true);
-        roomFor(spine,radius);
-        std::unique_ptr<FXShape> result(pipe(spine,radius,path->splineCount));
-        // Corners are mitred: a radius longer than a side leaves faces that cross.
-        if (!BRepAlgoAPI_Check(result->shape).IsValid())
-            throw std::runtime_error("El barrido se cruza a sí mismo: reduce el radio o suaviza la trayectoria");
-        return result.release();
+        return checkedPipe(profileWire(plane,*path,false,true),radius,path->splineCount);
+    });
+}
+
+int fx_validate_path3(const FXPath3 *path, FXError *error) {
+    return guarded(error,[&] {
+        pathWire(path);
+        return 1;
+    });
+}
+
+FXShape *fx_sweep3(const FXPath3 *path, double radius, FXError *error) {
+    return guarded(error,[&] {
+        dimension(radius);
+        const auto spine = pathWire(path);
+        return checkedPipe(spine,radius,path->splineCount,path->splineCount);
     });
 }

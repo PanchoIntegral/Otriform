@@ -127,6 +127,13 @@ void fx_free_projection(FXProjection result);
 int fx_validate_curve_path(int plane, const FXLoop *path, FXError *error);
 FXShape *fx_sweep_curve(int plane, const FXLoop *path, double radius, FXError *error);
 
+// Circular sweep along an open path in space (phase 28): 2 to 128 points, each side straight unless a spline replaces it.
+// FXSpline3 is FXSpline with poles in space.
+typedef struct { size_t side; const FXVector *poles; size_t poleCount; const double *knots; const int *mults; size_t knotCount; int degree; } FXSpline3;
+typedef struct { const FXVector *points; size_t count; const FXSpline3 *splines; size_t splineCount; } FXPath3;
+int fx_validate_path3(const FXPath3 *path, FXError *error);
+FXShape *fx_sweep3(const FXPath3 *path, double radius, FXError *error);
+
 // Open NURBS surface. A separate type on purpose: it has no volume and cannot reach
 // fx_measure, fx_export or boolean operations. Release with fx_free_surface.
 typedef struct FXSurface FXSurface;
