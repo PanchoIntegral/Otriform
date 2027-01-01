@@ -104,6 +104,9 @@ private let axisNames = ["X", "Y", "Z"]
 private let axisColors: [Color] = [.red, .green, .blue]
 
 struct Path3DEditor: View {
+    /// What a new path starts with: a path has two points at least.
+    static let start = try! Path3D(points: [Path3DPoint(position: .zero), Path3DPoint(position: [50, 0, 0])])
+
     @ObservedObject var store: Workspace
     /// Saves the path and calls the closure once the document has it.
     let apply: (Path3D, @escaping () -> Void) -> Void
@@ -133,10 +136,9 @@ struct Path3DEditor: View {
         let view: View3D
     }
 
-    init(store: Workspace, path: Path3D? = nil, radius: Double = 2, apply: @escaping (Path3D, @escaping () -> Void) -> Void) {
+    init(store: Workspace, path: Path3D, radius: Double = 2, apply: @escaping (Path3D, @escaping () -> Void) -> Void) {
         self.store = store
         self.apply = apply
-        let path = path ?? (try! Path3D(points: [Path3DPoint(position: .zero), Path3DPoint(position: [50, 0, 0])]))
         _path = State(initialValue: path)
         _radius = State(initialValue: radius)
         let (center, span) = Self.framing(path)
@@ -194,8 +196,9 @@ struct Path3DEditor: View {
     // Off the main thread and once the path rests. Without async functions: the path holds SIMD3 (Swift 6.4).
     private func preview() {
         ticket += 1
-        let asked = ticket, subject = path, size = radius, wanted = showSweep && drag == nil
-        guard wanted else { sweep = []; sweepState = ""; return }
+        let asked = ticket, subject = path, size = radius
+        guard showSweep else { sweep = []; sweepState = ""; return }
+        guard drag == nil else { return } // The last sweep stays in view until the drag ends.
         sweepState = "Calculando el barrido…"
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             guard asked == ticket else { return }

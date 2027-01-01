@@ -763,7 +763,7 @@ struct EditFields: View {
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .sweep(_, let radius):
                 number("radius", "Radio (mm)", radius)
-                Text("La sección circular recorre el perfil de P1 al último punto, omitiendo el cierre.").font(.caption)
+                Text("La sección circular recorre el perfil o la trayectoria de P1 al último punto, omitiendo el cierre.").font(.caption)
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
             case .revolve(_, let angle):
                 number("angle", "Giro (°)", angle)
@@ -847,6 +847,8 @@ struct EditFields: View {
             }
             if case .polygon = operation {
                 Button("Editar boceto…") { apply(edited) }.disabled(!canApply || needsRegion(regions, among: choices))
+            } else if case .path3D = operation {
+                Button("Editar trayectoria…") { apply(edited) }.disabled(!canApply)
             } else {
                 Button("Aplicar") { apply(edited) }.keyboardShortcut(.defaultAction).disabled(!canApply || needsRegion(regions, among: choices))
             }
@@ -1433,6 +1435,16 @@ struct WorkspaceView: View {
         .sheet(item: $polygonEditor) { feature in
             if case .polygon(let profile) = feature.operation {
                 PolygonEditor(store: store, feature: feature, profile: profile, triangles: faceTriangles)
+            } else if case .path3D(let path) = feature.operation {
+                // The preview starts with the radius of a sweep that already follows this path.
+                let radius = store.project.features.lazy.compactMap {
+                    if case .sweep(feature.id, let radius) = $0.operation { radius } else { nil }
+                }.first
+                Path3DEditor(store: store, path: path, radius: radius ?? 2) { next, done in
+                    var result = feature
+                    result.operation = .path3D(next)
+                    store.apply(result, onCommit: done)
+                }
             }
         }
         .onChange(of: store.revision) { _, _ in draft = nil }
@@ -1497,8 +1509,10 @@ struct WorkspaceView: View {
                                canApply: stop == nil || chosen != nil || regionStop, reach: store.reach, soloStep: $store.soloStep,
                                preview: store.previewFeature,
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) }) { edited in
-                        if case .polygon = edited.operation { openProfile(edited) }
-                        else { store.apply(edited) { draft = nil } }
+                        switch edited.operation {
+                        case .polygon, .path3D: openProfile(edited)
+                        default: store.apply(edited) { draft = nil }
+                        }
                     }
                     .id(EditorIdentity(feature: feature.id, revision: store.revision, repairing: repairing != nil))
                     .disabled(stop != nil && repairing == nil && !regionStop)
@@ -1732,7 +1746,12 @@ struct WorkspaceView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// Opens the editor of a sketch or of a path in space.
     private func openProfile(_ feature: Feature) {
+        if case .path3D = feature.operation {
+            draft = nil
+            polygonEditor = feature
+        }
         guard case .polygon(let profile) = feature.operation else { return }
         draft = nil
         if let support = profile.support {
@@ -1761,6 +1780,12 @@ struct WorkspaceView: View {
         }
         Button("Trayectoria abierta…") {
             openProfile(Feature(operation: .polygon(PolygonSketch(openPath: true))))
+        }
+        Button("Trayectoria 3D…") {
+            openProfile(Feature(operation: .path3D(Path3DEditor.start)))
+        }
+        if let selection, case .path3D = selection.operation {
+            Button("Barrido circular · Sweep…") { draft = Feature(operation: .sweep(selection.id,1)) }
         }
         if let selection, case .polygon(let path) = selection.operation, path.support == nil, path.bores.isEmpty, path.isPath || path.loops.count == 1 {
             Button("Barrido circular · Sweep…") { draft = Feature(operation: .sweep(selection.id,1)) }
