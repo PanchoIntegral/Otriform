@@ -740,6 +740,7 @@ struct WorkspaceChecks {
         try await checkHistoryEditing()
         try await checkEquations()
         try await checkConfigurations()
+        try await checkClosingJourney()
         try await checkAgentExport()
         try checkToolpath()
         try checkDesign()
