@@ -16,6 +16,7 @@ void check(bool condition, const char *message) {
 
 void checkOrigins();
 void checkSplines();
+void checkDetails();
 
 void checkSurface() {
     FXError error{};
@@ -223,6 +224,7 @@ int main() {
     checkSurface();
     checkOrigins();
     checkSplines();
+    checkDetails();
     FXError error{};
     const FXPoint path[] = {{0,0,0}, {1,0,0}};
     check(!fx_validate_path(0,path,1,&error) && error.message[0], "short path");

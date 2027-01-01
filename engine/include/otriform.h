@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 typedef struct FXShape FXShape;
+typedef struct { double x,y,z; } FXVector;
 typedef struct { char message[512]; } FXError;
 typedef struct { double min[3], max[3], volume, center[3]; } FXMeasure;
 typedef struct { float x, y, z; uint32_t face; } FXVertex;
@@ -19,6 +20,12 @@ typedef struct { FXVertex *vertices; size_t count; FXVertex *lines; size_t lineC
 // Detail selectors are one-based. Zero means no selector (both zero = all edges).
 FXShape *fx_edges(const FXShape *base, uint32_t face, uint32_t edge, int chamfer, double size, FXError *error);
 FXShape *fx_shell(const FXShape *base, uint32_t face, double thickness, FXError *error);
+// One open straight or circular edge. The radius goes linearly with the length, from startRadius at startVertex.
+FXShape *fx_fillet_linear(const FXShape *base, uint32_t edge, uint32_t startVertex,
+                          double startRadius, double endRadius, FXError *error);
+// distance is measured on face, one of the two faces of edge; other on the second one.
+FXShape *fx_chamfer_distances(const FXShape *base, uint32_t edge, uint32_t face,
+                              double distance, double other, FXError *error);
 // Whether the body was made with splines, directly or through an input or an import. fx_shell refuses those.
 int fx_has_splines(const FXShape *shape);
 
@@ -28,7 +35,6 @@ FXShape *fx_box(double x, double y, double z, FXError *error);
 FXShape *fx_cylinder(double radius, double height, FXError *error);
 typedef struct { double u, v, bulge; } FXPoint; // bulge = tan(signed arc angle / 4)
 typedef struct { double u,v,radius; } FXBore;
-typedef struct { double x,y,z; } FXVector;
 int fx_validate_path(int plane, const FXPoint *path, size_t count, FXError *error);
 FXShape *fx_press(const FXShape *base, uint32_t face, double distance, FXError *error);
 FXShape *fx_loft(int plane, const FXPoint *a, size_t na, const FXPoint *b, size_t nb, double height, FXError *error);
@@ -88,6 +94,8 @@ int fx_origins(const FXShape *shape, const FXOrigin **rows, size_t *count, FXErr
 // Row i describes edge i + 1. A seam has the same face twice. Vertices are one-based and 0 where there is none.
 typedef struct { uint32_t faces[2], vertices[2]; } FXEdgeTopology;
 int fx_edge_topology(const FXShape *shape, const FXEdgeTopology **rows, size_t *count, FXError *error);
+// Where a vertex of fx_edge_topology is.
+int fx_vertex_point(const FXShape *shape, uint32_t vertex, FXVector *point, FXError *error);
 
 // Several contours (phase 28). A loop is closed and uses 3 to 128 points; bulge works as in a polygon.
 // A B-spline that replaces the side starting at points[side]. Its first and last poles are the ends of that side

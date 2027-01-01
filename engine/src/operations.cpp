@@ -12,6 +12,8 @@
 #include <numbers>
 #include <BRepAdaptor_Surface.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Pnt2d.hxx>
+#include <NCollection_Array1.hxx>
 #include <BRepGProp.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
@@ -396,6 +398,9 @@ FXShape *raised(const FXShape *base, uint32_t face, double depth, int subtract, 
 }
 
 template<class Builder>
+FXShape *dressed(Builder &builder, const TopoDS_Shape &shape, bool spline);
+
+template<class Builder>
 FXShape *dressEdges(Builder &builder, const TopoDS_Shape &shape, uint32_t face, uint32_t edge, double size, bool spline) {
     if (face && edge) throw std::runtime_error("Elige una cara o una arista");
     ShapeMap edges;
@@ -408,12 +413,65 @@ FXShape *dressEdges(Builder &builder, const TopoDS_Shape &shape, uint32_t face, 
         if (!BRep_Tool::Degenerated(e) && !builder.Contour(e)) builder.Add(size, e);
     }
     if (!builder.NbContours()) throw std::runtime_error("No hay aristas compatibles en la selección");
+    return dressed(builder, shape, spline);
+}
+
+template<class Builder>
+FXShape *dressed(Builder &builder, const TopoDS_Shape &shape, bool spline) {
     builder.Build();
     if (!builder.IsDone()) throw std::runtime_error("Prueba una medida menor u otra arista");
     const auto before = numbered(shape, 1);
     auto faces = followed(before, builder);
     nameGenerated(faces, builder, shape, shape, before);
     return checked(builder.Shape(), faces, false, spline);
+}
+
+/// The edge a detail with two measures works on. `shape` is the detached copy of `base`, which has the same numbers.
+TopoDS_Edge lone(const FXShape *base, const TopoDS_Shape &shape, uint32_t edge) {
+    ShapeMap edges, originals;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    TopExp::MapShapes(shapeOf(base), TopAbs_EDGE, originals);
+    if (!edge || edge > static_cast<uint32_t>(edges.Extent())) throw std::runtime_error("Arista inexistente");
+    const auto found = TopoDS::Edge(edges(static_cast<int>(edge)));
+    if (BRep_Tool::Degenerated(found)) throw std::runtime_error("La arista no tiene longitud");
+    // Asked of the body itself: the copy forgets the seams that a cut left with a single side.
+    const auto original = TopoDS::Edge(originals(static_cast<int>(edge)));
+    for (TopExp_Explorer face(shapeOf(base), TopAbs_FACE); face.More(); face.Next())
+        if (BRep_Tool::IsClosed(original, TopoDS::Face(face.Current())))
+            throw std::runtime_error("No se puede usar la costura de una cara");
+    TopoDS_Vertex first, last;
+    TopExp::Vertices(found, first, last);
+    if (first.IsNull() || last.IsNull() || first.IsSame(last)) throw std::runtime_error("Elige una arista abierta, con dos extremos");
+    const auto type = BRepAdaptor_Curve(found).GetType();
+    if (type != GeomAbs_Line && type != GeomAbs_Circle) throw std::runtime_error("Elige una arista recta o un arco");
+    return found;
+}
+
+/// Builds the one contour that `builder` has and accepts it only as a single solid that did not grow.
+/// A measure that does not fit the faces beside the edge would run over others, which Open CASCADE may accept.
+template<class Builder>
+FXShape *dressedAlone(Builder &builder, const FXShape *base, const TopoDS_Shape &shape, const TopoDS_Edge &edge) {
+    if (builder.NbContours() != 1 || builder.NbEdges(1) != 1)
+        throw std::runtime_error("La arista continúa tangente en otras. Elige una que termine en esquinas");
+    std::unique_ptr<FXShape> result(dressed(builder, shape, base->spline));
+    ShapeMap ends;
+    TopExp::MapShapes(edge, TopAbs_VERTEX, ends);
+    for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) {
+        ShapeMap corners;
+        TopExp::MapShapes(face.Current(), TopAbs_VERTEX, corners);
+        bool touches = false;
+        for (int i = 1; i <= ends.Extent(); ++i) touches = touches || corners.Contains(ends(i));
+        if (!touches && (builder.IsDeleted(face.Current()) || !builder.Modified(face.Current()).IsEmpty()))
+            throw std::runtime_error("Prueba una medida menor u otra arista");
+    }
+    int solids = 0;
+    for (TopExp_Explorer solid(result->shape, TopAbs_SOLID); solid.More(); solid.Next()) ++solids;
+    const auto &before = measured(*base), &after = measured(*result);
+    if (solids != 1 || std::abs(after.volume - before.volume) <= 1e-9) throw std::runtime_error("Prueba una medida menor u otra arista");
+    for (int i = 0; i < 3; ++i)
+        if (after.min[i] < before.min[i] - 1e-4 || after.max[i] > before.max[i] + 1e-4)
+            throw std::runtime_error("Prueba una medida menor u otra arista");
+    return result.release();
 }
 }
 
@@ -440,6 +498,68 @@ FXShape *fx_edges(const FXShape *base, uint32_t face, uint32_t edge, int chamfer
         }
         BRepFilletAPI_MakeFillet builder(shape);
         return dressEdges(builder, shape, face, edge, size, base->spline);
+    });
+}
+
+FXShape *fx_fillet_linear(const FXShape *base, uint32_t edge, uint32_t startVertex,
+                          double startRadius, double endRadius, FXError *error) {
+    return guarded(error, [&] {
+        dimension(startRadius);
+        dimension(endRadius);
+        const auto shape = detached(base).shape;
+        const auto chosen = lone(base, shape, edge);
+        ShapeMap vertices;
+        TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+        TopoDS_Vertex first, last;
+        TopExp::Vertices(chosen, first, last);
+        if (startVertex != static_cast<uint32_t>(vertices.FindIndex(first)) && startVertex != static_cast<uint32_t>(vertices.FindIndex(last)))
+            throw std::runtime_error("El extremo inicial no es de esta arista");
+        BRepFilletAPI_MakeFillet builder(shape);
+        builder.Add(chosen);
+        const bool forward = builder.NbContours() == 1 &&
+            static_cast<uint32_t>(vertices.FindIndex(builder.FirstVertex(1))) == startVertex;
+        builder.Remove(chosen);
+        // With two radii Open CASCADE eases in and out instead of following the length. Through this many points
+        // along a straight line the radius stays within 0.001 mm of it.
+        constexpr int points = 33;
+        NCollection_Array1<gp_Pnt2d> law(1, points);
+        const double from = forward ? startRadius : endRadius, to = forward ? endRadius : startRadius;
+        for (int i = 0; i < points; ++i) {
+            const double at = i / (points - 1.0);
+            law(i + 1) = gp_Pnt2d(at, from + (to - from) * at);
+        }
+        if (startRadius == endRadius) builder.Add(startRadius, chosen);
+        else builder.Add(law, chosen);
+        return dressedAlone(builder, base, shape, chosen);
+    });
+}
+
+FXShape *fx_chamfer_distances(const FXShape *base, uint32_t edge, uint32_t face,
+                              double distance, double other, FXError *error) {
+    return guarded(error, [&] {
+        dimension(distance);
+        dimension(other);
+        const auto shape = detached(base).shape;
+        const auto chosen = lone(base, shape, edge);
+        const auto side = selectedFace(shape, face);
+        ShapeMap around;
+        TopExp::MapShapes(side, TopAbs_EDGE, around);
+        if (!around.Contains(chosen)) throw std::runtime_error("La cara no toca esta arista");
+        BRepFilletAPI_MakeChamfer builder(shape);
+        builder.Add(distance, other, chosen, side);
+        return dressedAlone(builder, base, shape, chosen);
+    });
+}
+
+int fx_vertex_point(const FXShape *handle, uint32_t vertex, FXVector *result, FXError *error) {
+    return guarded(error, [&] {
+        if (!result) throw std::runtime_error("Falta el resultado");
+        ShapeMap vertices;
+        TopExp::MapShapes(shapeOf(handle), TopAbs_VERTEX, vertices);
+        if (!vertex || vertex > static_cast<uint32_t>(vertices.Extent())) throw std::runtime_error("Vértice inexistente");
+        const auto at = BRep_Tool::Pnt(TopoDS::Vertex(vertices(static_cast<int>(vertex))));
+        *result = {at.X(), at.Y(), at.Z()};
+        return 1;
     });
 }
 

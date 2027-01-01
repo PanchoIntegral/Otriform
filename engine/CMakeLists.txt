@@ -18,7 +18,7 @@ target_include_directories(OtriformEngine PUBLIC include PRIVATE "${OpenCASCADE_
 target_link_libraries(OtriformEngine PUBLIC TKHLR TKGeomAlgo TKPrim TKBO TKFillet TKOffset TKMesh TKDESTEP TKDESTL TKShHealing)
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(otriform-unit tests/unit.cpp tests/origins.cpp tests/splines.cpp)
+    add_executable(otriform-unit tests/unit.cpp tests/origins.cpp tests/splines.cpp tests/details.cpp)
     target_link_libraries(otriform-unit PRIVATE OtriformEngine)
     add_test(NAME engine-unit COMMAND otriform-unit)
 
