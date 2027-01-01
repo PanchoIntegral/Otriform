@@ -788,6 +788,8 @@ El centro de un círculo sirve como punto.
 
 **Identidad de lo proyectado.** `fx_project` indica por cada punto y círculo las aristas de las que sale (`FXSource`: la llega, la sale o solo la alcanza, recorriendo como la cara) y emite cada arco siempre en dos mitades. `SketchProjection.sources` guarda esas aristas como `EdgeReference` y `keys`, por entidad y punto, de cuáles sale; al regenerar se empareja por ellas, nunca por posición. Una arista sola se orienta con la cara de su primer lado (`fx_project` con `face` y `edge`). Si alguna arista no se resuelve, dos resultan la misma, o una entidad no tiene un único correspondiente, el paso se detiene. Únicos puntos sin identidad propia: los dos extremos de un círculo entero visto de canto, que son intercambiables. Reasignar es explícito y empareja por orden.
 
+**Modelo E4.** `SketchVertex.spline: SketchSpline?` sustituye el lado que empieza en el vértice (excluye arco). Swift calcula polos, nudos y multiplicidades (interpolada o por puntos de control, grado 3 o menor si faltan polos) y el motor solo construye la curva (`FXSpline` dentro de `FXLoop`, `fx_sweep_curve`). Los perfiles con splines van por las funciones de región. Una curva cerrada son uno o más lados spline. Continuidad: G0 es el vértice compartido o `coincident`; G1 y G2 son restricciones nuevas `smooth` y `curvature` entre dos lados consecutivos. Los puntos de la spline son variables del solucionador. Proyectar splines queda fuera.
+
 ## Registro de sesiones
 
 | Fecha | Commit | Hecho | Pruebas | Siguiente |

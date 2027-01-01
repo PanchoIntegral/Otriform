@@ -88,7 +88,11 @@ typedef struct { uint32_t faces[2], vertices[2]; } FXEdgeTopology;
 int fx_edge_topology(const FXShape *shape, const FXEdgeTopology **rows, size_t *count, FXError *error);
 
 // Several contours (phase 28). A loop is closed and uses 3 to 128 points; bulge works as in a polygon.
-typedef struct { const FXPoint *points; size_t count; } FXLoop;
+// A B-spline that replaces the side starting at points[side]. Its first and last poles are the ends of that side
+// (bulge is ignored in poles and must be 0 in the replaced point). knots are increasing, with their multiplicities.
+typedef struct { size_t side; const FXPoint *poles; size_t poleCount; const double *knots; const int *mults; size_t knotCount; int degree; } FXSpline;
+// With splines a loop may have only 2 points (or 1, when its only side is a spline that returns to it).
+typedef struct { const FXPoint *points; size_t count; const FXSpline *splines; size_t splineCount; } FXLoop;
 // For every loop and then every bore, the index in that same numbering of the smallest one that contains it, or -1.
 // parents has count + holes entries. Rejects self-intersections and boundaries that cross, touch or coincide.
 int fx_regions(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, int *parents, FXError *error);
@@ -116,6 +120,10 @@ typedef struct { FXPoint *points; FXChain *chains; size_t chainCount; FXBore *ci
 // as given by fx_frame; NULL means the principal plane `plane`. A curve that cannot be kept exact is an error that says so.
 int fx_project(const FXShape *shape, uint32_t face, uint32_t edge, int plane, const FXFrame *frame, FXProjection *out, FXError *error);
 void fx_free_projection(FXProjection result);
+
+// Circular sweep along an open path that may have splines; path->count points, count - 1 sides.
+int fx_validate_curve_path(int plane, const FXLoop *path, FXError *error);
+FXShape *fx_sweep_curve(int plane, const FXLoop *path, double radius, FXError *error);
 
 // Open NURBS surface. A separate type on purpose: it has no volume and cannot reach
 // fx_measure, fx_export or boolean operations. Release with fx_free_surface.

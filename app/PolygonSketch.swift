@@ -15,6 +15,13 @@ enum SegmentRule: String, Codable, CaseIterable {
     }
 }
 
+/// A cubic B-spline in place of the straight side that begins at a vertex.
+struct SketchSpline: Codable, Equatable {
+    /// Through `points`, or shaped by them as control points. Either way they lie between the two vertices.
+    var interpolated: Bool
+    var points: [SIMD2<Double>]
+}
+
 struct SketchVertex: Codable, Equatable {
     /// Names the side that begins here. Older documents have none until they are opened.
     var id: UUID? = UUID()
@@ -27,6 +34,7 @@ struct SketchVertex: Codable, Equatable {
     var contour: UUID?
     /// Auxiliary geometry: solved like the rest, never part of a solid. Shared by the whole contour, which stays open.
     var construction: Bool?
+    var spline: SketchSpline?
     var rule: SegmentRule = .free  // Applies to the segment starting at this vertex.
 
     /// The same vertex drawn twice is equal, although each has its own name.
@@ -34,6 +42,7 @@ struct SketchVertex: Codable, Equatable {
         a.position == b.position && a.arcDegrees == b.arcDegrees && a.reference == b.reference
             && a.lockedLength == b.lockedLength && a.fixed == b.fixed && a.rule == b.rule
             && a.contour == b.contour && a.construction == b.construction
+            && a.spline == b.spline
     }
 }
 
@@ -750,7 +759,7 @@ extension PolygonSketch {
             var start = 0
             let spans = list.map { loop in
                 defer { start += loop.points.count }
-                return FXLoop(points: buffer.baseAddress! + start, count: loop.points.count)
+                return FXLoop(points: buffer.baseAddress! + start, count: loop.points.count, splines: nil, splineCount: 0)
             }
             return fx_regions(plane.rawValue, spans, spans.count, holes, holes.count, &parents, &error)
         }

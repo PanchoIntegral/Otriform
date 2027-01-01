@@ -295,7 +295,7 @@ private extension SketchRegion {
             var start = 0
             let spans = loops.map { loop in
                 defer { start += loop.count }
-                return FXLoop(points: buffer.baseAddress! + start, count: loop.count)
+                return FXLoop(points: buffer.baseAddress! + start, count: loop.count, splines: nil, splineCount: 0)
             }
             return body(spans, spans.count)
         }
