@@ -219,6 +219,13 @@ static void checkRepeat() {
     check(std::abs(out[27] - 10) < 1e-6 && std::abs(out[31] - 10) < 1e-6, "repeat: ends at the end");
     check(fx_path_motions(0, &path, 0, 3, 0, 0, out, &error) && std::abs(out[24] - 1) < 1e-9, "repeat: fixed");
     check(!fx_path_motions(0, &path, 0, 1, 0, 0, out, &error), "repeat: one instance");
+    // Up, then across: places by length in space, and the turn goes with the corner.
+    const FXVector corners[] = {{0, 0, 0}, {0, 0, 10}, {10, 0, 10}};
+    const FXPath3 space{corners, 3, nullptr, 0};
+    check(fx_path3_motions(&space, 3, 0, 0, out, &error) && std::abs(out[23] - 10) < 1e-6 && std::abs(out[27] - 10) < 1e-6
+          && std::abs(out[35] - 10) < 1e-6, "repeat: path in space");
+    check(fx_path3_motions(&space, 3, 0, 1, out, &error) && std::abs(out[24]) < 1e-6 && std::abs(out[26] - 1) < 1e-6,
+          "repeat: follows it");
 }
 
 void checkDetails() {
