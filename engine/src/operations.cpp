@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
@@ -698,6 +699,54 @@ FXShape *fx_relief_region(const FXShape *base, uint32_t face, const FXLoop *loop
                           double depth, int subtract, FXError *error) {
     return guarded(error,[&] {
         return raised(base,face,depth,subtract,count,[&] { return regionFace(0, loops, count, bores, holes); },splined(loops,count));
+    });
+}
+
+FXShape *fx_draft_faces(const FXShape *base, uint32_t neutral, const uint32_t *faces, size_t count,
+                        double degrees, FXError *error) {
+    return guarded(error,[&] {
+        if (!std::isfinite(degrees) || std::abs(degrees) < 0.001 || std::abs(degrees) >= 90)
+            throw std::runtime_error("Usa un ángulo mayor que 0° y menor que 90°");
+        if (!faces || count < 1 || count > 1000) throw std::runtime_error("Elige al menos una pared");
+        const auto body = detached(base);
+        const auto axes = faceAxes(body.shape,neutral);
+        // The outward normal points away from the material, also on a bottom face.
+        const gp_Dir pull = axes.Direction().Reversed();
+        const gp_Pln plane(axes.Location(),pull);
+        BRepOffsetAPI_DraftAngle operation(body.shape);
+        std::vector<uint32_t> seen;
+        std::vector<TopoDS_Face> walls;
+        for (size_t i = 0; i < count; ++i) {
+            const auto number = faces[i];
+            const std::string name = "la cara " + std::to_string(number);
+            if (number == neutral) throw std::runtime_error("La cara neutra no puede ser una pared");
+            if (std::find(seen.begin(),seen.end(),number) != seen.end()) throw std::runtime_error("Hay una pared repetida");
+            seen.push_back(number);
+            const auto face = selectedFace(body.shape,number);
+            const BRepAdaptor_Surface surface(face);
+            const auto type = surface.GetType();
+            if (type != GeomAbs_Plane && type != GeomAbs_Cylinder && type != GeomAbs_Cone)
+                throw std::runtime_error("Solo admiten desmoldeo las caras planas, cilíndricas o cónicas: revisa " + name);
+            if (type == GeomAbs_Plane && surface.Plane().Axis().Direction().IsParallel(pull,1e-6))
+                throw std::runtime_error("La pared no puede ser paralela a la cara neutra: revisa " + name);
+            operation.Add(face,pull,degrees * std::numbers::pi / 180,plane);
+            if (!operation.AddDone()) throw std::runtime_error("No se puede desmoldear " + name);
+            walls.push_back(face);
+        }
+        operation.Build();
+        if (!operation.IsDone())
+            throw std::runtime_error("Las paredes no se pueden cerrar con ese ángulo. Prueba uno menor");
+        const auto result = operation.Shape();
+        // Open CASCADE accepts a cone that runs past its apex, which folds the solid over itself.
+        for (TopExp_Explorer it(result,TopAbs_FACE); it.More(); it.Next()) {
+            const BRepAdaptor_Surface surface(TopoDS::Face(it.Current()));
+            if (surface.GetType() != GeomAbs_Cone) continue;
+            const auto cone = surface.Cone();
+            const auto radius = [&](double v) { return cone.RefRadius() + v * std::sin(cone.SemiAngle()); };
+            if (radius(surface.FirstVParameter()) * radius(surface.LastVParameter()) < -1e-9)
+                throw std::runtime_error("Una pared redonda se cierra sobre sí misma con ese ángulo. Prueba uno menor");
+        }
+        return checked(result,followed(numbered(body.shape,1),operation),base->assembly,base->spline);
     });
 }
 

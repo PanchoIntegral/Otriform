@@ -341,12 +341,21 @@ struct Selection: Equatable {
     var anchor: EdgeAnchor? = nil
     var anchorNumber: UInt32? = nil
     var startMm: [Double]? = nil
+    var walls: [Wall]? = nil
     var isPinned: Bool { faceReference != nil || edgeReference != nil }
 
     /// Finds what the reference stands for in `shape`, or makes one for the number. If that is not possible the number stays alone.
     /// Throws a `StepStop` when what it stands for is gone or could be several.
     mutating func pin(to shape: () throws -> NamedTopology) throws {
         try pinElement(to: shape)
+        for i in (walls ?? []).indices {
+            var wall = Selection(body: body, face: walls![i].face, edge: 0, faceReference: walls![i].reference)
+            do { try wall.pinElement(to: shape) }
+            catch let stop as StepStop {
+                throw StepStop(cause: stop.cause, message: "No se puede seguir una de las paredes. Quítalas y elígelas de nuevo.")
+            }
+            walls![i] = Wall(face: wall.face, reference: wall.faceReference)
+        }
         guard let anchoring, edge != 0 else { return }
         let what = anchoring == .ends ? "el extremo inicial" : "la cara A"
         let topology = try shape()
@@ -386,7 +395,8 @@ extension Operation {
             case .detail(let body, let detail, _):
                 guard detail.face != 0 || detail.edge != 0 else { return nil }
                 return Selection(body: body, face: detail.face, edge: detail.edge, faceReference: detail.faceReference, edgeReference: detail.edgeReference,
-                                 anchoring: detail.kind.anchoring, anchor: detail.anchor, anchorNumber: detail.anchorNumber, startMm: detail.startMm)
+                                 anchoring: detail.kind.anchoring, anchor: detail.anchor, anchorNumber: detail.anchorNumber, startMm: detail.startMm,
+                                 walls: detail.walls)
             case .press(let body, let face, _, let reference): return Selection(body: body, face: face, edge: 0, faceReference: reference)
             case .polygon(let profile): return profile.support.map { Selection(body: $0.body, face: $0.face, edge: 0, faceReference: $0.reference) }
             default: return nil
@@ -399,6 +409,7 @@ extension Operation {
                 (detail.face, detail.edge) = (newValue.face, newValue.edge)
                 (detail.faceReference, detail.edgeReference) = (newValue.faceReference, newValue.edgeReference)
                 (detail.anchor, detail.anchorNumber, detail.startMm) = (newValue.anchor, newValue.anchorNumber, newValue.startMm)
+                detail.walls = newValue.walls
                 self = .detail(body, detail, size)
             case .press(let body, _, let distance, _): self = .press(body, newValue.face, distance, newValue.faceReference)
             case .polygon(var profile):

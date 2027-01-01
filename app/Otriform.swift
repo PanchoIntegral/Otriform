@@ -482,6 +482,10 @@ final class Workspace: ObservableObject {
     }
 }
 
+struct FaceClick: Equatable {
+    let face: UInt32, count: Int
+}
+
 struct EditFields: View {
     let feature: Feature
     let bodies: [Body]
@@ -491,6 +495,8 @@ struct EditFields: View {
     let variableSource: String?
     let findSides: (Feature) async -> [DetailSide]
     let mark: ([ViewportMark]) -> Void
+    /// A face picked in the view while this editor is open.
+    var click: FaceClick? = nil
     @State private var sides: [DetailSide] = []
     @State private var entries: [String: String]
     @State private var errors: [String: String] = [:]
@@ -511,7 +517,8 @@ struct EditFields: View {
     init(feature: Feature, sketch: PolygonSketch?, isNew: Bool, bodies: [Body], variables: String?, canPreview: Bool, canApply: Bool,
          reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
          invalidatePreview: @escaping () -> Void, findSides: @escaping (Feature) async -> [DetailSide] = { _ in [] },
-         mark: @escaping ([ViewportMark]) -> Void = { _ in }, apply: @escaping (Feature) -> Void) {
+         mark: @escaping ([ViewportMark]) -> Void = { _ in }, click: FaceClick? = nil, apply: @escaping (Feature) -> Void) {
+        self.click = click
         self.findSides = findSides
         self.mark = mark
         self.feature = feature
@@ -798,6 +805,32 @@ struct EditFields: View {
                 number("diameter", "Diámetro", diameter)
                 clearance { operation = .hole(id,plane,u,v,$0) }
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
+            case .detail(_, let detail, let size) where detail.kind == .draft:
+                Text(detail.scope).foregroundStyle(.secondary)
+                number("angle", "Ángulo (°)", size)
+                Picker("Sentido", selection: Binding(get: { detail.outward == true }, set: { out in change { $0.outward = out ? true : nil } })) {
+                    Text("Hacia dentro").tag(false)
+                    Text("Hacia fuera").tag(true)
+                }.pickerStyle(.segmented)
+                let faces = input?.faceNumbers ?? []
+                Picker("Cara neutra", selection: Binding(get: { detail.face }, set: { face in
+                    change {
+                        ($0.face, $0.faceReference) = (face, nil)
+                        $0.walls?.removeAll { $0.face == face }
+                    }
+                })) {
+                    ForEach(faces, id: \.self) { Text("Cara \($0)").tag($0) }
+                }
+                Menu("Paredes: \(detail.walls?.count ?? 0)") {
+                    ForEach(faces.filter { $0 != detail.face }, id: \.self) { face in
+                        Toggle("Cara \(face)", isOn: Binding(get: { detail.walls?.contains { $0.face == face } == true },
+                                                             set: { _ in change { $0.toggle(wall: face) } }))
+                    }
+                }
+                Button("Quitar paredes") { change { $0.walls = [] } }.disabled(detail.walls?.isEmpty != false)
+                Text("Haz clic en las caras del cuerpo para añadir o quitar paredes. La flecha marca hacia dónde se desmolda.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Previsualizar") { preview(edited) }.disabled(!canPreview || detail.walls?.isEmpty != false)
             case .detail(let id, let detail, let size):
                 Text(detail.scope).foregroundStyle(.secondary)
                 number("size", detail.kind.dimension + " (mm)", size)
@@ -892,19 +925,54 @@ struct EditFields: View {
                 operation.selection = selection
             }
         }
+        .onChange(of: click) { _, now in clicked(now) }
+        .onAppear { mark(marks) }
         .onChange(of: marks) { _, now in mark(now) }
         .onChange(of: regions) { _, _ in invalidatePreview() }
-        .onChange(of: operation) { old, new in
-            if canApply && old.selection != new.selection { preview(edited) } else { invalidatePreview() }
-        }
+        .onChange(of: operation) { old, new in chose(old, new) }
         .onDisappear {
             invalidatePreview()
             mark([])
         }
     }
 
-    /// Start and end, or faces A and B, of a detail with two measures.
+    private func change(_ edit: (inout Detail) -> Void) {
+        guard case .detail(let id, var detail, let size) = operation else { return }
+        edit(&detail)
+        operation = .detail(id, detail, size)
+    }
+
+    private func chose(_ old: Operation, _ new: Operation) {
+        // A preview would stop the clicks that choose the walls.
+        if canApply && old.selection != new.selection && new.selection?.walls == nil { preview(edited) } else { invalidatePreview() }
+    }
+
+    private func clicked(_ click: FaceClick?) {
+        guard let click, case .detail(let id, var detail, let size) = operation, detail.kind == .draft else { return }
+        detail.toggle(wall: click.face)
+        operation = .detail(id, detail, size)
+    }
+
+    /// The body a detail works on, or the one it gave: a draft keeps the numbers of the faces.
+    private var input: SolidBody? {
+        guard case .detail(let id, _, _) = operation else { return nil }
+        return bodies.first { $0.id == id } ?? bodies.first { $0.id == feature.id }
+    }
+
+    /// The neutral face, the walls and the way out of the mould.
+    private var draftMarks: [ViewportMark] {
+        guard case .detail(_, let detail, _) = operation, detail.kind == .draft, let body = input,
+              let neutral = body.face(detail.face) else { return [] }
+        let way = neutral.normal * (detail.outward == true ? 1 : -1)
+        let size = body.maximum - body.minimum, reach = max(size.x, size.y, size.z) * 0.4
+        return (detail.walls ?? []).compactMap { wall in body.face(wall.face).map { ViewportMark(text: "Pared \(wall.face)", at: $0.centre) } }
+            + [ViewportMark(text: "Neutra", at: neutral.centre),
+               ViewportMark(text: "Extracción", at: neutral.centre + way * reach, from: neutral.centre)]
+    }
+
+    /// Start and end, or faces A and B, of a detail with two measures; or those of a draft.
     private var marks: [ViewportMark] {
+        if !draftMarks.isEmpty { return draftMarks }
         guard let selection = operation.selection, let anchoring = selection.anchoring else { return [] }
         let names = anchoring == .ends ? ["Inicio", "Fin"] : ["A", "B"]
         return sides.map { ViewportMark(text: names[$0.number == selection.anchorNumber ? 0 : 1], at: SIMD3<Float>($0.at)) }
@@ -963,7 +1031,9 @@ extension Feature {
     func repaired(body: UUID?, face: UInt32?, edge: UInt32?) -> Feature? {
         guard let old = operation.selection, old.body == body, let number = old.edge == 0 ? face : edge, number > 0 else { return nil }
         var next = self
-        next.operation.selection = old.edge == 0 ? Selection(body: old.body, face: number, edge: 0) : Selection(body: old.body, face: 0, edge: number)
+        var chosen = old.edge == 0 ? Selection(body: old.body, face: number, edge: 0) : Selection(body: old.body, face: 0, edge: number)
+        chosen.walls = old.walls?.filter { $0.face != number }
+        next.operation.selection = chosen
         return next
     }
 }
@@ -1129,6 +1199,7 @@ struct WorkspaceView: View {
     @State private var showInspector = true
     /// The step the history must bring into view.
     @State private var goal: UUID?
+    @State private var wallClick: FaceClick?
     @State private var removal: (plan: UUID, title: String)?
 
     init(store: Workspace) {
@@ -1145,6 +1216,12 @@ struct WorkspaceView: View {
     private func startDetail(_ kind: DetailKind, all: Bool = false) {
         guard let body = bodySelection else { return }
         let face = store.face.map { $0 + 1 } ?? 0
+        if kind == .draft {
+            var detail = Detail(kind: kind, face: face, edge: 0)
+            detail.walls = body.walls(beside: face).map { Wall(face: $0) }
+            draft = Feature(operation: .detail(body.id, detail, 3))
+            return
+        }
         var detail = Detail(kind: kind, face: all || kind.anchoring != nil ? 0 : face, edge: all ? 0 : store.edge ?? 0)
         if kind.anchoring != nil { detail.second = 2 }
         draft = Feature(operation: .detail(body.id, detail, kind == .shell ? 2 : 1))
@@ -1357,6 +1434,10 @@ struct WorkspaceView: View {
                          edge: store.featurePreview != nil ? nil : repairing == nil ? store.edge : chosen?.edge, camera: camera, cameraAction: cameraAction, showGrid: showGrid,
                          hidden: hidden, section: section?.placed(visible), marks: store.marks) { id, face, edge, extend in
                     guard store.preview == nil, store.featurePreview == nil else { return }
+                    if let draft, case .detail(let input, let detail, _) = draft.operation, detail.kind == .draft {
+                        if let face, id == input || id == draft.id { wallClick = FaceClick(face: face + 1, count: (wallClick?.count ?? 0) + 1) }
+                        return
+                    }
                     if repairing != nil {
                         if let id { choose(id, face: face.map { $0 + 1 }, edge: edge) }
                         return
@@ -1559,7 +1640,8 @@ struct WorkspaceView: View {
                                canApply: stop == nil || chosen != nil || regionStop, reach: store.reach, soloStep: $store.soloStep,
                                preview: store.previewFeature,
                                invalidatePreview: { store.clearFeaturePreview(for: feature.id) },
-                               findSides: store.sides, mark: { store.marks = $0 }) { edited in
+                               findSides: store.sides, mark: { store.marks = $0 },
+                               click: wallClick) { edited in
                         switch edited.operation {
                         case .polygon, .path3D: openProfile(edited)
                         default: store.apply(edited) { draft = nil }
@@ -1683,7 +1765,9 @@ struct WorkspaceView: View {
                     Section(store.edge != nil ? "Arista seleccionada" : "Contorno de la cara") {
                         Button("Redondear…") { startDetail(.fillet) }
                         Button("Chaflán…") { startDetail(.chamfer) }
-                        if store.edge != nil {
+                        if store.edge == nil {
+                            Button("Desmoldeo (cara neutra)…") { startDetail(.draft) }
+                        } else {
                             Button("Redondeo variable…") { startDetail(.variableFillet) }
                             Button("Chaflán de dos distancias…") { startDetail(.asymmetricChamfer) }
                         }
@@ -2045,7 +2129,9 @@ extension Workspace {
             var operation = feature.operation
             // The same face or edge may just have another number now.
             if let before = old.operation.selection, before.isPinned, let after = operation.selection,
-               (before.faceReference, before.edgeReference, before.anchor) == (after.faceReference, after.edgeReference, after.anchor) {
+               (before.faceReference, before.edgeReference, before.anchor) == (after.faceReference, after.edgeReference, after.anchor),
+               before.walls?.map(\.reference) == after.walls?.map(\.reference) {
+                operation.selection?.walls = before.walls
                 operation.selection?.face = before.face
                 operation.selection?.edge = before.edge
                 operation.selection?.anchorNumber = before.anchorNumber

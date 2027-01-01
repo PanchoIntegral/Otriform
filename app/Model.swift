@@ -94,17 +94,19 @@ struct DetailSide: Equatable {
 struct ViewportMark: Equatable {
     let text: String
     let at: SIMD3<Float>
+    /// Draws an arrow from here to `at`.
+    var from: SIMD3<Float>? = nil
 }
 
 enum DetailKind: String, Codable {
-    case fillet, chamfer, shell, variableFillet, asymmetricChamfer
+    case fillet, chamfer, shell, variableFillet, asymmetricChamfer, draft
 
     /// What the second measure is told apart by: the ends of the edge or the faces beside it. Nil with one measure.
     var anchoring: Anchoring? {
         switch self {
         case .variableFillet: .ends
         case .asymmetricChamfer: .faces
-        case .fillet, .chamfer, .shell: nil
+        case .fillet, .chamfer, .shell, .draft: nil
         }
     }
 
@@ -117,6 +119,7 @@ enum DetailKind: String, Codable {
         case .shell: "Vaciado"
         case .variableFillet: "Redondeo variable"
         case .asymmetricChamfer: "Chaflán asimétrico"
+        case .draft: "Desmoldeo"
         }
     }
 
@@ -127,8 +130,15 @@ enum DetailKind: String, Codable {
         case .shell: "Espesor"
         case .variableFillet: "Radio inicial"
         case .asymmetricChamfer: "Distancia A"
+        case .draft: "Ángulo"
         }
     }
+}
+
+/// A side face of a draft angle, by number for the current revision and by reference across them.
+struct Wall: Codable, Equatable {
+    var face: UInt32
+    var reference: FaceReference?
 }
 
 struct Detail: Codable, Equatable {
@@ -144,8 +154,19 @@ struct Detail: Codable, Equatable {
     var anchorNumber: UInt32?
     /// The starting point as a proposal gives it. It is not kept once there is an anchor.
     var startMm: [Double]?
+    /// Only a draft angle has them. Its neutral face is `face`.
+    var walls: [Wall]?
+    var outward: Bool?
+
+    mutating func toggle(wall number: UInt32) {
+        var list = walls ?? []
+        if let index = list.firstIndex(where: { $0.face == number }) { list.remove(at: index) }
+        else if number != face { list.append(Wall(face: number)) }
+        walls = list.sorted { $0.face < $1.face }
+    }
 
     var scope: String {
+        if kind == .draft { return "Cara neutra \(face) · \(walls?.count ?? 0) paredes" }
         if kind == .shell { return "Abertura en cara \(face)" }
         if edge != 0 { return "Arista \(edge)" }
         if face != 0 { return "Contorno de cara \(face)" }
@@ -406,7 +427,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 17 // Older builds cannot read a detail with two measures.
+    static let currentVersion = 18 // Older builds cannot read a detail with two measures.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -474,6 +495,40 @@ struct Body: Identifiable {
     var motion: KinematicMotion?
     typealias RaceEnds = (inner: Int,outer: Int,innerLine: Int,outerLine: Int)
     var raceEnds: RaceEnds?
+}
+
+/// `Body` inside a view names its own content.
+typealias SolidBody = Body
+
+extension Body {
+    /// Centre, outward normal and mesh corners of a face, one-based.
+    func face(_ number: UInt32) -> (centre: SIMD3<Float>, normal: SIMD3<Float>, corners: [SIMD3<Float>])? {
+        var sum = SIMD3<Float>.zero, normal = SIMD3<Float>.zero, corners: [SIMD3<Float>] = []
+        var total: Float = 0
+        for i in stride(from: 0, to: vertices.count, by: 3) where vertices[i].face + 1 == number {
+            let points = (i..<i + 3).map { SIMD3(vertices[$0].x, vertices[$0].y, vertices[$0].z) }
+            let cross = simd_cross(points[1] - points[0], points[2] - points[0]), area = simd_length(cross)
+            sum += (points[0] + points[1] + points[2]) / 3 * area
+            (normal, total) = (normal + cross, total + area)
+            corners += points
+        }
+        guard total > 0 else { return nil }
+        // A full turn cancels out and has no direction.
+        return (sum / total, simd_length(normal) > total * 1e-3 ? simd_normalize(normal) : .zero, corners)
+    }
+
+    var faceNumbers: [UInt32] { Set(vertices.map { $0.face + 1 }).sorted() }
+
+    /// The faces that touch one and are not parallel to it: the walls around a base.
+    func walls(beside number: UInt32) -> [UInt32] {
+        guard let base = face(number) else { return [] }
+        func key(_ p: SIMD3<Float>) -> SIMD3<Int32> { SIMD3<Int32>((p * 1000).rounded(.toNearestOrEven)) }
+        let touched = Set(base.corners.map(key))
+        return faceNumbers.filter { other in
+            guard other != number, let side = face(other), abs(simd_dot(side.normal, base.normal)) < 0.99 else { return false }
+            return side.corners.contains { touched.contains(key($0)) }
+        }
+    }
 }
 
 /// Why a step gives no body in this revision. The document keeps the step as it is, to repair it.
@@ -1260,6 +1315,13 @@ enum Kernel {
                             pointer = detail.kind == .variableFillet ? fx_fillet_linear(base, detail.edge, at, size, other, &error)
                                 : fx_chamfer_distances(base, detail.edge, at, size, other, &error)
                             // The step stops instead of the document failing: it works again once the measures fit.
+                            if pointer == nil { throw StepStop(cause: .unsupported, message: failure(&error).localizedDescription) }
+                        case .draft:
+                            guard detail.face != 0, detail.edge == 0, let walls = detail.walls, !walls.isEmpty else {
+                                throw CADFailure.message("El desmoldeo necesita una cara neutra y al menos una pared.")
+                            }
+                            let faces = walls.map(\.face)
+                            pointer = fx_draft_faces(base, detail.face, faces, faces.count, detail.outward == true ? -size : size, &error)
                             if pointer == nil { throw StepStop(cause: .unsupported, message: failure(&error).localizedDescription) }
                         case .shell: preconditionFailure("Handled above")
                         }

@@ -101,7 +101,26 @@ final class ViewportOverlay: NSView {
         let size = SIMD2(Float(bounds.width), Float(bounds.height))
         if showDimensions, let body { drawDimensions(body, size: size) }
         if showAxes { drawHandles() }
-        for mark in marks { label(mark.text, at: (project(mark.at - center) * scale + pan + 1) * size / 2) }
+        for mark in marks {
+            let tip = (project(mark.at - center) * scale + pan + 1) * size / 2
+            if let from = mark.from {
+                let start = (project(from - center) * scale + pan + 1) * size / 2
+                let path = NSBezierPath()
+                path.lineWidth = 2
+                path.move(to: CGPoint(x: CGFloat(start.x), y: CGFloat(start.y)))
+                path.line(to: CGPoint(x: CGFloat(tip.x), y: CGFloat(tip.y)))
+                if simd_length(tip - start) > 1 {
+                    let back = simd_normalize(start - tip) * 9, side = SIMD2(-back.y, back.x) * 0.5
+                    for end in [tip + back + side, tip + back - side] {
+                        path.move(to: CGPoint(x: CGFloat(tip.x), y: CGFloat(tip.y)))
+                        path.line(to: CGPoint(x: CGFloat(end.x), y: CGFloat(end.y)))
+                    }
+                }
+                NSColor.systemOrange.setStroke()
+                path.stroke()
+            }
+            label(mark.text, at: tip)
+        }
         let eye = cross(right, up)
         let origin = size - SIMD2<Float>(61, 61)
         for axis in 0..<3 {

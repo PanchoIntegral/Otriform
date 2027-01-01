@@ -7,6 +7,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 void check(bool condition, const char *message);
 
@@ -79,6 +80,40 @@ double radiusAt(const Shape &shape, double x) {
     auto slice = own(fx_common(shape.get(), placed.get(), &error));
     return std::sqrt(std::max(0.0, 400 - volume(slice) / thickness) / (1 - std::numbers::pi / 4));
 }
+}
+
+// 60 x 40 x 10: the four walls at 3 degrees leave a top 2d shorter, with d = 10 tan 3.
+static void checkDraft() {
+    const auto refused = [](FXShape *shape, const char *what) { check(!own(shape) && error.message[0], what); };
+    auto box = own(fx_box(60, 40, 10, &error));
+    const uint32_t bottom = facing(box.get(), {0, 0, -1}).first, top = facing(box.get(), {0, 0, 1}).first;
+    std::vector<uint32_t> walls;
+    for (uint32_t face = 1; face <= 6; ++face) if (face != bottom && face != top) walls.push_back(face);
+    const double d = 10 * std::tan(3 * std::numbers::pi / 180), inward = 24000 - 1000 * d + 40 * d * d / 3;
+    for (uint32_t neutral : {bottom, top}) {
+        auto drafted = own(fx_draft_faces(box.get(), neutral, walls.data(), walls.size(), 3, &error));
+        check(std::abs(volume(drafted) - inward) < inward * 1e-6, "draft: inward volume");
+    }
+    auto outward = own(fx_draft_faces(box.get(), bottom, walls.data(), walls.size(), -3, &error));
+    check(std::abs(volume(outward) - (24000 + 1000 * d + 40 * d * d / 3)) < 0.03, "draft: outward volume");
+    auto one = own(fx_draft_faces(box.get(), bottom, walls.data(), 1, 3, &error));
+    check(volume(one) < 24000 && volume(one) > inward, "draft: one wall");
+
+    for (double bad : {0.0, 90.0, 70.0, double(NAN)})
+        refused(fx_draft_faces(box.get(), bottom, walls.data(), walls.size(), bad, &error), "draft: bad angle");
+    const uint32_t twice[] = {walls[0], walls[0]}, itself[] = {bottom}, parallel[] = {walls[0], top}, missing[] = {9};
+    refused(fx_draft_faces(box.get(), bottom, twice, 2, 3, &error), "draft: repeated wall");
+    refused(fx_draft_faces(box.get(), bottom, itself, 1, 3, &error), "draft: neutral as wall");
+    refused(fx_draft_faces(box.get(), bottom, parallel, 2, 3, &error), "draft: parallel wall");
+    refused(fx_draft_faces(box.get(), bottom, missing, 1, 3, &error), "draft: missing wall");
+    refused(fx_draft_faces(box.get(), bottom, nullptr, 0, 3, &error), "draft: no walls");
+    // A hole narrowed past the apex of its cone.
+    auto holed = own(fx_hole(box.get(), 30, 20, 10, 0, &error));
+    const uint32_t floor = facing(holed.get(), {0, 0, -1}).first, ceiling = facing(holed.get(), {0, 0, 1}).first;
+    std::vector<uint32_t> all;
+    for (uint32_t face = 1; face <= 7; ++face) if (face != floor && face != ceiling) all.push_back(face);
+    check(own(fx_draft_faces(holed.get(), floor, all.data(), all.size(), 3, &error)) != nullptr, "draft: holed plate");
+    refused(fx_draft_faces(holed.get(), floor, all.data(), all.size(), -70, &error), "draft: folded hole");
 }
 
 void checkDetails() {
@@ -157,4 +192,5 @@ void checkDetails() {
     const Edge chain = between(rounded.get(), {x0 + 5, y0, z1}, end);
     refused(fx_fillet_linear(rounded.get(), chain.number, chain.vertices[0], 1, 2, &error), "details: chain fillet");
     refused(fx_chamfer_distances(rounded.get(), chain.number, facing(rounded.get(), {0, 0, 1}).first, 1, 2, &error), "details: chain chamfer");
+    checkDraft();
 }

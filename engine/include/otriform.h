@@ -26,6 +26,10 @@ FXShape *fx_fillet_linear(const FXShape *base, uint32_t edge, uint32_t startVert
 // distance is measured on face, one of the two faces of edge; other on the second one.
 FXShape *fx_chamfer_distances(const FXShape *base, uint32_t edge, uint32_t face,
                               double distance, double other, FXError *error);
+// Tilts the side faces about the planar face neutral. Positive degrees remove material going from neutral into the body.
+// All faces take the draft together or none does.
+FXShape *fx_draft_faces(const FXShape *base, uint32_t neutral, const uint32_t *faces, size_t count,
+                        double degrees, FXError *error);
 // Whether the body was made with splines, directly or through an input or an import. fx_shell refuses those.
 int fx_has_splines(const FXShape *shape);
 

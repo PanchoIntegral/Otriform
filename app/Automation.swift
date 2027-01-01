@@ -27,6 +27,10 @@ struct AgentOperation: Codable, Equatable {
     let endRadiusMm: Double?
     let distance2Mm: Double?
     let startMm: [Double]?
+    let neutralFaceNumber: UInt32?
+    let faceNumbers: [UInt32]?
+    let angleDegrees: Double?
+    let inward: Bool?
     let dxMm: Double?
     let dyMm: Double?
     let dzMm: Double?
@@ -134,6 +138,7 @@ extension DetailKind {
         case .shell: "thickness"
         case .variableFillet: "radius"
         case .asymmetricChamfer: "distance"
+        case .draft: "angle"
         }
     }
 
@@ -141,7 +146,7 @@ extension DetailKind {
         switch self {
         case .variableFillet: "endRadius"
         case .asymmetricChamfer: "distance2"
-        case .fillet, .chamfer, .shell: nil
+        case .fillet, .chamfer, .shell, .draft: nil
         }
     }
 }
@@ -186,7 +191,9 @@ extension Feature {
         case .detail(_, let detail, let size):
             var values = [detail.kind.parameterName: size]
             if let name = detail.kind.secondParameterName, let second = detail.second { values[name] = second }
-            if detail.face > 0 { values["faceNumber"] = Double(detail.face) }
+            if detail.face > 0 { values[detail.kind == .draft ? "neutralFaceNumber" : "faceNumber"] = Double(detail.face) }
+            for (i, wall) in (detail.walls ?? []).enumerated() { values["wall\(i + 1)"] = Double(wall.face) }
+            if detail.kind == .draft { values["inward"] = detail.outward == true ? 0 : 1 }
             if detail.edge > 0 { values["edgeNumber"] = Double(detail.edge) }
             if detail.face == 0 && detail.edge == 0 { values["allEdges"] = 1 }
             parameters = values

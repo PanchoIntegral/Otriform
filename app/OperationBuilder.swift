@@ -191,7 +191,7 @@ private struct Reader {
             case .shell: try need(item.thicknessMm, "thicknessMm")
             case .fillet: try need(item.radiusMm, "radiusMm")
             case .chamfer: try need(item.distanceMm, "distanceMm")
-            case .variableFillet, .asymmetricChamfer: throw CADFailure.message("tipo de operación desconocido.")
+            case .variableFillet, .asymmetricChamfer, .draft: throw CADFailure.message("tipo de operación desconocido.")
             }
             operation = .detail(try target(), Detail(kind: kind, face: face, edge: edge), size)
         case "variable_fillet":
@@ -205,6 +205,17 @@ private struct Reader {
             detail.anchorNumber = try need(item.faceNumber.flatMap { $0 > 0 ? $0 : nil }, "faceNumber")
             detail.second = try need(item.distance2Mm, "distance2Mm")
             operation = .detail(try target(), detail, try need(item.distanceMm, "distanceMm"))
+        case "draft_faces":
+            let neutral = try need(item.neutralFaceNumber.flatMap { $0 > 0 ? $0 : nil }, "neutralFaceNumber")
+            let numbers = try need(item.faceNumbers, "faceNumbers")
+            guard !numbers.isEmpty, numbers.count <= 1000, numbers.allSatisfy({ $0 > 0 && $0 != neutral }),
+                  Set(numbers).count == numbers.count else {
+                throw CADFailure.message("faceNumbers necesita caras distintas entre sí y de la neutra.")
+            }
+            var detail = Detail(kind: .draft, face: neutral, edge: 0)
+            detail.walls = numbers.sorted().map { Wall(face: $0) }
+            detail.outward = try need(item.inward, "inward") ? nil : true
+            operation = .detail(try target(), detail, try need(item.angleDegrees, "angleDegrees"))
         case "through_hole":
             operation = .hole(try target(), try drillPlane(), try need(item.xMm, "xMm"), try need(item.yMm, "yMm"),
                               try need(item.diameterMm, "diameterMm"))
@@ -378,7 +389,8 @@ extension Project {
             let i = try index(of: item.featureId, "featureId")
             let key: String
             if case .detail(_, let detail, _) = features[i].operation {
-                key = item.parameter != nil && item.parameter == detail.kind.secondParameterName ? "size2" : "size"
+                key = detail.kind == .draft ? "angle"
+                    : item.parameter != nil && item.parameter == detail.kind.secondParameterName ? "size2" : "size"
             } else { key = item.parameter ?? "" }
             guard features[i].formulas?[key] == nil else {
                 throw CADFailure.message("La medida tiene una fórmula. Cambia la variable o desvincúlala con set_formula.")

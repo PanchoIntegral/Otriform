@@ -56,7 +56,7 @@ func checkSolidDetails() async throws {
     for saved in [rounded.project, bevelled.project] {
         let data = try encoder.encode(saved), read = try JSONDecoder().decode(Project.self, from: data)
         let second = try encoder.encode(read)
-        expect(read.features.map(\.operation) == saved.features.map(\.operation) && second == data && saved.schemaVersion == 17, "stable file")
+        expect(read.features.map(\.operation) == saved.features.map(\.operation) && second == data && saved.schemaVersion == Project.currentVersion, "stable file")
         expect(near(try open(read).bodies[0].volume, try open(saved).bodies[0].volume, 0.001), "reopened")
     }
 
