@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import OtriformEngine
+import simd
 
 // Contract of phase 27, see README-INTEGRACION.md. Agent B owns this file.
 
@@ -29,6 +30,16 @@ struct EdgeReference: Codable, Hashable {
     var parts: Int
     /// Names of the other faces that touch its ends.
     var ends: Set<FaceName>
+    var twin: Twin?
+}
+
+/// What the second measure of a detail is told apart by.
+enum Anchoring: Equatable { case ends, faces }
+
+/// The starting end of an edge, or its face A, and the other one: the faces around each end, or each face itself.
+struct EdgeAnchor: Codable, Hashable {
+    var first: Set<FaceName>
+    var second: Set<FaceName>
     var twin: Twin?
 }
 
@@ -63,6 +74,15 @@ extension EdgeReference {
         try values.encode(sides.map(sorted), forKey: .sides)
         try values.encode(parts, forKey: .parts)
         try values.encode(sorted(ends), forKey: .ends)
+        try values.encodeIfPresent(twin, forKey: .twin)
+    }
+}
+
+extension EdgeAnchor {
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(sorted(first), forKey: .first)
+        try values.encode(sorted(second), forKey: .second)
         try values.encodeIfPresent(twin, forKey: .twin)
     }
 }
@@ -141,9 +161,12 @@ struct NamedTopology {
     let names: FaceNames
     private let edges: [FXEdgeTopology]
     private let orientation: String
+    private let points: (UInt32) -> SIMD3<Double>?
 
     /// `orientation` stands for the turns and planes the faces were made with. Twins can swap when those change and nothing else does.
-    init(names: FaceNames, edges: some Sequence<FXEdgeTopology>, orientation: String = "") throws {
+    init(names: FaceNames, edges: some Sequence<FXEdgeTopology>, orientation: String = "",
+         points: @escaping (UInt32) -> SIMD3<Double>? = { _ in nil }) throws {
+        self.points = points
         self.names = names
         self.orientation = orientation
         self.edges = Array(edges)
@@ -188,6 +211,53 @@ struct NamedTopology {
     func resolve(_ reference: EdgeReference) -> Resolution {
         guard reference.sides.count == 2 else { return .lost }
         return choose(edges(between: reference.sides), parts: reference.parts, twin: reference.twin, expected: reference.ends, around: ends)
+    }
+
+    /// The two vertices or faces of `edge`, each with the names that tell it apart.
+    private func sidesToAnchor(_ edge: UInt32, _ anchoring: Anchoring) -> [(number: UInt32, names: Set<FaceName>)] {
+        guard edge > 0, edge <= edges.count else { return [] }
+        let i = Int(edge) - 1, (a, b) = pair(i)
+        if anchoring == .faces { return a == b ? [] : [(UInt32(a + 1), names[a]), (UInt32(b + 1), names[b])] }
+        let vertices = [edges[i].vertices.0, edges[i].vertices.1]
+        guard !vertices.contains(0), vertices[0] != vertices[1] else { return [] }
+        return vertices.map { vertex in
+            var around: Set<Int> = []
+            for j in edges.indices where edges[j].vertices.0 == vertex || edges[j].vertices.1 == vertex {
+                let (c, d) = pair(j)
+                around.formUnion([c, d])
+            }
+            return (vertex, joined(around.subtracting([a, b])))
+        }
+    }
+
+    func anchor(edge: UInt32, at number: UInt32, _ anchoring: Anchoring) -> EdgeAnchor? {
+        let both = sidesToAnchor(edge, anchoring)
+        guard let i = both.firstIndex(where: { $0.number == number }) else { return nil }
+        var result = EdgeAnchor(first: both[i].names, second: both[1 - i].names)
+        if resolve(result, edge: edge, anchoring) != number { result.twin = Twin(number: number, body: summary) }
+        return result
+    }
+
+    /// The vertex or face the anchor stands for, only when exactly one of the two ways round fits.
+    func resolve(_ anchor: EdgeAnchor, edge: UInt32, _ anchoring: Anchoring) -> UInt32? {
+        let both = sidesToAnchor(edge, anchoring)
+        guard both.count == 2 else { return nil }
+        if let twin = anchor.twin {
+            return twin.body == summary && both.contains { $0.number == twin.number } ? twin.number : nil
+        }
+        func fits(_ found: Set<FaceName>, _ saved: Set<FaceName>) -> Bool { saved.isEmpty ? found.isEmpty : !found.isDisjoint(with: saved) }
+        let matches = [0, 1].filter { fits(both[$0].names, anchor.first) && fits(both[1 - $0].names, anchor.second) }
+        return matches.count == 1 ? both[matches[0]].number : nil
+    }
+
+    /// The end of `edge` that is at `position`.
+    func end(of edge: UInt32, at position: [Double]) throws -> UInt32 {
+        let found = sidesToAnchor(edge, .ends).map(\.number).filter {
+            guard position.count == 3, let point = points($0) else { return false }
+            return simd_distance(point, SIMD3(position[0], position[1], position[2])) <= 0.001
+        }
+        guard found.count == 1 else { throw CADFailure.message("startMm debe coincidir con un extremo de la arista.") }
+        return found[0]
     }
 
     /// The order of the rows and of the ends of each edge counts: turning a cylinder half a turn changes nothing else.
@@ -264,11 +334,34 @@ struct Selection: Equatable {
     var face: UInt32, edge: UInt32
     var faceReference: FaceReference?
     var edgeReference: EdgeReference?
+    var anchoring: Anchoring? = nil
+    var anchor: EdgeAnchor? = nil
+    var anchorNumber: UInt32? = nil
+    var startMm: [Double]? = nil
     var isPinned: Bool { faceReference != nil || edgeReference != nil }
 
     /// Finds what the reference stands for in `shape`, or makes one for the number. If that is not possible the number stays alone.
     /// Throws a `StepStop` when what it stands for is gone or could be several.
     mutating func pin(to shape: () throws -> NamedTopology) throws {
+        try pinElement(to: shape)
+        guard let anchoring, edge != 0 else { return }
+        let what = anchoring == .ends ? "el extremo inicial" : "la cara A"
+        let topology = try shape()
+        if let anchor {
+            guard let number = topology.resolve(anchor, edge: edge, anchoring) else {
+                throw StepStop(cause: .ambiguous, message: "No se puede saber cuál es ahora \(what).")
+            }
+            anchorNumber = number
+        } else {
+            if let startMm { anchorNumber = try topology.end(of: edge, at: startMm) }
+            guard let number = anchorNumber, let made = topology.anchor(edge: edge, at: number, anchoring) else {
+                throw CADFailure.message("Falta \(what) de la arista elegida.")
+            }
+            (anchor, startMm) = (made, nil)
+        }
+    }
+
+    private mutating func pinElement(to shape: () throws -> NamedTopology) throws {
         guard isPinned else {
             if edge != 0 { edgeReference = try? shape().reference(edge: edge) }
             else { faceReference = try? shape().reference(face: face) }
@@ -289,7 +382,8 @@ extension Operation {
             switch self {
             case .detail(let body, let detail, _):
                 guard detail.face != 0 || detail.edge != 0 else { return nil }
-                return Selection(body: body, face: detail.face, edge: detail.edge, faceReference: detail.faceReference, edgeReference: detail.edgeReference)
+                return Selection(body: body, face: detail.face, edge: detail.edge, faceReference: detail.faceReference, edgeReference: detail.edgeReference,
+                                 anchoring: detail.kind.anchoring, anchor: detail.anchor, anchorNumber: detail.anchorNumber, startMm: detail.startMm)
             case .press(let body, let face, _, let reference): return Selection(body: body, face: face, edge: 0, faceReference: reference)
             case .polygon(let profile): return profile.support.map { Selection(body: $0.body, face: $0.face, edge: 0, faceReference: $0.reference) }
             default: return nil
@@ -301,6 +395,7 @@ extension Operation {
             case .detail(let body, var detail, let size):
                 (detail.face, detail.edge) = (newValue.face, newValue.edge)
                 (detail.faceReference, detail.edgeReference) = (newValue.faceReference, newValue.edgeReference)
+                (detail.anchor, detail.anchorNumber, detail.startMm) = (newValue.anchor, newValue.anchorNumber, newValue.startMm)
                 self = .detail(body, detail, size)
             case .press(let body, _, let distance, _): self = .press(body, newValue.face, distance, newValue.faceReference)
             case .polygon(var profile):

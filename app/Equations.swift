@@ -213,7 +213,10 @@ extension Operation {
         case .twoSided(let id, let h, let back): result = try .twoSided(id, field("height", h), field("reverse", back))
         case .hole(let id, let plane, let u, let v, let d):
             result = try .hole(id, plane, field("u", u), field("v", v), field("diameter", d))
-        case .detail(let id, let detail, let size): result = try .detail(id, detail, field("size", size))
+        case .detail(let id, var detail, let size):
+            let first = try field("size", size)
+            if let other = detail.second { detail.second = try field("size2", other) }
+            result = .detail(id, detail, first)
         case .mirror(let id, let plane, let d): result = try .mirror(id, plane, field("offset", d))
         case .press(let id, let face, let d, let ref): result = try .press(id, face, field("distance", d), ref)
         case .relief(let id, let d, let cut): result = try .relief(id, field("depth", d), cut)

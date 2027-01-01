@@ -32,6 +32,7 @@ extension Operation {
         // The names in a reference say which step made each face, and that does not change with the body.
         result.selection?.faceReference = selection?.faceReference
         result.selection?.edgeReference = selection?.edgeReference
+        result.selection?.anchor = selection?.anchor
         if case .polygon(var profile) = result, case .polygon(let original) = self, let own = original.projections {
             for i in own.indices {
                 (profile.projections![i].face, profile.projections![i].edge, profile.projections![i].sources) = (own[i].face, own[i].edge, own[i].sources)

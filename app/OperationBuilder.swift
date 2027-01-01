@@ -191,8 +191,20 @@ private struct Reader {
             case .shell: try need(item.thicknessMm, "thicknessMm")
             case .fillet: try need(item.radiusMm, "radiusMm")
             case .chamfer: try need(item.distanceMm, "distanceMm")
+            case .variableFillet, .asymmetricChamfer: throw CADFailure.message("tipo de operación desconocido.")
             }
             operation = .detail(try target(), Detail(kind: kind, face: face, edge: edge), size)
+        case "variable_fillet":
+            var detail = Detail(kind: .variableFillet, face: 0, edge: try need(item.edgeNumber.flatMap { $0 > 0 ? $0 : nil }, "edgeNumber"))
+            let start = try need(item.startMm, "startMm")
+            guard start.count == 3, start.allSatisfy({ abs($0) <= 10000 }) else { throw CADFailure.message("startMm necesita tres coordenadas [x,y,z].") }
+            (detail.startMm, detail.second) = (start, try need(item.endRadiusMm, "endRadiusMm"))
+            operation = .detail(try target(), detail, try need(item.radiusMm, "radiusMm"))
+        case "asymmetric_chamfer":
+            var detail = Detail(kind: .asymmetricChamfer, face: 0, edge: try need(item.edgeNumber.flatMap { $0 > 0 ? $0 : nil }, "edgeNumber"))
+            detail.anchorNumber = try need(item.faceNumber.flatMap { $0 > 0 ? $0 : nil }, "faceNumber")
+            detail.second = try need(item.distance2Mm, "distance2Mm")
+            operation = .detail(try target(), detail, try need(item.distanceMm, "distanceMm"))
         case "through_hole":
             operation = .hole(try target(), try drillPlane(), try need(item.xMm, "xMm"), try need(item.yMm, "yMm"),
                               try need(item.diameterMm, "diameterMm"))
@@ -246,6 +258,9 @@ private struct Reader {
         case (.cylinder(_, let h), "radius"): return .cylinder(value, h)
         case (.cylinder(let r, _), "height"): return .cylinder(r, value)
         case (.detail(let target, let detail, _), let name) where name == detail.kind.parameterName: return .detail(target, detail, value)
+        case (.detail(let target, var detail, let size), let name?) where name == detail.kind.secondParameterName:
+            detail.second = value
+            return .detail(target, detail, size)
         case (.extrude(let sketch, _), "height"): return .extrude(sketch, value)
         case (.hole(let target, let plane, let u, let v, _), "diameter"): return .hole(target, plane, u, v, value)
         default:
@@ -362,7 +377,9 @@ extension Project {
         case "set_parameter":
             let i = try index(of: item.featureId, "featureId")
             let key: String
-            if case .detail = features[i].operation { key = "size" } else { key = item.parameter ?? "" }
+            if case .detail(_, let detail, _) = features[i].operation {
+                key = item.parameter != nil && item.parameter == detail.kind.secondParameterName ? "size2" : "size"
+            } else { key = item.parameter ?? "" }
             guard features[i].formulas?[key] == nil else {
                 throw CADFailure.message("La medida tiene una fórmula. Cambia la variable o desvincúlala con set_formula.")
             }

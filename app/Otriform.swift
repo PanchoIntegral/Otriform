@@ -1990,9 +1990,10 @@ extension Workspace {
             var operation = feature.operation
             // The same face or edge may just have another number now.
             if let before = old.operation.selection, before.isPinned, let after = operation.selection,
-               (before.faceReference, before.edgeReference) == (after.faceReference, after.edgeReference) {
+               (before.faceReference, before.edgeReference, before.anchor) == (after.faceReference, after.edgeReference, after.anchor) {
                 operation.selection?.face = before.face
                 operation.selection?.edge = before.edge
+                operation.selection?.anchorNumber = before.anchorNumber
             }
             return old.operation != operation || old.material != feature.material || old.finish != feature.finish || old.name != feature.name || old.component != feature.component
         }.map { feature in

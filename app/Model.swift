@@ -85,13 +85,26 @@ struct PhysicalMaterial: Codable, Equatable {
 }
 
 enum DetailKind: String, Codable {
-    case fillet, chamfer, shell
+    case fillet, chamfer, shell, variableFillet, asymmetricChamfer
+
+    /// What the second measure is told apart by: the ends of the edge or the faces beside it. Nil with one measure.
+    var anchoring: Anchoring? {
+        switch self {
+        case .variableFillet: .ends
+        case .asymmetricChamfer: .faces
+        case .fillet, .chamfer, .shell: nil
+        }
+    }
+
+    var secondDimension: String { self == .variableFillet ? "Radio final" : "Distancia B" }
 
     var title: String {
         switch self {
         case .fillet: "Redondeo"
         case .chamfer: "Chaflán"
         case .shell: "Vaciado"
+        case .variableFillet: "Redondeo variable"
+        case .asymmetricChamfer: "Chaflán asimétrico"
         }
     }
 
@@ -100,6 +113,8 @@ enum DetailKind: String, Codable {
         case .fillet: "Radio"
         case .chamfer: "Distancia"
         case .shell: "Espesor"
+        case .variableFillet: "Radio inicial"
+        case .asymmetricChamfer: "Distancia A"
         }
     }
 }
@@ -110,6 +125,13 @@ struct Detail: Codable, Equatable {
     var edge: UInt32
     var faceReference: FaceReference?
     var edgeReference: EdgeReference?
+    /// The final radius or distance B, only with two measures.
+    var second: Double?
+    var anchor: EdgeAnchor?
+    /// The starting vertex or face A, one-based and only for the current revision. `anchor` decides over it.
+    var anchorNumber: UInt32?
+    /// The starting point as a proposal gives it. It is not kept once there is an anchor.
+    var startMm: [Double]?
 
     var scope: String {
         if kind == .shell { return "Abertura en cara \(face)" }
@@ -372,7 +394,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 16 // Older builds cannot read a path in space.
+    static let currentVersion = 17 // Older builds cannot read a detail with two measures.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -499,7 +521,13 @@ private final class Shape {
     private(set) lazy var topology = Result {
         var rows: UnsafePointer<FXEdgeTopology>?, count = 0, error = FXError()
         guard fx_edge_topology(pointer, &rows, &count, &error) != 0 else { throw CADFailure.message("El motor no indicó las aristas.") }
-        return try NamedTopology(names: names.get(), edges: UnsafeBufferPointer(start: rows, count: count), orientation: orientation)
+        return try NamedTopology(names: names.get(), edges: UnsafeBufferPointer(start: rows, count: count), orientation: orientation,
+                                 points: { [pointer] in Shape.point($0, of: pointer) })
+    }
+
+    static func point(_ vertex: UInt32, of pointer: OpaquePointer) -> SIMD3<Double>? {
+        var at = FXVector(), error = FXError()
+        return fx_vertex_point(pointer, vertex, &at, &error) != 0 ? [at.x, at.y, at.z] : nil
     }
 
     typealias Solid = (bounds: FXMeasure, vertices: [FXVertex], outlines: [FXVertex], raceEnds: Body.RaceEnds?)
@@ -1210,7 +1238,19 @@ enum Kernel {
                         }
                         pointer = fx_shell(base, detail.face, size, &error)
                     } else {
-                        pointer = fx_edges(base, detail.face, detail.edge, detail.kind == .chamfer ? 1 : 0, size, &error)
+                        switch detail.kind {
+                        case .fillet, .chamfer:
+                            pointer = fx_edges(base, detail.face, detail.edge, detail.kind == .chamfer ? 1 : 0, size, &error)
+                        case .variableFillet, .asymmetricChamfer:
+                            guard let other = detail.second, detail.edge != 0, detail.face == 0, let at = detail.anchorNumber else {
+                                throw CADFailure.message("\(detail.kind.title) necesita una sola arista y dos medidas.")
+                            }
+                            pointer = detail.kind == .variableFillet ? fx_fillet_linear(base, detail.edge, at, size, other, &error)
+                                : fx_chamfer_distances(base, detail.edge, at, size, other, &error)
+                            // The step stops instead of the document failing: it works again once the measures fit.
+                            if pointer == nil { throw StepStop(cause: .unsupported, message: failure(&error).localizedDescription) }
+                        case .shell: preconditionFailure("Handled above")
+                        }
                     }
                     visible.removeAll { $0 == id }
                 case .pattern(let baseID, let toolID, let pattern):

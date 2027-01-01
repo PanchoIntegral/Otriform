@@ -229,6 +229,8 @@ private struct ChatContext: Encodable {
         let original: UUID?
         let faces: [String: [Double]]?
         let edges: [String: [Double]]?
+        /// The two ends of each open edge, which say where a variable radius starts.
+        let edgeEnds: [String: [[Double]]]?
     }
     struct Selection: Encodable {
         let bodies: [UUID]
@@ -312,6 +314,19 @@ private func extents(_ points: [FXVertex], offset: UInt32, limit: Int) -> [Strin
     })
 }
 
+/// Where each open edge begins and ends, from its segments in order. Nil above the same limit as `extents`.
+private func ends(_ outlines: [FXVertex], limit: Int) -> [String: [[Double]]]? {
+    var found: [UInt32: (SIMD3<Float>, SIMD3<Float>)] = [:]
+    for i in stride(from: 0, to: outlines.count, by: 2) {
+        let a = outlines[i], b = outlines[i + 1]
+        found[a.face] = (found[a.face]?.0 ?? SIMD3(a.x, a.y, a.z), SIMD3(b.x, b.y, b.z))
+        if found.count > limit { return nil }
+    }
+    return Dictionary(uniqueKeysWithValues: found.filter { simd_distance($0.value.0, $0.value.1) > 1e-4 }.map { key, pair in
+        (String(key), [pair.0, pair.1].map { p in (0..<3).map { rounded(Double(p[$0])) } })
+    })
+}
+
 extension StepStop {
     var agentReason: String {
         switch cause {
@@ -369,7 +384,8 @@ extension Workspace {
                              component: components[body.id].flatMap { $0.isEmpty ? nil : $0 },
                              original: pieces[originals[body.id]] == 1 ? nil : originals[body.id],
                              faces: detail ? extents(body.vertices, offset: 1, limit: 40) : nil,
-                             edges: detail ? extents(body.outlines, offset: 0, limit: 60) : nil)
+                             edges: detail ? extents(body.outlines, offset: 0, limit: 60) : nil,
+                             edgeEnds: detail ? ends(body.outlines, limit: 60) : nil)
             },
             selection: .init(bodies: selectionIDs, faceNumber: face.map { $0 + 1 }, edgeNumber: edge),
             stoppedSteps: stops.isEmpty ? nil : Dictionary(uniqueKeysWithValues: stops.map { ($0.key.uuidString, $0.value.message) }))

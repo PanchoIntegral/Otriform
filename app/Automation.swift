@@ -24,6 +24,9 @@ struct AgentOperation: Codable, Equatable {
     let distanceMm: Double?
     let thicknessMm: Double?
     let allEdges: Bool?
+    let endRadiusMm: Double?
+    let distance2Mm: Double?
+    let startMm: [Double]?
     let dxMm: Double?
     let dyMm: Double?
     let dzMm: Double?
@@ -129,6 +132,16 @@ extension DetailKind {
         case .fillet: "radius"
         case .chamfer: "distance"
         case .shell: "thickness"
+        case .variableFillet: "radius"
+        case .asymmetricChamfer: "distance"
+        }
+    }
+
+    var secondParameterName: String? {
+        switch self {
+        case .variableFillet: "endRadius"
+        case .asymmetricChamfer: "distance2"
+        case .fillet, .chamfer, .shell: nil
         }
     }
 }
@@ -172,6 +185,7 @@ extension Feature {
         case .extrude(_, let h): parameters = ["height": h]
         case .detail(_, let detail, let size):
             var values = [detail.kind.parameterName: size]
+            if let name = detail.kind.secondParameterName, let second = detail.second { values[name] = second }
             if detail.face > 0 { values["faceNumber"] = Double(detail.face) }
             if detail.edge > 0 { values["edgeNumber"] = Double(detail.edge) }
             if detail.face == 0 && detail.edge == 0 { values["allEdges"] = 1 }

@@ -136,6 +136,7 @@ private func checkChatSchema() throws {
                 case "anglesDegrees": value[name] = [90]
                 case "count": value[name] = 2
                 case "metric": value[name] = 6
+                case "startMm": value[name] = [0, 0, 0]
                 case "tubeRadiusMm": value[name] = 0.5
                 default:
                     if let options = field["enum"] as? [String] { value[name] = options[0] }
@@ -157,7 +158,7 @@ private func checkChatSchema() throws {
             covered.insert(type)
         }
     }
-    precondition(covered.count == 52, "\(covered.count) \(covered)")
+    precondition(covered.count == 54, "\(covered.count) \(covered)")
 }
 
 /// Names, batches and what the history lists of them.

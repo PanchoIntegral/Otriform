@@ -64,7 +64,7 @@ enum OperationCatalog {
             operation(["create_configuration", "activate_configuration", "rename_configuration"], ["name": text], result: false),
             operation(["delete_configuration"], ["name": text, "replacement": text], result: false),
             operation(["set_parameter"], ["featureId": text, "valueMm": number,
-                "parameter": choice("width", "length", "height", "radius", "diameter", "distance", "thickness")], result: false),
+                "parameter": choice("width", "length", "height", "radius", "diameter", "distance", "thickness", "endRadius", "distance2")], result: false),
             operation(["set_material"], ["materialName": text, "densityGcm3": number, "youngGPa": number], target: true, result: false),
             operation(["set_finish"], ["finish": choice("Acero", "Cobre", "Grafito", "Jade", "Azul")], target: true, result: false),
             operation(["set_component"], ["component": text], target: true, result: false),
@@ -78,6 +78,8 @@ enum OperationCatalog {
                 list.append(operation([type], [size: number, scope: kind], target: true))
             }
         }
+        list.append(operation(["variable_fillet"], ["edgeNumber": integer, "startMm": numbers, "radiusMm": number, "endRadiusMm": number], target: true))
+        list.append(operation(["asymmetric_chamfer"], ["edgeNumber": integer, "faceNumber": integer, "distanceMm": number, "distance2Mm": number], target: true))
         return list
     }()
 
@@ -90,7 +92,7 @@ enum OperationCatalog {
 
     Editar lo que ya existe
     - Para rehacer una operación con otros valores, envíala completa con resultRef igual a su id en features. Conserva su lugar en el historial y todo lo posterior se recalcula. Sirve para cualquier operación, incluidos los puntos de un perfil. No sirve para create_sphere, create_cone, create_torus, emboss, engrave ni pattern_copies, que crean varias: rehaz su perfil o su operación por separado.
-    - set_parameter cambia una sola medida: width, length y height de una caja; radius y height de un cilindro; height de una extrusión; diameter de una perforación; radius de un redondeo; distance de un chaflán; thickness de un vaciado.
+    - set_parameter cambia una sola medida: width, length y height de una caja; radius y height de un cilindro; height de una extrusión; diameter de una perforación; radius de un redondeo; distance de un chaflán; thickness de un vaciado; además endRadius de un redondeo variable y distance2 de un chaflán asimétrico.
     - rename cambia solo el nombre de una operación de features. En features, title es su tipo y name su nombre.
     - set_component coloca un cuerpo en el árbol del diseño con una ruta de hasta cuatro niveles, como «Dron/Motores». Lo que se construye o copia después a partir de ese cuerpo hereda la ruta. Si el diseño tiene varias piezas, organízalo: asigna la ruta a cada pieza, y a una que vayas a copiar antes de copiarla.
     - remove_feature quita una operación del historial y lo posterior pasa a apoyarse en su cuerpo de entrada. delete_body borra un cuerpo y las operaciones que solo servían para él.
@@ -98,7 +100,7 @@ enum OperationCatalog {
     Variables, historial y configuraciones
     - set_variables sustituye la tabla completa de la variante activa. Conserva las demás definiciones. Usa una línea por variable, por ejemplo ancho = 60 mm y largo = ancho / 1,5. Se admiten mm, grados, + - * /, paréntesis, abs, sqrt, sin, cos y tan.
     - set_formula vincula parameter de target (id de paso o resultRef anterior) con expression, por ejemplo width con ancho / 2. Una expresión vacía quita el vínculo y conserva la medida. Las fórmulas se comparten entre variantes. Cambia la variable para editar una cota vinculada.
-    - Claves de fórmula según el paso: width, length, height, radius, diameter, u y v (centros o posiciones), a y b (elipse), reverse, depth, offset, distance (también loft), gap, size (redondeo, chaflán o vaciado), angle, x, y, z, pitchU, pitchV, outer, bore, ball, module, thickness, lower, upper, position. No uses recuentos enteros.
+    - Claves de fórmula según el paso: width, length, height, radius, diameter, u y v (centros o posiciones), a y b (elipse), reverse, depth, offset, distance (también loft), gap, size (redondeo, chaflán o vaciado; radio inicial o distancia A), size2 (radio final o distancia B), angle, x, y, z, pitchU, pitchV, outer, bore, ball, module, thickness, lower, upper, position. No uses recuentos enteros.
     - set_suppressed con target y suppressed true suprime en la activa el paso y sus dependientes sin borrarlos. Usa false para reactivar el origen que indica suppressedBy.
     - create_configuration da nombre a la primera variante o duplica y activa la actual. activate_configuration cambia a la indicada en name. rename_configuration renombra la activa. delete_configuration elimina name y requiere replacement con otra variante si eliminas la activa, o una cadena vacía si es inactiva.
     - Consulta variables, configurations, formulas, suppressedBy y stoppedSteps en el estado más reciente. Si una referencia está perdida o es ambigua, pide al usuario que seleccione la cara o arista. Nunca adivines ni reutilices números de una revisión anterior.
@@ -143,8 +145,9 @@ enum OperationCatalog {
     - Longitudes entre 0.001 y 10000 mm; coordenadas entre -10000 y 10000 mm. Las alturas son positivas.
     - Cada operación debe dejar un único sólido: lo que unas tiene que tocarse o solaparse, y un corte no puede partir la pieza. Varias piezas separadas son varios cuerpos.
     - fillet y chamfer actúan sobre una arista, sobre el contorno de una cara (incluidos sus agujeros) o sobre todas las aristas con allEdges true. shell abre una cara y deja paredes de thicknessMm. El radio debe caber en la geometría vecina.
+    - variable_fillet redondea una sola arista recta o en arco, abierta y sin continuación tangente, con radio radiusMm en el extremo startMm y endRadiusMm en el otro, variando de forma lineal. startMm son las coordenadas [x,y,z] de uno de sus dos extremos en edgeEnds. asymmetric_chamfer bisela una arista igual de simple: distanceMm se mide sobre faceNumber, que debe ser una de sus dos caras, y distance2Mm sobre la otra.
     - Los números de cara y arista empiezan en 1 y solo valen para los cuerpos del estado CAD: cambian con cada operación. No los uses sobre un resultRef, salvo en estos dos casos: las seis caras de create_box son 1 X mínima, 2 X máxima, 3 Y mínima, 4 Y máxima, 5 Z mínima, 6 Z máxima.
-    - faces y edges dan, por número, la envolvente [minX,minY,minZ,maxX,maxY,maxZ]. Sirven para reconocer la cara superior o las aristas verticales. Si no aparecen y no hay cara o arista seleccionada, pide que la seleccionen en el visor.
+    - faces y edges dan, por número, la envolvente [minX,minY,minZ,maxX,maxY,maxZ]. Sirven para reconocer la cara superior o las aristas verticales. edgeEnds da los dos extremos [x,y,z] de cada arista abierta. Si no aparecen y no hay cara o arista seleccionada, pide que la seleccionen en el visor.
     - No hay roscas a medida, texto, superficies libres ni barridos con sección no circular. Aproxima la forma con lo disponible y dilo.
     """
 }
