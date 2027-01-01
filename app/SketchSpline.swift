@@ -5,17 +5,24 @@ import simd
 // Splines (phase 28, task 28.17): the B-spline of a `SketchSpline`, its evaluation and what the editor does with it.
 // A side is named by the vertex where it begins; its spline points are named by their place in `SketchSpline.points`.
 
-/// A B-spline as the engine takes it (`FXSpline`): clamped, its first and last poles are the ends of the side.
-struct SplineCurve: Equatable {
-    var poles: [SIMD2<Double>]
+typealias SplineCurve = BSpline<SIMD2<Double>>
+
+/// A B-spline as the engine takes it (`FXSpline`, or `FXSpline3` in space): clamped, its first and last poles are the ends of the side.
+/// The specializations matter: other files would otherwise run the generic code, many times slower.
+struct BSpline<V: SIMD>: Equatable where V.Scalar == Double {
+    var poles: [V]
     /// Increasing from 0 to 1, each with its multiplicity.
     var knots: [Double]
     var mults: [Int]
     var degree: Int
 
     /// `through` are both ends of the side and the spline points between them, two or more.
-    init(_ through: [SIMD2<Double>], interpolated: Bool) {
-        let n = through.count, p = min(3, n-1)
+    /// An interpolated curve can also be given its derivative at either end, which adds one pole each.
+    @_specialize(where V == SIMD2<Double>)
+    @_specialize(where V == SIMD3<Double>)
+    init(_ through: [V], interpolated: Bool, startDerivative: V? = nil, endDerivative: V? = nil) {
+        let extra = interpolated ? [startDerivative, endDerivative].compactMap { $0 }.count : 0
+        let n = through.count + extra, p = min(3, n-1)
         degree = p
         mults = [p+1] + [Int](repeating: 1, count: n-p-1) + [p+1]
         guard interpolated else {
@@ -23,31 +30,48 @@ struct SplineCurve: Equatable {
             knots = (0...(n-p)).map { Double($0) / Double(n-p) }
             return
         }
-        // Global interpolation with averaged knots (The NURBS Book, A9.1) over centripetal parameters.
+        // Global interpolation with averaged knots (The NURBS Book, A9.1 and 9.2.2) over centripetal parameters.
         let t = Self.parameters(through)
-        knots = [0] + (0..<(n-p-1)).map { j in t[(j+1)...(j+p)].reduce(0,+) / Double(p) } + [1]
+        var sites = t // A derivative repeats its end.
+        if startDerivative != nil { sites.insert(0, at: 0) }
+        if endDerivative != nil { sites.append(1) }
+        knots = [0] + (0..<(n-p-1)).map { j in sites[(j+1)...(j+p)].reduce(0,+) / Double(p) } + [1]
         let flat = Self.flat(knots, mults)
         var matrix = t.map { Self.basis($0, flat, p, n) }, right = through
+        func derivative(_ value: V, pole: Int, span: Double, at row: Int) {
+            var line = [Double](repeating: 0, count: n)
+            line[pole] = -Double(p) / span
+            line[pole+1] = Double(p) / span
+            matrix.insert(line, at: row)
+            right.insert(value, at: row)
+        }
+        if let value = endDerivative { derivative(value, pole: n-2, span: 1 - flat[n-1], at: matrix.count-1) }
+        if let value = startDerivative { derivative(value, pole: 0, span: flat[p+1], at: 1) }
         // The collocation matrix is totally positive: elimination needs no pivoting.
         for i in 0..<n {
             for j in (i+1)..<n where matrix[j][i] != 0 {
                 let factor = matrix[j][i] / matrix[i][i]
                 for k in i..<n { matrix[j][k] -= factor * matrix[i][k] }
-                right[j] -= factor * right[i]
+                right[j] -= right[i] * factor
             }
         }
         for i in (0..<n).reversed() {
-            for k in (i+1)..<n { right[i] -= matrix[i][k] * right[k] }
-            right[i] /= matrix[i][i]
+            for k in (i+1)..<n { right[i] -= right[k] * matrix[i][k] }
+            right[i] /= V(repeating: matrix[i][i])
         }
         poles = right
     }
 
     /// Where an interpolated curve passes through each of its points.
-    static func parameters(_ points: [SIMD2<Double>]) -> [Double] {
+    @_specialize(where V == SIMD2<Double>)
+    @_specialize(where V == SIMD3<Double>)
+    static func parameters(_ points: [V]) -> [Double] {
         var t = [0.0]
         // The floor keeps points that meet during a solver step from dividing by zero.
-        for i in 1..<points.count { t.append(t[i-1] + max(length(points[i] - points[i-1]).squareRoot(), 1e-6)) }
+        for i in 1..<points.count {
+            let step = points[i] - points[i-1]
+            t.append(t[i-1] + max((step * step).sum().squareRoot().squareRoot(), 1e-6))
+        }
         return t.map { $0 / t[t.count-1] }
     }
 
@@ -80,13 +104,15 @@ struct SplineCurve: Equatable {
     }
 
     /// Position and first and second derivative at `t`, from 0 to 1.
-    func evaluate(_ t: Double) -> (position: SIMD2<Double>, first: SIMD2<Double>, second: SIMD2<Double>) {
-        var u = Self.flat(knots, mults), q = poles, p = degree, values: [SIMD2<Double>] = []
+    @_specialize(where V == SIMD2<Double>)
+    @_specialize(where V == SIMD3<Double>)
+    func evaluate(_ t: Double) -> (position: V, first: V, second: V) {
+        var u = Self.flat(knots, mults), q = poles, p = degree, values: [V] = []
         let t = min(1, max(0, t))
         for _ in 0...2 {
             guard p >= 0, !q.isEmpty else { values.append(.zero); continue }
             let basis = Self.basis(t, u, p, q.count)
-            values.append(zip(basis, q).reduce(.zero) { $0 + $1.0 * $1.1 })
+            values.append(zip(basis, q).reduce(V.zero) { $0 + $1.1 * $1.0 })
             // The derivative is a B-spline of one degree less.
             q = p == 0 ? [] : (0..<(q.count-1)).map { (q[$0+1] - q[$0]) * (Double(p) / (u[$0+p+1] - u[$0+1])) }
             u = Array(u.dropFirst().dropLast())
@@ -94,7 +120,9 @@ struct SplineCurve: Equatable {
         }
         return (values[0], values[1], values[2])
     }
+}
 
+extension BSpline where V == SIMD2<Double> {
     /// Signed curvature, positive turning counterclockwise.
     static func curvature(_ first: SIMD2<Double>, _ second: SIMD2<Double>) -> Double {
         let size = length(first)
