@@ -1,5 +1,44 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E4, cuarta validación · `cb2c02c`
+
+**Resultado: devuelta** por F8. Las comprobaciones de F7 pasan y no cambiaron, pero la exportación todavía puede escribir sin aviso un STEP que la app lee como otro cuerpo.
+
+| Comando | Resultado |
+|---|---|
+| `cmake` + `ctest`, `swift build` del MCP | Aprobado |
+| `scripts/build-app.sh --test`, con y sin `OTRIFORM_TEST_CODEX=1` | Falla solo en `checkMetalSheet` (**bloqueada**, pantalla) |
+| Copia de `tests/` sin esa llamada y sin F8, con Codex | Aprobado completo, regresiones 28.05 a 28.20 (F1 a F7) incluidas |
+| Documentos anteriores (46) | No repetido: el cambio no toca la regeneración |
+| `codesign`, `tests/async_frames.py` | Aprobado; 0 fuera de marco |
+| Dependencias del paquete | `libTKShHealing` va dentro de la app; ninguna biblioteca apunta fuera |
+
+### Fallo que bloquea
+
+**F8 · Alta. STEP exportado sin aviso que Otriform importa como una fracción del cuerpo.**
+1. Extruye 8 mm la spline cerrada de 16 puntos de la regresión F8.
+2. Redondeo de 0,5 mm en la cara 3, exporta STEP e impórtalo: 1140 mm³ en lugar de 23004 (queda la tapa, de z = 7,5 a 8). Con otra forma, 1064 en lugar de 21495.
+
+Causa probable, deducida del código: la comprobación de `exportSplines` mide todo lo que devuelve el lector (`OneShape`), y `fx_import` se queda con el primer sólido (`checked`). Comprobar con la misma lectura que usa la importación lo cubriría. En 60 splines cerradas al azar ocurre en 4 casos (3 con redondeo en la cara 3 y 1 en la otra tapa). Igual antes de `cb2c02c`.
+
+### Verificado de `cb2c02c`
+
+840 casos (60 splines por 14 operaciones), cada uno en su proceso, comparando con el motor de `6664d81`:
+- Ninguna exportación antes correcta se rechaza y no hubo cierres.
+- Redondeos y chaflanes que antes salían ilegibles o mal, ahora se leen bien, salvo F8.
+- 11 casos que antes daban un STEP ilegible ahora se rechazan con mensaje.
+- Rechazo forzado: el fichero anterior queda intacto y no queda `.comprobando`, también con destino carpeta o inexistente. La app exporta a una carpeta temporal y escribe el destino de forma atómica solo si no hay error.
+
+### Límites que basta documentar
+
+- Los 11 rechazos de arriba (redondeo o chaflán en revoluciones de 90° y tapas) dejan STL como única salida.
+- Barridos reimportados: 13 de 49 difieren entre 0,1 % y 0,5 %, como ya estaba anotado.
+- Siguen los límites de la tercera validación, salvo «Elegir otra cara», que ya no se ofrece (leído en el código).
+
+### Omitido
+
+Interfaz a mano, teclado y VoiceOver; asistente con modelo real; STEP en una aplicación externa. **La entrega no puede cerrarse sin ellos.**
+
 ## 28-E4, tercera validación · `6664d81`
 
 **Resultado: devuelta** por F7, que ya estaba en la entrega y las dos validaciones anteriores no vieron. F4, F5 y F6 están corregidos: sus comprobaciones pasan y no cambiaron.

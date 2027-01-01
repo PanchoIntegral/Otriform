@@ -1,5 +1,9 @@
 # Fase 28 · Rendimiento
 
+## 28-E4, cuarta validación · `cb2c02c`
+
+La comprobación al exportar STEP añade poco: 0,02 a 0,15 s en extrusiones y revoluciones de 18 a 126 puntos (antes 0,01 s o menos), y 0,04 a 0,56 s en los documentos de 32 y 64 puntos, sin contar la regeneración. Corre fuera del hilo principal.
+
 ## 28-E4, tercera validación (`6664d81`)
 
 Extrusión de spline cerrada de 64 puntos con chaflán: 0,8 s. La misma revolucionada 90° con chaflán: 25 s de proceso completo y 1,8 millones de vértices (32 puntos: 2,4 s). Marcos asíncronos: 0 fuera.

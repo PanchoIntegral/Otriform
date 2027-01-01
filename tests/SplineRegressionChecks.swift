@@ -102,6 +102,23 @@ func checkSplineRegressions() throws {
         } catch { failures.append("F7: STEP de un \(title) sobre spline no se puede importar: \(error.localizedDescription)") }
     }
 
+    // F8: a STEP that the export accepts is also read back by the app as the same body, not as one of its pieces.
+    var star = PolygonSketch()
+    try star.addSpline([[89.88, 0], [89.42, 12.19], [80.87, 20.87], [71.81, 28.51], [60, 28.09], [49.8, 24.61], [35.94, 24.06],
+                        [28.62, 13], [33.14, 0], [35.18, -10.28], [41.07, -18.93], [46.85, -31.74], [60, -29.33], [70.33, -24.93],
+                        [84.63, -24.63], [89.66, -12.29]], closed: true)
+    let outline = Feature(operation: .polygon(star)), slab = Feature(operation: .extrude(outline.id, 8))
+    let soft = Feature(operation: .detail(slab.id, Detail(kind: .fillet, face: 3, edge: 0), 0.5))
+    let full = try Kernel.regenerate(Project(features: [outline, slab, soft]))
+    // Rejecting the export is also correct: only a file that reads as another body fails.
+    if let step = try? Kernel.export(full.project, body: soft.id, stl: false, deflection: 0.05) {
+        let read = Feature(operation: .imported(try Kernel.importSTEP(step)))
+        let again = try Kernel.regenerate(Project(features: [read])).bodies[0].volume
+        if abs(again - full.bodies[0].volume) > 1e-3 * full.bodies[0].volume {
+            failures.append("F8: el STEP exportado sin aviso se importa con \(again) mm³ y el original mide \(full.bodies[0].volume)")
+        }
+    }
+
     if !failures.isEmpty { throw CADFailure.message("QA 28.20:\n" + failures.joined(separator: "\n")) }
     print("QA 28.20 regressions passed.")
 }
