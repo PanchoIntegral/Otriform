@@ -142,7 +142,7 @@ extension Operation {
             (profile.support.map { [$0.body] } ?? []) + projected.reduce(into: []) {
                 if $1 != profile.support?.body && !$0.contains($1) { $0.append($1) }
             }
-        case .box, .cylinder, .sketch, .ellipse, .bend, .gear, .bearing, .hardware, .imported: []
+        case .box, .cylinder, .sketch, .ellipse, .path3D, .bend, .gear, .bearing, .hardware, .imported: []
         }
     }
 

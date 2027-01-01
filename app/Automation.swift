@@ -181,7 +181,7 @@ extension Feature {
         case .pattern(_, _, let r):
             parameters = ["count": Double(r.count), "dx": r.step.x, "dy": r.step.y, "dz": r.step.z,
                           "degrees" + r.step.axis.rawValue: r.step.degrees]
-        case .cut, .fuse, .common, .imported: parameters = [:]
+        case .path3D, .cut, .fuse, .common, .imported: parameters = [:]
         }
         return AgentFeature(id: id, title: kind, name: name, parameters: parameters)
     }

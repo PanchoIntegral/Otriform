@@ -644,6 +644,8 @@ struct EditFields: View {
                 }
             case .polygon(let profile):
                 Text("\(profile.planeName) · \(profile.vertices.count) vértices")
+            case .path3D(let path):
+                Text("\(path.points.count) puntos")
             case .extrude(let id, let height), .twoSided(let id, let height, _):
                 if case .twoSided(_, _, let reverse) = operation {
                     number("height", "Altura", height)
