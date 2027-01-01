@@ -84,6 +84,18 @@ struct PhysicalMaterial: Codable, Equatable {
     }
 }
 
+/// An end or a face of the edge of a detail with two measures.
+struct DetailSide: Equatable {
+    let number: UInt32
+    let at: SIMD3<Double>
+}
+
+/// A word written over a point of the model.
+struct ViewportMark: Equatable {
+    let text: String
+    let at: SIMD3<Float>
+}
+
 enum DetailKind: String, Codable {
     case fillet, chamfer, shell, variableFillet, asymmetricChamfer
 
@@ -1400,6 +1412,18 @@ enum Kernel {
         for (id, shape) in evaluated.shapes where !evaluated.visible.contains(id) { shape.undraw() }
         keep(evaluated.project, evaluated.shapes, evaluated.motions)
         return (evaluated.project, bodies, evaluated.stops)
+    }
+
+    /// Where the ends or faces of the chosen edge are, to mark and to swap them.
+    static func sides(of selection: Selection, in project: Project) throws -> [DetailSide] {
+        guard let anchoring = selection.anchoring, let shape = try evaluate(project).shapes[selection.body] else { return [] }
+        let numbers = try shape.topology.get().sides(of: selection.edge, anchoring)
+        if anchoring == .ends { return numbers.compactMap { n in Shape.point(n, of: shape.pointer).map { DetailSide(number: n, at: $0) } } }
+        let vertices = try shape.drawn().vertices
+        return numbers.compactMap { n in
+            let points = vertices.filter { $0.face + 1 == n }.map { SIMD3(Double($0.x), Double($0.y), Double($0.z)) }
+            return points.isEmpty ? nil : DetailSide(number: n, at: points.reduce(.zero, +) / Double(points.count))
+        }
     }
 
     /// Gives a reference to the number in an operation, taken from the body as `project` shows it.

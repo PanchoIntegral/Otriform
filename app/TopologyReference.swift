@@ -230,6 +230,9 @@ struct NamedTopology {
         }
     }
 
+    /// The two vertices or faces of `edge` a detail with two measures can start from.
+    func sides(of edge: UInt32, _ anchoring: Anchoring) -> [UInt32] { sidesToAnchor(edge, anchoring).map(\.number) }
+
     func anchor(edge: UInt32, at number: UInt32, _ anchoring: Anchoring) -> EdgeAnchor? {
         let both = sidesToAnchor(edge, anchoring)
         guard let i = both.firstIndex(where: { $0.number == number }) else { return nil }

@@ -37,6 +37,14 @@ final class Workspace: ObservableObject {
         } else { hidden.subtract(ids) }
     }
 
+    func sides(of feature: Feature) async -> [DetailSide] {
+        guard let selection = feature.operation.selection else { return [] }
+        let project = self.project
+        return await withCheckedContinuation { continuation in
+            Kernel.queue.async { continuation.resume(returning: (try? Kernel.sides(of: selection, in: project)) ?? []) }
+        }
+    }
+
     /// Leaves only these bodies in view.
     func isolate(_ ids: Set<UUID>) {
         hidden = []
@@ -56,6 +64,7 @@ final class Workspace: ObservableObject {
 
     @Published var face: UInt32?
     @Published var edge: UInt32?
+    @Published var marks: [ViewportMark] = []
     @Published private(set) var location: URL?
     @Published private(set) var dirty = false
     @Published private(set) var session: AgentSession?
@@ -480,6 +489,9 @@ struct EditFields: View {
     let preview: (Feature) -> Void
     let invalidatePreview: () -> Void
     let variableSource: String?
+    let findSides: (Feature) async -> [DetailSide]
+    let mark: ([ViewportMark]) -> Void
+    @State private var sides: [DetailSide] = []
     @State private var entries: [String: String]
     @State private var errors: [String: String] = [:]
     private let previewAllowed: Bool
@@ -498,7 +510,10 @@ struct EditFields: View {
 
     init(feature: Feature, sketch: PolygonSketch?, isNew: Bool, bodies: [Body], variables: String?, canPreview: Bool, canApply: Bool,
          reach: @escaping (Feature) -> (count: Int, issue: String?)?, soloStep: Binding<UUID?>, preview: @escaping (Feature) -> Void,
-         invalidatePreview: @escaping () -> Void, apply: @escaping (Feature) -> Void) {
+         invalidatePreview: @escaping () -> Void, findSides: @escaping (Feature) async -> [DetailSide] = { _ in [] },
+         mark: @escaping ([ViewportMark]) -> Void = { _ in }, apply: @escaping (Feature) -> Void) {
+        self.findSides = findSides
+        self.mark = mark
         self.feature = feature
         self.bodies = bodies
         variableSource = variables
@@ -783,9 +798,23 @@ struct EditFields: View {
                 number("diameter", "Diámetro", diameter)
                 clearance { operation = .hole(id,plane,u,v,$0) }
                 Button("Previsualizar") { preview(edited) }.disabled(!canPreview || needsRegion(regions, among: choices))
-            case .detail(_, let detail, let size):
+            case .detail(let id, let detail, let size):
                 Text(detail.scope).foregroundStyle(.secondary)
                 number("size", detail.kind.dimension + " (mm)", size)
+                if let second = detail.second {
+                    number("size2", detail.kind.secondDimension + " (mm)", second)
+                    Button(detail.kind == .variableFillet ? "Intercambiar inicio y fin" : "Intercambiar caras A y B") {
+                        guard let other = sides.first(where: { $0.number != detail.anchorNumber }) else { return }
+                        var next = detail
+                        (next.anchor, next.anchorNumber) = (nil, other.number)
+                        operation = .detail(id, next, size)
+                    }.disabled(sides.count != 2)
+                    // The same the marks in the view say, for those who do not see them.
+                    ForEach(marks, id: \.text) { item in
+                        Text("\(item.text) en (\([item.at.x, item.at.y, item.at.z].map { $0.formatted(.number.precision(.fractionLength(0...2))) }.joined(separator: "; ")))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if detail.kind == .shell {
                     Text("Se elimina la cara elegida y las paredes crecen hacia dentro.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -855,11 +884,31 @@ struct EditFields: View {
         }
         // Keeps the measures typed so far when another face or edge is chosen.
         .onChange(of: feature.operation.selection) { _, chosen in operation.selection = chosen }
+        .task(id: [operation.selection?.face, operation.selection?.edge]) {
+            guard operation.selection?.anchoring != nil else { return }
+            sides = await findSides(edited)
+            if var selection = operation.selection, selection.anchor == nil, selection.anchorNumber == nil, let first = sides.first {
+                selection.anchorNumber = first.number
+                operation.selection = selection
+            }
+        }
+        .onChange(of: marks) { _, now in mark(now) }
         .onChange(of: regions) { _, _ in invalidatePreview() }
         .onChange(of: operation) { old, new in
             if canApply && old.selection != new.selection { preview(edited) } else { invalidatePreview() }
         }
-        .onDisappear(perform: invalidatePreview)
+        .onDisappear {
+            invalidatePreview()
+            mark([])
+        }
+    }
+
+    /// Start and end, or faces A and B, of a detail with two measures.
+    private var marks: [ViewportMark] {
+        guard let selection = operation.selection, let anchoring = selection.anchoring else { return [] }
+        let names = anchoring == .ends ? ["Inicio", "Fin"] : ["A", "B"]
+        return sides.map { ViewportMark(text: names[$0.number == selection.anchorNumber ? 0 : 1], at: SIMD3<Float>($0.at)) }
+            .sorted { $0.text == names[0] && $1.text != names[0] }
     }
 }
 
@@ -1096,7 +1145,8 @@ struct WorkspaceView: View {
     private func startDetail(_ kind: DetailKind, all: Bool = false) {
         guard let body = bodySelection else { return }
         let face = store.face.map { $0 + 1 } ?? 0
-        let detail = Detail(kind: kind, face: all ? 0 : face, edge: all ? 0 : store.edge ?? 0)
+        var detail = Detail(kind: kind, face: all || kind.anchoring != nil ? 0 : face, edge: all ? 0 : store.edge ?? 0)
+        if kind.anchoring != nil { detail.second = 2 }
         draft = Feature(operation: .detail(body.id, detail, kind == .shell ? 2 : 1))
     }
 
@@ -1305,7 +1355,7 @@ struct WorkspaceView: View {
                 }, selected: highlighted, showEdges: showEdges, showDimensions: showDimensions, changeView: orient,
                          face: store.featurePreview != nil ? nil : repairing == nil ? store.face : chosen.flatMap { $0.face == 0 ? nil : $0.face - 1 },
                          edge: store.featurePreview != nil ? nil : repairing == nil ? store.edge : chosen?.edge, camera: camera, cameraAction: cameraAction, showGrid: showGrid,
-                         hidden: hidden, section: section?.placed(visible)) { id, face, edge, extend in
+                         hidden: hidden, section: section?.placed(visible), marks: store.marks) { id, face, edge, extend in
                     guard store.preview == nil, store.featurePreview == nil else { return }
                     if repairing != nil {
                         if let id { choose(id, face: face.map { $0 + 1 }, edge: edge) }
@@ -1508,7 +1558,8 @@ struct WorkspaceView: View {
                                canPreview: !store.hasProposal && (stop == nil || chosen != nil || regionStop),
                                canApply: stop == nil || chosen != nil || regionStop, reach: store.reach, soloStep: $store.soloStep,
                                preview: store.previewFeature,
-                               invalidatePreview: { store.clearFeaturePreview(for: feature.id) }) { edited in
+                               invalidatePreview: { store.clearFeaturePreview(for: feature.id) },
+                               findSides: store.sides, mark: { store.marks = $0 }) { edited in
                         switch edited.operation {
                         case .polygon, .path3D: openProfile(edited)
                         default: store.apply(edited) { draft = nil }
@@ -1632,6 +1683,10 @@ struct WorkspaceView: View {
                     Section(store.edge != nil ? "Arista seleccionada" : "Contorno de la cara") {
                         Button("Redondear…") { startDetail(.fillet) }
                         Button("Chaflán…") { startDetail(.chamfer) }
+                        if store.edge != nil {
+                            Button("Redondeo variable…") { startDetail(.variableFillet) }
+                            Button("Chaflán de dos distancias…") { startDetail(.asymmetricChamfer) }
+                        }
                     }
                 }
                 Section("Todas las aristas") {

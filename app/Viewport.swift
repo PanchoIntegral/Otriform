@@ -95,6 +95,7 @@ struct Viewport: NSViewRepresentable {
     let showGrid: Bool
     let hidden: Set<UUID>
     let section: SectionCut?
+    var marks: [ViewportMark] = []
     let pick: (UUID?, UInt32?, UInt32?, Bool) -> Void
 
     func makeNSView(context: Context) -> MetalViewport {
@@ -111,6 +112,7 @@ struct Viewport: NSViewRepresentable {
         view.changeView = changeView
         view.showEdges = showEdges
         view.overlay.showDimensions = showDimensions
+        view.overlay.marks = marks
         view.hiddenBodies = hidden
         view.section = section
         if view.revision != revision {

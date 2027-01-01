@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import simd
+import SwiftUI
 
 /// Phase 29, first delivery: a radius that goes from one end to the other and a chamfer with a distance on each face.
 @MainActor
@@ -184,6 +185,26 @@ func checkSolidDetails() async throws {
         store.moveHistory(back: true)
         try await wait()
         expect(store.project.features.count == 1 && near(store.bodies[0].volume, 24000, 0.001), "one undo")
+    }
+
+    // The editor picks a start on its own, and says where each end is for the marks in the view.
+    for (kind, names, count) in [(DetailKind.variableFillet, ["Inicio", "Fin"], 0), (.asymmetricChamfer, ["A", "B"], 2)] {
+        var draft = Detail(kind: kind, face: 0, edge: front)
+        draft.second = 2
+        var shown: [ViewportMark] = []
+        var previewed: Feature?
+        let editor = EditFields(feature: Feature(operation: .detail(box.id, draft, 1)), sketch: nil, isNew: true, bodies: store.bodies, variables: nil,
+                                canPreview: true, canApply: true, reach: store.reach, soloStep: .constant(nil), preview: { previewed = $0 },
+                                invalidatePreview: {}, findSides: store.sides, mark: { shown = $0 }) { _ in }
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: editor)
+        window.orderBack(nil)
+        for _ in 0..<300 where shown.count != 2 || previewed == nil { try await Task.sleep(for: .milliseconds(10)) }
+        window.close()
+        expect(shown.map(\.text) == names, "marks \(shown)")
+        guard case .detail(_, let chosen, _)? = previewed?.operation, chosen.anchorNumber != nil else { fatalError("No start was chosen") }
+        if count == 0 { expect(abs(shown[0].at.x - shown[1].at.x) == Float(high.x - low.x), "one mark at each end") }
     }
 
     // Proposals of the assistant and MCP.

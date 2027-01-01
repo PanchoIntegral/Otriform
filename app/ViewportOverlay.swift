@@ -9,6 +9,7 @@ final class ViewportOverlay: NSView {
     var pan = SIMD2<Float>.zero
     var showDimensions = false
     var body: Body?
+    var marks: [ViewportMark] = []
     private var faces: [(NSBezierPath, String)] = []
     private let colors: [NSColor] = [.systemRed, .systemGreen, .systemBlue]
     private let names = [["Izquierda", "Lateral"], ["Frontal", "Posterior"], ["Inferior", "Superior"]]
@@ -100,6 +101,7 @@ final class ViewportOverlay: NSView {
         let size = SIMD2(Float(bounds.width), Float(bounds.height))
         if showDimensions, let body { drawDimensions(body, size: size) }
         if showAxes { drawHandles() }
+        for mark in marks { label(mark.text, at: (project(mark.at - center) * scale + pan + 1) * size / 2) }
         let eye = cross(right, up)
         let origin = size - SIMD2<Float>(61, 61)
         for axis in 0..<3 {
