@@ -73,8 +73,8 @@ Los especialistas rotarán según las necesidades de cada entrega. QA nunca ser�
 | 28.18 | Editor interactivo de splines | K | 28.16–17 | 🟢 |
 | 28.19 | Persistencia y regeneración de curvas | B | 28.16–17 | 🟢 |
 | 28.20 | Validación de splines | QA | 28.18–19 | 🟣 |
-| 28.21 | Trayectorias tridimensionales | C | 28.20 | ⬜ |
-| 28.22 | Barrido circular 3D | A | 28.20 | ⬜ |
+| 28.21 | Trayectorias tridimensionales | C | 28.20 | 🔵 |
+| 28.22 | Barrido circular 3D | A | 28.20 | 🔵 |
 | 28.23 | Editor tridimensional | K | 28.21–22 | ⬜ |
 | 28.24 | Regeneración y dependencias 3D | B | 28.21–22 | ⬜ |
 | 28.25 | Validación de trayectorias | QA | 28.23–24 | ⬜ |
@@ -789,6 +789,12 @@ El centro de un círculo sirve como punto.
 **Identidad de lo proyectado.** `fx_project` indica por cada punto y círculo las aristas de las que sale (`FXSource`: la llega, la sale o solo la alcanza, recorriendo como la cara) y emite cada arco siempre en dos mitades. `SketchProjection.sources` guarda esas aristas como `EdgeReference` y `keys`, por entidad y punto, de cuáles sale; al regenerar se empareja por ellas, nunca por posición. Una arista sola se orienta con la cara de su primer lado (`fx_project` con `face` y `edge`). Si alguna arista no se resuelve, dos resultan la misma, o una entidad no tiene un único correspondiente, el paso se detiene. Únicos puntos sin identidad propia: los dos extremos de un círculo entero visto de canto, que son intercambiables. Reasignar es explícito y empareja por orden.
 
 **Modelo E4.** `SketchVertex.spline: SketchSpline?` sustituye el lado que empieza en el vértice (excluye arco). Swift calcula polos, nudos y multiplicidades (interpolada o por puntos de control, grado 3 o menor si faltan polos) y el motor solo construye la curva (`FXSpline` dentro de `FXLoop`, `fx_sweep_curve`). Los perfiles con splines van por las funciones de región. Una curva cerrada son uno o más lados spline. Continuidad: G0 es el vértice compartido o `coincident`; G1 y G2 son restricciones nuevas `smooth` y `curvature` entre dos lados consecutivos. Los puntos de la spline son variables del solucionador. Proyectar splines queda fuera.
+
+**Modelo E5.** `Operation.path3D(Path3D)` en `app/Path3D.swift`: puntos XYZ en mm (2 a 128), cada lado recto o spline (interpolada o por puntos de control, misma aritmética que `SketchSpline`, en 3D), abierta. La unión coincidente es el punto compartido; la tangente es una marca en el punto interior entre una recta y una spline o entre dos splines, que fija la derivada de la spline. `sweep(id, radio)` acepta un perfil plano (como antes, sin cambios) o una trayectoria 3D. Los planos XY, XZ y YZ son solo el plano de trabajo del editor. Sin restricciones espaciales ni fórmulas en coordenadas.
+
+**Motor E5.** `fx_validate_path3(const FXPath3 *, FXError *)` y `fx_sweep3(const FXPath3 *, double radius, FXError *)`, con `typedef struct { const FXVector *points; size_t count; const FXSpline3 *splines; size_t splineCount; } FXPath3;` y `FXSpline3` igual que `FXSpline` con polos `FXVector`. Sección circular perpendicular al recorrido. Se rechaza con mensaje: radio no positivo, lado de longitud cero, barrido que se corta consigo mismo, sólido no válido o sin volumen. Un barrido con splines queda marcado como los de la E4 (sin vaciado, STEP comprobado).
+
+**Documento.** Versión 16.
 
 ## Registro de sesiones
 
