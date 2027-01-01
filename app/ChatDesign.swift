@@ -249,6 +249,7 @@ extension StepStop {
         case .ambiguous: "ambiguous"
         case .lost: "lost"
         case .dependency: "dependency"
+        case .unsupported: "unsupported"
         }
     }
 }

@@ -19,6 +19,8 @@ typedef struct { FXVertex *vertices; size_t count; FXVertex *lines; size_t lineC
 // Detail selectors are one-based. Zero means no selector (both zero = all edges).
 FXShape *fx_edges(const FXShape *base, uint32_t face, uint32_t edge, int chamfer, double size, FXError *error);
 FXShape *fx_shell(const FXShape *base, uint32_t face, double thickness, FXError *error);
+// Whether the body was made with splines, directly or through an input or an import. fx_shell refuses those.
+int fx_has_splines(const FXShape *shape);
 
 // Returned shapes and mesh buffers are owned by the caller. Calls on a shape
 // must be serialized. Errors are written to a caller-owned output parameter.

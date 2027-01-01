@@ -23,6 +23,12 @@ void triangulate(const TopoDS_Shape &shape, double deflection, bool spline) {
     IMeshTools_Parameters parameters;
     parameters.Deflection = deflection;
     parameters.Angle = 0.2;
+    // Only extrusions and revolutions: without surface control Delabella leaves free-form faces, such as a sweep, far
+    // inside the body and sometimes open.
+    for (TopExp_Explorer it(shape,TopAbs_FACE); spline && it.More(); it.Next()) {
+        const auto type = BRepAdaptor_Surface(TopoDS::Face(it.Current())).GetType();
+        spline = type != GeomAbs_BSplineSurface && type != GeomAbs_BezierSurface;
+    }
     if (spline) {
         // The default mesher is quadratic in the length of a spline boundary: a 64 point revolution took 25 s, not 0.4.
         parameters.MeshAlgo = IMeshTools_MeshAlgoType_Delabella;

@@ -446,6 +446,8 @@ FXShape *fx_edges(const FXShape *base, uint32_t face, uint32_t edge, int chamfer
 FXShape *fx_shell(const FXShape *base, uint32_t face, double thickness, FXError *error) {
     return guarded(error, [&] {
         dimension(thickness);
+        // Offsetting a spline surface can end the process inside Open CASCADE (BRepOffset_Tool::Inter3D), which no catch stops.
+        if (base && base->spline) throw std::runtime_error("No se puede vaciar un cuerpo con splines: Open CASCADE no lo hace de forma fiable");
         const auto body = detached(base);
         const auto &shape = body.shape;
         const auto &before = measured(body);

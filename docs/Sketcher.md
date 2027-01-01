@@ -25,6 +25,8 @@ Con la herramienta **Spline**, elige **Por puntos de paso** (la curva pasa por e
 - **Polígono de control** y **Peine de curvatura** muestran cómo está construida y cómo se curva cada spline. El radio mínimo aparece escrito.
 - En **Restringir**, G1 (misma dirección) y G2 (además misma curvatura) unen dos lados consecutivos; G0 es el vértice que ya comparten. En una trayectoria se propone G1 donde una esquina junto a una curva puede impedir el barrido.
 
+Limitación: un cuerpo hecho con splines, también si se importó de un STEP, no admite **Vaciado**; el paso se detiene con ese motivo.
+
 # Geometría proyectada
 
 En el editor, elige **Proyectar**, después **Arista** o **Contorno de cara**, el cuerpo y el número. La proyección se ve en morado discontinuo antes de aceptarla. Si al abrir el boceto ya había una cara o arista de un cuerpo anterior elegida en la vista 3D (⌥ + clic para aristas), aparece preseleccionada. Todo se maneja con teclado.

@@ -111,4 +111,5 @@ int fx_measure(const FXShape *handle, FXMeasure *result, FXError *error) {
     });
 }
 
+int fx_has_splines(const FXShape *shape) { return shape && shape->spline; }
 void fx_free_shape(FXShape *shape) { delete shape; }

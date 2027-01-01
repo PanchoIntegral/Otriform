@@ -440,6 +440,8 @@ struct StepStop: LocalizedError, Equatable {
     enum Cause: Equatable {
         /// Its face or edge is gone, or several could be it.
         case lost, ambiguous
+        /// The engine cannot do this to that body.
+        case unsupported
         /// Needs the body of this other step, the first one that stopped.
         case dependency(UUID)
     }
@@ -1186,6 +1188,9 @@ enum Kernel {
                     let base = try input(id)
                     if detail.kind == .shell {
                         guard detail.edge == 0 else { throw CADFailure.message("Selecciona una cara para vaciar.") }
+                        guard fx_has_splines(base) == 0 else {
+                            throw StepStop(cause: .unsupported, message: "No se puede vaciar un cuerpo con splines. Usa rectas y arcos en su boceto o quita este vaciado.")
+                        }
                         pointer = fx_shell(base, detail.face, size, &error)
                     } else {
                         pointer = fx_edges(base, detail.face, detail.edge, detail.kind == .chamfer ? 1 : 0, size, &error)

@@ -1,5 +1,6 @@
 #include "otriform.h"
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <numbers>
@@ -219,5 +220,46 @@ void checkSplines() {
     const FXLoop bent{elbow,3,&l,1};
     expect(bool(own(fx_sweep_curve(0,&bent,1,&error))), "spline: corner");
     rejected(bool(own(fx_sweep_curve(0,&bent,5,&error))),"","spline: radius longer than a side");
+    // The mesh of a sweep is the body.
+    const auto meshed = [](const Shape &shape) {
+        FXMesh mesh{};
+        expect(fx_mesh(shape.get(),0.05,&mesh,&error), "spline: mesh");
+        double sum = 0;
+        for (size_t i = 0; i+2 < mesh.count; i += 3) {
+            const auto &a = mesh.vertices[i], &b = mesh.vertices[i+1], &c = mesh.vertices[i+2];
+            sum += (a.x*(double(b.y)*c.z-double(b.z)*c.y) - a.y*(double(b.x)*c.z-double(b.z)*c.x) + a.z*(double(b.x)*c.y-double(b.y)*c.x))/6;
+        }
+        fx_free_mesh(mesh);
+        return sum;
+    };
+    const auto wavy = own(fx_sweep_curve(0,&winding,3,&error));
+    check(std::abs(meshed(wavy)-volume(wavy,"spline: sweep")) < 0.02*volume(wavy,"spline: sweep"), "spline: sweep mesh");
+
+    // Splines survive STEP and B-Rep: same volume, still refused by the shell.
+    const Spline teethPoles({{200,0},{175,35},{150,15},{125,35},{100,15},{75,35},{50,15},{0,0}});
+    const FXSpline side = teethPoles.at(1);
+    const FXPoint span[] = {{0,0},{200,0}};
+    const FXLoop knotted{span,2,&side,1};
+    const auto folder = std::filesystem::temp_directory_path() / "otriform-splines-test";
+    std::filesystem::create_directories(folder);
+    const auto step = (folder/"a.step").string(), brep = (folder/"a.brep").string(), split = (folder/"0.brep").string();
+    for (int turn : {0,1}) {
+        const auto body = own(turn ? fx_revolve_region(1,&knotted,1,nullptr,0,90,&error) : fx_extrude_region(0,&knotted,1,nullptr,0,5,&error));
+        const double size = volume(body,"spline: round trip");
+        check(fx_has_splines(body.get()) && !own(fx_shell(body.get(),1,0.5,&error)) &&
+              std::string(error.message).find("splines") != std::string::npos, "spline: shell refused");
+        expect(fx_export(body.get(),step.c_str(),0,0.05,&error), "spline: export STEP");
+        const auto read = own(fx_import(step.c_str(),0,&error));
+        check(near(volume(read,"spline: STEP"),size) && fx_has_splines(read.get()), "spline: STEP volume");
+        expect(fx_export(read.get(),brep.c_str(),2,0.05,&error) && fx_split_step(step.c_str(),folder.string().c_str(),&error) == 1,
+               "spline: stored");
+        for (const auto &file : {brep,split}) {
+            const auto stored = own(fx_import(file.c_str(),1,&error));
+            check(near(volume(stored,"spline: B-Rep"),size) && fx_has_splines(stored.get()), "spline: B-Rep volume");
+        }
+    }
+    std::filesystem::remove_all(folder);
+    check(!fx_has_splines(box.get()), "spline: a box has none");
+
     check(!fx_validate_curve_path(0,nullptr,&error) && !fx_sweep_curve(3,&curve,1,&error), "spline: bad arguments");
 }
