@@ -1,4 +1,5 @@
 import Foundation
+import OtriformEngine
 import simd
 
 // Three-dimensional paths (phase 28, task 28.21): an open run of straight and spline sides, in millimetres.
@@ -201,5 +202,31 @@ struct Path3D: Codable, Equatable {
         var edited = points
         edited[i].tangent = tangent
         self = try Path3D(points: edited) // Not `commit`: asking for an impossible mark is an error.
+    }
+}
+
+// MARK: Engine
+
+extension Path3D {
+    /// Calls `body` with the path as `fx_validate_path3` and `fx_sweep3` take it; the pointers live only during the call.
+    func withEnginePath<T>(_ body: (UnsafePointer<FXPath3>) throws -> T) rethrows -> T {
+        var release: [() -> Void] = []
+        defer { release.forEach { $0() } }
+        func keep<E>(_ list: [E]) -> UnsafePointer<E> {
+            let buffer = UnsafeMutableBufferPointer<E>.allocate(capacity: list.count)
+            _ = buffer.initialize(from: list)
+            release.append { buffer.deallocate() } // Plain C values: nothing to deinitialize.
+            return UnsafePointer(buffer.baseAddress!)
+        }
+        func vector(_ p: SIMD3<Double>) -> FXVector { FXVector(x: p.x, y: p.y, z: p.z) }
+        let spans = points.indices.compactMap { i in
+            curve(side: i).map { c in
+                FXSpline3(side: i, poles: keep(c.poles.map(vector)), poleCount: c.poles.count, knots: keep(c.knots),
+                          mults: keep(c.mults.map(Int32.init)), knotCount: c.knots.count, degree: Int32(c.degree))
+            }
+        }
+        var path = FXPath3(points: keep(points.map { vector($0.position) }), count: points.count,
+                           splines: spans.isEmpty ? nil : keep(spans), splineCount: spans.count)
+        return try body(&path)
     }
 }
