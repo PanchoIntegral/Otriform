@@ -11,7 +11,6 @@
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
 #include <ShapeUpgrade_ShapeDivideClosed.hxx>
-#include <BRepCheck_Analyzer.hxx>
 #include <filesystem>
 #include <StlAPI_Writer.hxx>
 
@@ -38,6 +37,13 @@ static bool sweptFromSpline(const TopoDS_Shape &shape) {
         if (!curve.IsNull() && curve->NbKnots() > 2) return true;
     }
     return false;
+}
+
+// The one way a STEP becomes a body, also when the export reads back what it wrote: the reader can give a solid
+// and loose faces beside it, and only the solid is kept.
+static FXShape *bodyFromSTEP(const char *path, bool assembly = false) {
+    const auto shape = readSTEP(path);
+    return checked(shape, numbered(shape, 0, FX_NEW), assembly, sweptFromSpline(shape));
 }
 
 static bool writeBrep(const TopoDS_Shape &shape, const char *path, bool spline) {
@@ -78,8 +84,7 @@ FXShape *fx_import(const char *path, int brep, FXError *error) {
             if (!BRepTools::Read(shape, path, builder)) throw std::runtime_error("B-Rep ilegible");
             return checked(shape, numbered(shape, 0, FX_NEW), false, marked(path));
         }
-        const auto shape = readSTEP(path);
-        return checked(shape, numbered(shape, 0, FX_NEW), false, sweptFromSpline(shape));
+        return bodyFromSTEP(path);
     });
 }
 // STEP keeps an edge's vertices, not its range: a closed edge that uses part of an open curve (fillets
@@ -121,8 +126,8 @@ static void exportSplines(const FXShape *handle, const std::string &path) {
                 shape = divide.Result();
             }
             if (!writeSTEP(shape, temporary.c_str())) continue;
-            const auto back = readSTEP(temporary.c_str());
-            if (BRepCheck_Analyzer(back).IsValid() && std::abs(measure(back, true).volume - volume) <= 1e-3 * std::abs(volume)) {
+            const std::unique_ptr<FXShape> back(bodyFromSTEP(temporary.c_str(), handle->assembly));
+            if (std::abs(measure(back->shape, true).volume - volume) <= 1e-3 * std::abs(volume)) {
                 std::filesystem::rename(temporary, path);
                 return;
             }

@@ -273,6 +273,18 @@ void checkSplines() {
     expect(bool(again), "spline: fillet read back");
     check(near(volume(again,"spline: fillet again"),volume(rounded,"spline: filleted")) &&
           !std::filesystem::exists(step+".comprobando"), "spline: fillet STEP volume");
+    // Here the reader gave the cap as the only solid, with the rest of the body as loose faces.
+    const Spline star({{89.88,0},{89.42,12.19},{80.87,20.87},{71.81,28.51},{60,28.09},{49.8,24.61},{35.94,24.06},{28.62,13},
+        {33.14,0},{35.18,-10.28},{41.07,-18.93},{46.85,-31.74},{60,-29.33},{70.33,-24.93},{84.63,-24.63},{89.66,-12.29},{89.88,0}});
+    const FXPoint tip[] = {{89.88,0}};
+    const FXSpline edge = star.at(0);
+    const FXLoop pointed{tip,1,&edge,1};
+    const auto puck = own(fx_extrude_region(0,&pointed,1,nullptr,0,8,&error));
+    const auto eased = own(fx_edges(puck.get(),3,0,0,0.5,&error));
+    expect(fx_export(eased.get(),step.c_str(),0,0.05,&error), "spline: star STEP");
+    const auto whole = own(fx_import(step.c_str(),0,&error));
+    expect(bool(whole), "spline: star read back");
+    check(near(volume(whole,"spline: star again"),volume(eased,"spline: eased")), "spline: star STEP volume");
     std::filesystem::remove_all(folder);
     check(!fx_has_splines(box.get()), "spline: a box has none");
 
