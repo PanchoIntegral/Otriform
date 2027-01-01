@@ -258,6 +258,21 @@ void checkSplines() {
             check(near(volume(stored,"spline: B-Rep"),size) && fx_has_splines(stored.get()), "spline: B-Rep volume");
         }
     }
+    // Rounding along a closed spline leaves edges that use part of their curve, and seams that STEP reads wrong.
+    const Spline blob({{92.278,0},{87.212,9.904},{83.529,19.743},{75.772,27.318},{65.391,30.576},{55.2,27.22},{45.467,25.172},
+        {37.369,18.99},{29.54,11.087},{27.238,0},{34.196,-9.392},{37.446,-18.925},{43.794,-28.069},{54.879,-29.042},
+        {65.7,-32.328},{73.663,-23.665},{82.444,-18.833},{86.965,-9.814},{92.278,0}});
+    const FXPoint first[] = {{92.278,0}};
+    const FXSpline rim = blob.at(0);
+    const FXLoop closed{first,1,&rim,1};
+    const auto plug = own(fx_extrude_region(0,&closed,1,nullptr,0,8,&error));
+    const auto rounded = own(fx_edges(plug.get(),3,0,0,0.5,&error));
+    expect(bool(rounded), "spline: fillet");
+    expect(fx_export(rounded.get(),step.c_str(),0,0.05,&error), "spline: fillet STEP");
+    const auto again = own(fx_import(step.c_str(),0,&error));
+    expect(bool(again), "spline: fillet read back");
+    check(near(volume(again,"spline: fillet again"),volume(rounded,"spline: filleted")) &&
+          !std::filesystem::exists(step+".comprobando"), "spline: fillet STEP volume");
     std::filesystem::remove_all(folder);
     check(!fx_has_splines(box.get()), "spline: a box has none");
 

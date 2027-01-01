@@ -7,8 +7,12 @@
 #include <fstream>
 #include <BRep_Builder.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopExp.hxx>
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
+#include <ShapeUpgrade_ShapeDivideClosed.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <filesystem>
 #include <StlAPI_Writer.hxx>
 
 using namespace otriform;
@@ -78,14 +82,70 @@ FXShape *fx_import(const char *path, int brep, FXError *error) {
         return checked(shape, numbered(shape, 0, FX_NEW), false, sweptFromSpline(shape));
     });
 }
+// STEP keeps an edge's vertices, not its range: a closed edge that uses part of an open curve (fillets
+// and chamfers along a closed spline overshoot it) would be read back with the whole curve.
+static TopoDS_Shape trimClosedEdges(const TopoDS_Shape &shape) {
+    for (TopExp_Explorer explorer(shape, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        const auto edge = TopoDS::Edge(explorer.Current());
+        TopoDS_Vertex start, end;
+        TopExp::Vertices(edge, start, end);
+        TopLoc_Location location;
+        double first, last;
+        const auto curve = occ::down_cast<Geom_BSplineCurve>(BRep_Tool::Curve(edge, location, first, last));
+        if (curve.IsNull() || curve->IsPeriodic() || start.IsNull() || !start.IsSame(end) ||
+            (first - curve->FirstParameter() <= 1e-7 && curve->LastParameter() - last <= 1e-7)) continue;
+        const auto part = occ::down_cast<Geom_BSplineCurve>(curve->Copy());
+        part->Segment(first, last);
+        BRep_Builder().UpdateEdge(edge, part, location, BRep_Tool::Tolerance(edge));
+        BRep_Builder().Range(edge, first, last, true);
+    }
+    return shape;
+}
+
+static bool writeSTEP(const TopoDS_Shape &shape, const char *path) {
+    STEPControl_Writer writer;
+    return writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone && writer.Write(path) == IFSelect_RetDone;
+}
+
+// A body made with splines is read back before it replaces the file: Open CASCADE can write a STEP that it reads as
+// another solid, or as none. Splitting the closed faces removes the seams that its reader gets wrong.
+static void exportSplines(const FXShape *handle, const std::string &path) {
+    const auto temporary = path + ".comprobando";
+    const double volume = measured(*handle).volume;
+    for (bool repair : {false, true}) {
+        try {
+            auto shape = detached(handle).shape;
+            if (repair) {
+                ShapeUpgrade_ShapeDivideClosed divide(trimClosedEdges(shape));
+                divide.Perform();
+                shape = divide.Result();
+            }
+            if (!writeSTEP(shape, temporary.c_str())) continue;
+            const auto back = readSTEP(temporary.c_str());
+            if (BRepCheck_Analyzer(back).IsValid() && std::abs(measure(back, true).volume - volume) <= 1e-3 * std::abs(volume)) {
+                std::filesystem::rename(temporary, path);
+                return;
+            }
+        } catch (const Standard_Failure &) {
+        } catch (const std::runtime_error &) {
+        }
+    }
+    std::error_code ignored;
+    std::filesystem::remove(temporary, ignored);
+    throw std::runtime_error("No se ha exportado: el STEP de este cuerpo con splines no se vuelve a leer igual. "
+                             "Exporta a STL o cambia el último redondeo, chaflán u operación");
+}
+
 int fx_export(const FXShape *handle, const char *path, int format, double deflection, FXError *error) {
     return guarded(error, [&] {
         const auto &shape = shapeOf(handle);
         if (!path || !*path) throw std::runtime_error("Ruta vacía");
         if (format == 0) {
-            STEPControl_Writer writer;
-            if (writer.Transfer(detached(handle).shape, STEPControl_AsIs) == IFSelect_RetDone &&
-                writer.Write(path) == IFSelect_RetDone) return 1;
+            if (handle->spline) {
+                exportSplines(handle, path);
+                return 1;
+            }
+            if (writeSTEP(detached(handle).shape, path)) return 1;
         } else if (format == 1) {
             const auto meshed = detached(handle).shape;
             triangulate(meshed, deflection, false); // Export keeps the slow mesher: it holds the deflection asked for.

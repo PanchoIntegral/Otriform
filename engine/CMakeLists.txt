@@ -15,7 +15,7 @@ add_library(OtriformEngine STATIC
 )
 target_compile_features(OtriformEngine PUBLIC cxx_std_20)
 target_include_directories(OtriformEngine PUBLIC include PRIVATE "${OpenCASCADE_INCLUDE_DIR}")
-target_link_libraries(OtriformEngine PUBLIC TKHLR TKGeomAlgo TKPrim TKBO TKFillet TKOffset TKMesh TKDESTEP TKDESTL)
+target_link_libraries(OtriformEngine PUBLIC TKHLR TKGeomAlgo TKPrim TKBO TKFillet TKOffset TKMesh TKDESTEP TKDESTL TKShHealing)
 include(CTest)
 if(BUILD_TESTING)
     add_executable(otriform-unit tests/unit.cpp tests/origins.cpp tests/splines.cpp)

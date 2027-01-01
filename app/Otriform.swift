@@ -996,7 +996,7 @@ struct StopPanel: View {
             } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true) }
             if let origin {
                 Button("Ir a «\(origin)»", systemImage: "arrow.turn.up.left", action: goToOrigin)
-            } else if let input, let selection {
+            } else if stop.cause != .unsupported, let input, let selection {
                 Button(onEdge ? "Elegir otra arista" : "Elegir otra cara", systemImage: "cursorarrow.click", action: start).disabled(!canChange)
                 if choosing {
                     if selection.isPinned {

@@ -11,7 +11,7 @@ mkdir -p "$bundle/MacOS" "$bundle/Resources"
 cp examples/Transmision.otriform "$bundle/Resources/"
 cp app/Info.plist "$bundle/Info.plist"
 cp app/Otriform.icns "$bundle/Resources/"
-link=(-L "$occt/lib" -lTKHLR -lTKGeomAlgo -lTKPrim -lTKBO -lTKFillet -lTKOffset -lTKMesh -lTKDESTEP -lTKDESTL
+link=(-L "$occt/lib" -lTKHLR -lTKGeomAlgo -lTKPrim -lTKBO -lTKFillet -lTKOffset -lTKMesh -lTKDESTEP -lTKDESTL -lTKShHealing
       -lTKernel -lTKMath -lTKGeomBase -lTKXSBase -lTKBRep -lTKG3d -lTKTopAlgo -lc++)
 compile=(-j 2 -module-cache-path build/swift-cache -swift-version 5 -target arm64-apple-macosx27.0 -O
          -I engine/include app/*.swift build/engine/libOtriformEngine.a)
