@@ -1,0 +1,48 @@
+# Fase 29 · Aceptación y regresiones
+
+## 29-E1 · `49bb0cf`
+
+**Resultado: aprobada en lo automatizado. No es un dictamen independiente:** la misma sesión implementó y validó. Falta probar la ventana a mano.
+
+Base `ef31793`. Swift 6.4, Open CASCADE 8.0.2, macOS en Apple silicon.
+
+### Verificado
+
+| Comprobación | Resultado |
+|---|---|
+| Suite de la base, antes de cambiar nada | 52 de 52 y motor 2/2 |
+| Motor, con `engine/tests/details.cpp` | 2/2 |
+| Compilación de la app, helper y firma | Aprobado |
+| Las 53 comprobaciones de la app, con MCP y Codex simulado, en cinco procesos a la vez | Aprobado |
+| `tests/async_frames.py` | 0 fuera de marco (app 128, helper 1012, pruebas 319) |
+
+No se ejecutó la suite en un solo proceso con `scripts/build-app.sh --test`.
+
+### Medidas
+
+Caja de 60 × 40 × 10 mm, arista superior de 60 mm.
+
+| Caso | Esperado | Resultado |
+|---|---|---|
+| Redondeo 2 → 5, volumen | 23 832,61 ± 0,05 mm³ | 23 832,61 |
+| Radio en 0, 7, 15, 30, 45 y 60 mm, en los dos sentidos | 2 + x/20 ± 0,01 mm | Dentro |
+| Chaflán 2 × 4 y 4 × 2 | 23 760 mm³ y cada distancia en su cara | Aprobado |
+| Medidas iguales | Lo mismo que las herramientas de antes | Aprobado |
+| Largo 80 y 40 | 31 776,81 / 15 888,41 y 31 680 / 15 840 mm³ | Aprobado |
+| Alto 4 con radio final 5, y volver a 10 | El paso se detiene y se recupera | Aprobado |
+
+También: girar, reflejar, copias enlazadas, perder el extremo inicial y repararlo, fórmulas, configuraciones, documentos incompletos, deshacer, guardar, reabrir, STEP y propuestas del asistente.
+
+### Cambios respecto al contrato
+
+| | Qué pasó | Decisión |
+|---|---|---|
+| D1 | Con dos radios, Open CASCADE suaviza los extremos: a un cuarto medía 2,59 mm y no 2,75 | Se da la ley con 33 puntos sobre la recta. El error queda bajo 0,001 mm |
+| D2 | Un radio de 11 mm en una cara de 10 daba un sólido que invadía la cara inferior | Se rechaza si cambia una cara que no toca la arista. También rechaza un detalle que corte un agujero vecino |
+| D3 | Una medida imposible al editar un paso anterior | El paso se detiene en el documento. En la ventana la edición se rechaza, como con cualquier paso |
+
+### Omitido
+
+- Crear y editar los dos detalles a mano en la app: ratón, teclado y VoiceOver. El inspector se comprobó sin ventana visible.
+- STEP en otro CAD.
+- La comprobación de la hoja de Metal falló una vez con las cinco partes a la vez. Después pasó tres veces sola, igual que la base, y en la repetición completa.
