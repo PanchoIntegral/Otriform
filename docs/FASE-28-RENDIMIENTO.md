@@ -117,3 +117,19 @@ Las ediciones que no son de arrastre (`PolygonEditor.change`) resuelven en el hi
 ### No medido
 
 Memoria, apertura y giro del visor con el reductor, y fluidez visual del arrastre (pantalla bloqueada).
+
+### Corrección de la 28.20 (splines)
+
+Mismas formas y misma aplicación, con el motor de `d1c304d` y el corregido.
+
+| Caso | Lista de regiones | Regenerar |
+|---|---|---|
+| Ondulada 64, extruir | 576 → 4 ms | 2,03 → 0,20 s |
+| Ondulada 126, extruir | 5,28 s → 7 ms | 22,9 → 1,06 s |
+| Ondulada 128, extruir | rechazada → 7 ms | rechazada → 1,13 s |
+| Cerrada 64, extruir | 789 → 5 ms | 2,77 → 0,28 s |
+| Cerrada 64, revolución 360° | 785 → 3 ms | 84,9 → 5,4 s |
+
+Causas: comparación de todos los trozos de la curva sin descarte por cajas y mallado de OpenCASCADE cuadrático en los contornos largos. Los cuerpos con splines se mallan ahora con Delabella; los demás y toda exportación STL, como antes. Error relativo de volumen medido con 64 y 126 puntos: ≤ 1,2e-6.
+
+La revolución cerrada de 64 puntos sigue en 5,4 s (fuera del hilo principal): son cerca de 1 millón de vértices de malla. Con 32 puntos el mallado tarda 0,5 s y con 48, 2,4 s. Límite propuesto si se exige 1 s: 32 puntos en revoluciones completas.

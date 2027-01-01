@@ -1,8 +1,4 @@
 #include "internal.hpp"
-#include <Geom_Curve.hxx>
-#include <TopoDS.hxx>
-#include <Geom_BSplineCurve.hxx>
-#include <BRep_Tool.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
@@ -28,26 +24,20 @@ const TopoDS_Shape &shapeOf(const FXShape *handle) {
     if (!handle) throw std::runtime_error("Selecciona un cuerpo");
     return handle->shape;
 }
-FXMeasure measure(const TopoDS_Shape &shape) {
+FXMeasure measure(const TopoDS_Shape &shape, bool spline) {
     Bnd_Box bounds;
     BRepBndLib::AddOptimal(shape, bounds, false, false);
     FXMeasure result{};
     bounds.Get(result.min[0], result.min[1], result.min[2],
                result.max[0], result.max[1], result.max[2]);
     GProp_GProps properties;
-    // The default integration misses by several percent across the knots of a B-spline.
-    bool knotted = false;
-    for (TopExp_Explorer edge(shape, TopAbs_EDGE); !knotted && edge.More(); edge.Next()) {
-        double first, last;
-        const auto curve = BRep_Tool::Curve(TopoDS::Edge(edge.Current()), first, last);
-        const auto spline = opencascade::handle<Geom_BSplineCurve>::DownCast(curve);
-        knotted = !spline.IsNull() && spline->NbKnots() > 2;
-    }
     BRepGProp::VolumeProperties(shape, properties);
     result.volume = properties.Mass();
-    if (knotted) { // Volume only: asking Gauss-Kronrod for the centre too takes seconds.
+    // The default integration misses by several percent across the knots of a spline.
+    // Volume only: asking Gauss-Kronrod for the centre too takes seconds.
+    if (spline) {
         GProp_GProps exact;
-        BRepGProp::VolumePropertiesGK(shape, exact, 1e-5);
+        BRepGProp::VolumePropertiesGK(shape, exact, 1e-5, false, true);
         result.volume = exact.Mass();
     }
     const auto center = properties.CentreOfMass();
@@ -55,10 +45,10 @@ FXMeasure measure(const TopoDS_Shape &shape) {
     return result;
 }
 const FXMeasure &measured(const FXShape &shape) {
-    if (!shape.size) shape.size = measure(shape.shape);
+    if (!shape.size) shape.size = measure(shape.shape, shape.spline);
     return *shape.size;
 }
-FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly) {
+FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly, bool spline) {
     if (shape.IsNull() || !BRepCheck_Analyzer(shape).IsValid())
         throw std::runtime_error("El resultado B-Rep no es válido");
     TopExp_Explorer solids(shape, TopAbs_SOLID);
@@ -67,10 +57,10 @@ FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly) {
     solids.Next();
     if (assembly) return new FXShape{shape,true,origins(shape,faces)};
     if (solids.More()) throw std::runtime_error("La operación debe producir un único sólido");
-    const auto size = measure(solid);
+    const auto size = measure(solid, spline);
     if (!std::isfinite(size.volume) || size.volume <= 0)
         throw std::runtime_error("El volumen del sólido debe ser positivo");
-    return new FXShape{solid,false,origins(solid,faces),{},size};
+    return new FXShape{solid,false,origins(solid,faces),{},size,spline};
 }
 
 gp_Dir normal(int plane) {

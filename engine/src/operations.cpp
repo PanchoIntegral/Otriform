@@ -38,14 +38,14 @@ using namespace otriform;
 
 namespace otriform {
 FXShape detached(const FXShape *handle) {
-    return {BRepBuilderAPI_Copy(shapeOf(handle)).Shape(), handle->assembly, {}, {}, handle->size};
+    return {BRepBuilderAPI_Copy(shapeOf(handle)).Shape(), handle->assembly, {}, {}, handle->size, handle->spline};
 }
 
 FXShape *cut(const FXShape &base, const TopoDS_Shape &tool, const Faces &faces) {
     BRepAlgoAPI_Cut operation(base.shape, tool);
     if (!operation.IsDone() || operation.HasErrors())
         throw std::runtime_error("Falló la resta de sólidos");
-    std::unique_ptr<FXShape> result(checked(operation.Shape(), followed(faces, operation)));
+    std::unique_ptr<FXShape> result(checked(operation.Shape(), followed(faces, operation), false, base.spline));
     if (measured(base).volume - measured(*result).volume <= 1e-9)
         throw std::runtime_error("El corte no intersecta el cuerpo");
     return result.release();
@@ -72,6 +72,7 @@ struct Pair {
         TopoDS_Iterator copies(twin);
         base.shape = copies.Value();
         base.size = a->size;
+        base.spline = a->spline || b->spline;
         copies.Next();
         tool = copies.Value();
     }
@@ -86,7 +87,7 @@ FXShape *fuse(const FXShape &base, const TopoDS_Shape &tool, const Faces &faces)
     BRepAlgoAPI_Fuse op(base.shape, tool);
     if (!op.IsDone() || op.HasErrors()) throw std::runtime_error("Falló la unión");
     op.SimplifyResult();
-    return checked(op.Shape(), followed(faces, op));
+    return checked(op.Shape(), followed(faces, op), false, base.spline);
 }
 
 TopoDS_Face selectedFace(const TopoDS_Shape &shape, uint32_t number) {
@@ -380,9 +381,10 @@ Traced hollowedRound(const TopoDS_Shape &shape, uint32_t opening, double thickne
 
 /// A profile drawn on the XY plane, raised from or sunk into a flat face.
 template<class Profile>
-FXShape *raised(const FXShape *base, uint32_t face, double depth, int subtract, size_t loops, Profile drawn) {
+FXShape *raised(const FXShape *base, uint32_t face, double depth, int subtract, size_t loops, Profile drawn, bool spline = false) {
     dimension(depth);
-    const auto body = detached(base);
+    auto body = detached(base);
+    body.spline = body.spline || spline;
     auto axes = faceAxes(body.shape,face);
     gp_Trsf placement;
     placement.SetDisplacement(gp_Ax3(),axes);
@@ -394,7 +396,7 @@ FXShape *raised(const FXShape *base, uint32_t face, double depth, int subtract, 
 }
 
 template<class Builder>
-FXShape *dressEdges(Builder &builder, const TopoDS_Shape &shape, uint32_t face, uint32_t edge, double size) {
+FXShape *dressEdges(Builder &builder, const TopoDS_Shape &shape, uint32_t face, uint32_t edge, double size, bool spline) {
     if (face && edge) throw std::runtime_error("Elige una cara o una arista");
     ShapeMap edges;
     if (face) TopExp::MapShapes(selectedFace(shape, face), TopAbs_EDGE, edges);
@@ -411,7 +413,7 @@ FXShape *dressEdges(Builder &builder, const TopoDS_Shape &shape, uint32_t face, 
     const auto before = numbered(shape, 1);
     auto faces = followed(before, builder);
     nameGenerated(faces, builder, shape, shape, before);
-    return checked(builder.Shape(), faces);
+    return checked(builder.Shape(), faces, false, spline);
 }
 }
 
@@ -434,10 +436,10 @@ FXShape *fx_edges(const FXShape *base, uint32_t face, uint32_t edge, int chamfer
         const auto shape = detached(base).shape;
         if (chamfer) {
             BRepFilletAPI_MakeChamfer builder(shape);
-            return dressEdges(builder, shape, face, edge, size);
+            return dressEdges(builder, shape, face, edge, size, base->spline);
         }
         BRepFilletAPI_MakeFillet builder(shape);
-        return dressEdges(builder, shape, face, edge, size);
+        return dressEdges(builder, shape, face, edge, size, base->spline);
     });
 }
 
@@ -452,7 +454,7 @@ FXShape *fx_shell(const FXShape *base, uint32_t face, double thickness, FXError 
                 throw std::runtime_error("Espesor excesivo para este cuerpo");
         const auto accepted = [&](const Traced &candidate) {
             if (candidate.shape.IsNull()) throw std::runtime_error("No se pudo vaciar. Prueba un espesor menor");
-            std::unique_ptr<FXShape> result(checked(candidate.shape, candidate.faces));
+            std::unique_ptr<FXShape> result(checked(candidate.shape, candidate.faces, false, body.spline));
             const auto &after = measured(*result);
             if (after.volume >= before.volume * (1 - 1e-4)) throw std::runtime_error("El vaciado no retiró material");
             for (int i = 0; i < 3; ++i)
@@ -573,7 +575,7 @@ FXShape *fx_relief(const FXShape *base, uint32_t face, const FXPoint *points, si
 FXShape *fx_relief_region(const FXShape *base, uint32_t face, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes,
                           double depth, int subtract, FXError *error) {
     return guarded(error,[&] {
-        return raised(base,face,depth,subtract,count,[&] { return regionFace(0, loops, count, bores, holes); });
+        return raised(base,face,depth,subtract,count,[&] { return regionFace(0, loops, count, bores, holes); },splined(loops,count));
     });
 }
 
@@ -600,7 +602,7 @@ FXShape *fx_mirror(const FXShape *base, int plane, double offset, FXError *error
         t.SetMirror(gp_Ax2(point(plane,0,0,offset),normal(plane)));
         const auto &input = shapeOf(base);
         BRepBuilderAPI_Transform copy(input,t,true);
-        return checked(copy.Shape(),followed(numbered(input,1),copy),base->assembly);
+        return checked(copy.Shape(),followed(numbered(input,1),copy),base->assembly,base->spline);
     });
 }
 
@@ -616,7 +618,7 @@ FXShape *fx_transform(const FXShape *base, double x, double y, double z, int axi
         motion.SetRotation(gp_Ax1(center, normal(2-axis)), std::remainder(degrees, 360.0) * std::numbers::pi / 180);
         motion.SetTranslationPart(motion.TranslationPart() + gp_XYZ(x, y, z));
         BRepBuilderAPI_Transform copy(input, motion, true);
-        return checked(copy.Shape(),followed(numbered(input,1),copy),base->assembly);
+        return checked(copy.Shape(),followed(numbered(input,1),copy),base->assembly,base->spline);
     });
 }
 FXShape *fx_fuse(const FXShape *base, const FXShape *tool, FXError *error) {
@@ -630,7 +632,7 @@ FXShape *fx_common(const FXShape *base, const FXShape *tool, FXError *error) {
         const Pair pair(base, tool);
         BRepAlgoAPI_Common op(pair.base.shape, pair.tool);
         if (!op.IsDone() || op.HasErrors()) throw std::runtime_error("Falló la intersección");
-        return checked(op.Shape(), followed(pair.faces(), op));
+        return checked(op.Shape(), followed(pair.faces(), op), false, pair.base.spline);
     });
 }
 FXShape *fx_cut(const FXShape *base, const FXShape *tool, FXError *error) {

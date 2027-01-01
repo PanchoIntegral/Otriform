@@ -579,6 +579,9 @@ struct PolygonEditor: View {
             change { $0.removeVertex(i) }
             selected = max(0, i - 1)
         }
+        .disabled(!sketch.canRemoveVertex(i))
+        .help(sketch.canRemoveVertex(i) ? "Elimina el punto y une sus dos lados."
+                                        : "El contorno quedaría sin área. Añade puntos a la spline o elimina el contorno.")
     }
 
     private var drawing: some View {

@@ -22,6 +22,9 @@ struct FXShape {
     std::vector<FXOrigin> origins;
     mutable std::vector<FXEdgeTopology> edges = {}; // Filled by the first fx_edge_topology.
     mutable std::optional<FXMeasure> size = {}; // Filled by checked or by the first measured.
+    // Made from a profile or a path with splines, directly or through an input. Only these are integrated and meshed
+    // differently, so that every other body measures and looks as it always did.
+    bool spline = false;
 };
 
 namespace otriform {
@@ -63,9 +66,9 @@ auto guarded(FXError *error, Function action) noexcept -> decltype(action()) {
 void dimension(double value);
 void coordinate(double value);
 const TopoDS_Shape &shapeOf(const FXShape *handle);
-FXMeasure measure(const TopoDS_Shape &shape);
+FXMeasure measure(const TopoDS_Shape &shape, bool spline);
 const FXMeasure &measured(const FXShape &shape);
-FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly = false);
+FXShape *checked(TopoDS_Shape shape, const Faces &faces, bool assembly = false, bool spline = false);
 /// A copy with the same numbers, for the algorithms of Open CASCADE that write tolerances, curves or triangles into what they receive.
 /// The geometry is copied too: some fillets and chamfers add knots to the surfaces they receive. SetNonDestructive would avoid some copies, but it changes the numbers of some intersections.
 FXShape detached(const FXShape *handle);
@@ -75,8 +78,9 @@ gp_Pnt point(int plane, double u, double v, double d = 0);
 TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes);
 /// One validated region, its wires in the order given: first the loops and then the bores.
 TopoDS_Face regionFace(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes);
-FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides = {}, size_t loops = 1);
-void triangulate(const TopoDS_Shape &shape, double deflection);
+bool splined(const FXLoop *loops, size_t count);
+FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides = {}, size_t loops = 1, bool spline = false);
+void triangulate(const TopoDS_Shape &shape, double deflection, bool spline);
 
 void name(Faces &faces, const TopoDS_Shape &face, const FXOrigin &origin); // Ignores what is not a face.
 void join(Faces &faces, const Faces &others);

@@ -55,7 +55,7 @@ Curve splineCurve(int plane, const FXSpline &spline, const FXPoint &from, const 
     const int degree = spline.degree;
     if (!spline.poles || !spline.knots || !spline.mults) bad("faltan polos o nudos");
     if (degree<1 || degree>Geom_BSplineCurve::MaxDegree()) bad("grado fuera de rango");
-    if (spline.poleCount<static_cast<size_t>(degree)+1 || spline.poleCount>128) bad("necesita entre grado + 1 y 128 polos");
+    if (spline.poleCount<static_cast<size_t>(degree)+1 || spline.poleCount>130) bad("necesita entre grado + 1 y 130 polos"); // 128 spline points and both ends.
     if (spline.knotCount<2 || spline.knotCount>spline.poleCount) bad("número de nudos incorrecto");
     const int poleCount = static_cast<int>(spline.poleCount), knotCount = static_cast<int>(spline.knotCount);
     NCollection_Array1<gp_Pnt> poles(1,poleCount);
@@ -120,7 +120,7 @@ std::vector<double> cuts(const Geom_BSplineCurve &curve) {
 void simple(int plane, const TopoDS_Wire &wire, bool closed) {
     const auto fail = [] { throw std::runtime_error("La curva se cruza o se toca a sí misma"); };
     const gp_Pln flat(gp::Origin(),normal(plane));
-    struct Piece { TopoDS_Edge edge; opencascade::handle<Geom2d_Curve> flat; };
+    struct Piece { TopoDS_Edge edge; opencascade::handle<Geom2d_Curve> flat; Bnd_Box box; };
     std::vector<Piece> pieces;
     for (TopExp_Explorer it(wire,TopAbs_EDGE); it.More(); it.Next()) {
         double first, last;
@@ -129,14 +129,16 @@ void simple(int plane, const TopoDS_Wire &wire, bool closed) {
         const auto at = spline.IsNull() ? std::vector<double>{first,last} : cuts(*spline);
         for (size_t i=1; i<at.size(); ++i) {
             const Curve part = new Geom_TrimmedCurve(curve,at[i-1],at[i]);
-            pieces.push_back({BRepBuilderAPI_MakeEdge(part).Edge(),GeomAPI::To2d(part,flat)});
+            pieces.push_back({BRepBuilderAPI_MakeEdge(part).Edge(),GeomAPI::To2d(part,flat),{}});
+            BRepBndLib::Add(pieces.back().edge,pieces.back().box);
+            pieces.back().box.Enlarge(0.001);
         }
     }
     const size_t n = pieces.size();
     for (size_t i=0; i<n; ++i) for (size_t j=i+1; j<n; ++j) {
         const bool follows = j==i+1, wraps = closed && i==0 && j==n-1;
         if (!follows && !wraps) {
-            if (near(pieces[i].edge,pieces[j].edge)) fail();
+            if (!pieces[i].box.IsOut(pieces[j].box) && near(pieces[i].edge,pieces[j].edge)) fail();
             continue;
         }
         // Neighbours may only meet at the ends they share.
@@ -284,7 +286,7 @@ void roomFor(const TopoDS_Wire &spine, double radius) {
     }
 }
 
-FXShape *pipe(const TopoDS_Wire &spine, double radius) {
+FXShape *pipe(const TopoDS_Wire &spine, double radius, bool spline = false) {
     TopExp_Explorer edges(spine,TopAbs_EDGE);
     BRepAdaptor_Curve start(TopoDS::Edge(edges.Current()));
     gp_Pnt origin;
@@ -304,7 +306,7 @@ FXShape *pipe(const TopoDS_Wire &spine, double radius) {
     nameRole(faces,sweep.FirstShape(),Start);
     nameRole(faces,sweep.LastShape(),End);
     nameGrid(faces,sweep,spine,section,1);
-    return checked(sweep.Shape(),faces);
+    return checked(sweep.Shape(),faces,false,spline);
 }
 
 TopoDS_Wire circleWire(int plane, const FXBore &bore, const gp_Dir &axis) {
@@ -313,7 +315,7 @@ TopoDS_Wire circleWire(int plane, const FXBore &bore, const gp_Dir &axis) {
     return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire();
 }
 
-FXShape *revolved(int plane, const TopoDS_Face &face, double degrees, size_t loops) {
+FXShape *revolved(int plane, const TopoDS_Face &face, double degrees, size_t loops, bool spline = false) {
     Bnd_Box bounds;
     BRepBndLib::AddOptimal(face,bounds,false,false);
     double x,y,z,X,Y,Z;
@@ -321,7 +323,7 @@ FXShape *revolved(int plane, const TopoDS_Face &face, double degrees, size_t loo
     if ((plane==2 ? y : x)<-1e-6) throw std::runtime_error("Dibuja el perfil a la derecha del eje V");
     gp_Ax1 axis(gp::Origin(),plane==0 ? gp::DY() : gp::DZ());
     BRepPrimAPI_MakeRevol maker(face,axis,degrees*std::numbers::pi/180);
-    return checked(maker.Shape(),swept(maker.Revol(),face,{},loops));
+    return checked(maker.Shape(),swept(maker.Revol(),face,{},loops),false,spline);
 }
 
 void angle(double degrees) {
@@ -390,6 +392,10 @@ Boundaries boundaries(int plane, const FXLoop *loops, size_t count, const FXBore
 }
 
 namespace otriform {
+bool splined(const FXLoop *loops, size_t count) {
+    return loops && std::any_of(loops,loops+count,[](const FXLoop &loop) { return loop.splineCount>0; });
+}
+
 TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes) {
     if (count<3) throw std::runtime_error("El perfil necesita entre 3 y 128 vértices");
     const auto outline = contourFace(plane,{points,count,nullptr,0});
@@ -430,12 +436,12 @@ TopoDS_Face regionFace(int plane, const FXLoop *loops, size_t count, const FXBor
     return ring.Face();
 }
 
-FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides, size_t loops) {
+FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vector<uint32_t> &sides, size_t loops, bool spline) {
     dimension(height);
     gp_Vec displacement(normal(plane));
     displacement *= height;
     BRepPrimAPI_MakePrism maker(face, displacement);
-    return checked(maker.Shape(), swept(maker.Prism(), face, sides, loops));
+    return checked(maker.Shape(), swept(maker.Prism(), face, sides, loops), false, spline);
 }
 } // namespace otriform
 
@@ -511,13 +517,14 @@ int fx_validate_region(int plane, const FXLoop *loops, size_t count, const FXBor
 }
 
 FXShape *fx_extrude_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double height, FXError *error) {
-    return guarded(error,[&] { return prism(regionFace(plane,loops,count,bores,holes),plane,height,{},count); });
+    return guarded(error,[&] { return prism(regionFace(plane,loops,count,bores,holes),plane,height,{},count,splined(loops,count)); });
 }
 
 FXShape *fx_revolve_region(int plane, const FXLoop *loops, size_t count, const FXBore *bores, size_t holes, double degrees, FXError *error) {
     return guarded(error,[&] {
         angle(degrees);
-        return revolved(plane,regionFace(plane,loops,count,bores,holes),degrees,count);
+        const auto face = regionFace(plane,loops,count,bores,holes); // Rejects a missing array of loops.
+        return revolved(plane,face,degrees,count,splined(loops,count));
     });
 }
 
@@ -563,7 +570,7 @@ FXShape *fx_sweep_curve(int plane, const FXLoop *path, double radius, FXError *e
         if (!path) throw std::runtime_error("Falta la trayectoria");
         const auto spine = profileWire(plane,*path,false,true);
         roomFor(spine,radius);
-        std::unique_ptr<FXShape> result(pipe(spine,radius));
+        std::unique_ptr<FXShape> result(pipe(spine,radius,path->splineCount));
         // Corners are mitred: a radius longer than a side leaves faces that cross.
         if (!BRepAlgoAPI_Check(result->shape).IsValid())
             throw std::runtime_error("El barrido se cruza a sí mismo: reduce el radio o suaviza la trayectoria");

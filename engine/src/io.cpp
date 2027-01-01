@@ -53,7 +53,7 @@ int fx_export(const FXShape *handle, const char *path, int format, double deflec
                 writer.Write(path) == IFSelect_RetDone) return 1;
         } else if (format == 1) {
             const auto meshed = detached(handle).shape;
-            triangulate(meshed, deflection);
+            triangulate(meshed, deflection, false); // Export keeps the slow mesher: it holds the deflection asked for.
             StlAPI_Writer writer;
             writer.ASCIIMode() = false;
             if (writer.Write(meshed, path)) return 1;

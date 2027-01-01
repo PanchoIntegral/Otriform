@@ -3,6 +3,7 @@
 #include <Poly_PolygonOnTriangulation.hxx>
 #include <TopExp.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <IMeshTools_Parameters.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <Poly_Triangulation.hxx>
@@ -16,10 +17,30 @@
 using namespace otriform;
 
 namespace otriform {
-void triangulate(const TopoDS_Shape &shape, double deflection) {
+void triangulate(const TopoDS_Shape &shape, double deflection, bool spline) {
     dimension(deflection);
     BRepTools::Clean(shape);
-    BRepMesh_IncrementalMesh mesh(shape, deflection, false, 0.2);
+    IMeshTools_Parameters parameters;
+    parameters.Deflection = deflection;
+    parameters.Angle = 0.2;
+    if (spline) {
+        // The default mesher is quadratic in the length of a spline boundary: a 64 point revolution took 25 s, not 0.4.
+        parameters.MeshAlgo = IMeshTools_MeshAlgoType_Delabella;
+        parameters.ControlSurfaceDeflection = false;
+        parameters.EnableControlSurfaceDeflectionAllSurfaces = false;
+        // Without that control, a finer turn inside keeps curved faces as close as before (volume within 1e-4).
+        parameters.AngleInterior = 0.2;
+        parameters.DeflectionInterior = deflection;
+    }
+    BRepMesh_IncrementalMesh mesh(shape, parameters);
+    // Delabella gives up on some planar caps; the default mesher does those and keeps the rest.
+    for (TopExp_Explorer it(shape,TopAbs_FACE); spline && it.More(); it.Next()) {
+        TopLoc_Location location;
+        if (!BRep_Tool::Triangulation(TopoDS::Face(it.Current()),location).IsNull()) continue;
+        parameters.MeshAlgo = IMeshTools_MeshAlgoType_Watson;
+        mesh = BRepMesh_IncrementalMesh(shape, parameters);
+        break;
+    }
     if (!mesh.IsDone()) throw std::runtime_error("Falló el teselado");
     // OCCT may emit triangles with two coincident nodes at a sphere's poles.
     for (TopExp_Explorer it(shape,TopAbs_FACE); it.More(); it.Next()) {
@@ -48,7 +69,7 @@ int fx_mesh(const FXShape *handle, double deflection, FXMesh *result, FXError *e
     return guarded(error, [&] {
         if (!result) throw std::runtime_error("Falta el resultado");
         const auto shape = detached(handle).shape;
-        triangulate(shape, deflection);
+        triangulate(shape, deflection, handle->spline);
         std::vector<FXVertex> vertices, lines;
         ShapeMap edges;
         TopExp::MapShapes(shape, TopAbs_EDGE, edges);

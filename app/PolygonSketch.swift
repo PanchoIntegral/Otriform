@@ -627,10 +627,19 @@ struct PolygonSketch: Codable, Equatable {
         pruneConstraints(lostSides: lost)
     }
 
+    /// One vertex alone needs a spline with two points or more: less than that would leave a contour without area.
+    func canRemoveVertex(_ i: Int) -> Bool {
+        let r = contourRange(i)
+        guard !isProjected(vertex: i) else { return false }
+        guard r.count == 2, !isOpen(i) else { return true }
+        let points = r.compactMap { vertices[$0].spline?.points.count }
+        return points.isEmpty || points.reduce(0, +) >= 2
+    }
+
     /// The side before the point merges with the removed one: neither keeps its rules. If either is a spline the merged
     /// side is one, with the points of both.
     mutating func removeVertex(_ i: Int) {
-        guard !isProjected(vertex: i) else { return }
+        guard canRemoveVertex(i) else { return }
         let previous = previous(i)
         let merged = vertices[previous].id
         var spline: SketchSpline?

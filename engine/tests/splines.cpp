@@ -125,6 +125,19 @@ void checkSplines() {
     const FXLoop teeth{wide,2,&c,1};
     check(near(volume(own(fx_extrude_region(0,&teeth,1,nullptr,0,1,&error)),"spline: degree 1"),3937.5), "spline: polyline area");
 
+    // The 128 spline points the sketch allows make 130 poles; the body still measures exactly and meshes whole.
+    std::vector<FXPoint> many;
+    for (int i = 0; i < 130; ++i) many.push_back({200-200.0*i/129, i == 0 || i == 129 ? 0.0 : 20.0+(i%2 ? 2 : -2)});
+    const Spline dense(many);
+    const FXSpline d = dense.at(1);
+    const FXLoop crowded{wide,2,&d,1};
+    const auto slab = own(fx_extrude_region(0,&crowded,1,nullptr,0,1,&error));
+    const auto block = own(fx_extrude_region(0,&crowded,1,nullptr,0,2,&error));
+    check(near(2*volume(slab,"spline: 128 points"),volume(block,"spline: 128 points")), "spline: 128 points volume");
+    FXMesh mesh{};
+    expect(fx_mesh(slab.get(),0.05,&mesh,&error), "spline: mesh");
+    fx_free_mesh(mesh);
+
     const auto invalid = [&](const FXLoop &loop, const char *text, const char *name) {
         rejected(fx_validate_region(0,&loop,1,nullptr,0,&error),text,name);
     };
