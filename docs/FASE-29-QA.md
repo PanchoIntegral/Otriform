@@ -213,3 +213,39 @@ También: referencia de arista que se conserva y que se pierde al quitar una gu�
 - STEP en otro CAD.
 - Reordenar secciones con referencias ya creadas (solo se comprobó quitando guías).
 - Barrido por una spline espacial desde la app y comprobación de secciones normales a lo largo de ella.
+
+## 29-E6 · Cierre · `a545cff`
+
+**Resultado: la fase 29 sigue abierta.** Lo automatizado está aprobado; faltan pruebas obligatorias y el contrato no permite cerrar sin ellas. No es un dictamen independiente.
+
+### Verificado
+
+| Comprobación | Resultado |
+|---|---|
+| Motor | 2/2 |
+| Las 58 comprobaciones de la app, con MCP y Codex simulado, en cinco procesos a la vez | Aprobado |
+| Compilación de la app y del ayudante MCP, y firma | Aprobado |
+| `tests/async_frames.py` | 0 fuera de marco (app 128, ayudante 1012, pruebas 332) |
+| Documentos históricos de `tests/referencias` | Aprobado, dentro de la suite |
+| Rendimiento | [FASE-29-RENDIMIENTO.md](FASE-29-RENDIMIENTO.md) |
+
+### Caso de cierre
+
+Una base de 100 × 60 × 20 mm con desmoldeo, nervadura, chaflán, redondeo, patrón de cuatro agujeros y chaflán en uno de ellos; un barrido libre y una transición como cuerpos aparte.
+
+| Paso | Resultado |
+|---|---|
+| Ensanchar a 120 mm con otra configuración y volver | Aprobado, igual incremental y completo |
+| Suprimir y reactivar el agujero original | Aprobado |
+| Quitar una copia que usaba un chaflán, y reparar el chaflán en otra | Queda detenido y se repara |
+| Reabrir y exportar los tres cuerpos a STEP | Mismos volúmenes |
+
+### Abierto
+
+| | Qué falta | Quién |
+|---|---|---|
+| P1 | Probar a mano cada entrega: menús, inspectores, clics, marcas, teclado y VoiceOver (pasos en `README-ESTADO.md`) | Usuario |
+| P2 | Abrir un STEP en otro CAD y anotar cuál y su versión | Usuario |
+| P3 | Dictamen de 28.25, y pruebas a mano de las fases 27 y 28 | Usuario y QA |
+| P4 | QA independiente de las seis entregas | Quien el usuario elija |
+| P5 | Los casos omitidos anotados en cada entrega, como el espaciado sobre una spline no uniforme | Pendiente |

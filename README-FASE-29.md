@@ -2,7 +2,7 @@
 
 Plan de integración multiagente para piezas mecanizadas y de plástico. Al terminar, el usuario podrá editar una carcasa con desmoldeo, nervaduras, detalles variables y patrones, y crear sólidos por barrido libre o transición guiada. Cada operación tendrá historial, vista previa, reparación de referencias y acceso desde el asistente y MCP.
 
-**01/01/2027 · 29-E5 en pruebas.** E1 a E4 están en `main` local; E5 (barrido libre y transición guiada) está en `integracion/29-E5`. Todo aprobado solo en lo automatizado ([dictamen](docs/FASE-29-QA.md), no independiente) y sin probar a mano. E6 en curso.
+**01/01/2027 · Fase 29 implementada y abierta.** E1 a E6 están en `main` local, aprobadas solo en lo automatizado ([dictamen](docs/FASE-29-QA.md), no independiente; [rendimiento](docs/FASE-29-RENDIMIENTO.md)). Para cerrarla faltan las pruebas a mano, un STEP en otro CAD y el dictamen de 28.25.
 
 [Arranque y ramas](#arranque) · [Tablero](#3-tablero-de-ejecución) · [Encargos técnicos](#implementacion) · [Pruebas y cierre](#7-integración-pruebas-y-cierre)
 
@@ -79,9 +79,9 @@ Solo ORQ cambia los estados. Usar la leyenda del [tablero maestro](README-INTEGR
 | 29.25 | B, K | Orden y orientación de perfiles, guías, historial y edición | 29.23–24 | 🟣 |
 | 29.26 | L | Propuestas y pruebas MCP de barrido y transición | 29.25 | 🟣 |
 | 29.27 | QA | Dictamen E5 | 29.26 | 🟣 |
-| 29.28 | M, L | Mediciones y regresión completa de chat y MCP | 29.27 | ⬜ |
-| 29.29 | QA | Caso integral, documentos históricos y pruebas manuales | 29.28 | ⬜ |
-| 29.30 | ORQ | Guía, registro, tablero y cierre local | 29.29 aprobada | ⬜ |
+| 29.28 | M, L | Mediciones y regresión completa de chat y MCP | 29.27 | 🟣 |
+| 29.29 | QA | Caso integral, documentos históricos y pruebas manuales | 29.28 | 🟡 |
+| 29.30 | ORQ | Guía, registro, tablero y cierre local | 29.29 aprobada | 🟡 |
 
 <a id="arranque"></a>
 ### 29.00 · Arranque sobre la base actual
@@ -338,7 +338,8 @@ ORQ actualizará este tablero y el plan maestro por entrega. Al cerrar, publicar
 | 01/01/2027 | `7a70a3a` | 29.08 a 29.12. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.13 |
 | 01/01/2027 | `2c2592a` | 29.13 a 29.17. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.18 |
 | 01/01/2027 | `9f184ee` | 29.18 a 29.22. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano y el dictamen de 28.25 | 29.23 |
-| 01/01/2027 | `cadd0c7` | 29.23 a 29.27. Suite completa aprobada; dictamen no independiente | Sin pasar a `main`. Faltan las pruebas a mano y el dictamen de 28.25 | 29.28 |
+| 01/01/2027 | `cadd0c7` | 29.23 a 29.27. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano y el dictamen de 28.25 | 29.28 |
+| 01/01/2027 | `a545cff` | 29.28 a 29.30 en lo automatizado. 58 comprobaciones; dictamen no independiente | En `main` local. La fase sigue abierta | Pruebas a mano |
 
 **Encargo de inicio para una nueva sesión**
 
