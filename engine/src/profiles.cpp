@@ -19,8 +19,17 @@
 #include <BRepTools.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
-#include <BRepGProp.hxx>
-#include <GProp_GProps.hxx>
+#include <BRepAlgoAPI_Check.hxx>
+#include <BRep_Tool.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <GCPnts_UniformAbscissa.hxx>
+#include <Geom2dAPI_InterCurveCurve.hxx>
+#include <Geom2d_Curve.hxx>
+#include <GeomAPI.hxx>
+#include <GeomAdaptor_Curve.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <NCollection_Array1.hxx>
+#include <memory>
 #include <string>
 #include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
@@ -33,9 +42,135 @@
 using namespace otriform;
 
 namespace  {
-TopoDS_Wire profileWire(int plane, const FXPoint *points, size_t count, bool closed) {
-    if (!points || count < (closed ? 3 : 2) || count > 128)
+using Curve = opencascade::handle<Geom_Curve>;
+
+bool near(const TopoDS_Shape &a, const TopoDS_Shape &b) {
+    BRepExtrema_DistShapeShape distance(a,b);
+    if (!distance.IsDone()) throw std::runtime_error("No se pudieron comparar los contornos");
+    return distance.Value()<0.001;
+}
+
+Curve splineCurve(int plane, const FXSpline &spline, const FXPoint &from, const FXPoint &to) {
+    const auto bad = [](const char *what) { throw std::runtime_error(std::string("Spline no válida: ")+what); };
+    const int degree = spline.degree;
+    if (!spline.poles || !spline.knots || !spline.mults) bad("faltan polos o nudos");
+    if (degree<1 || degree>Geom_BSplineCurve::MaxDegree()) bad("grado fuera de rango");
+    if (spline.poleCount<static_cast<size_t>(degree)+1 || spline.poleCount>128) bad("necesita entre grado + 1 y 128 polos");
+    if (spline.knotCount<2 || spline.knotCount>spline.poleCount) bad("número de nudos incorrecto");
+    const int poleCount = static_cast<int>(spline.poleCount), knotCount = static_cast<int>(spline.knotCount);
+    NCollection_Array1<gp_Pnt> poles(1,poleCount);
+    for (int i=0; i<poleCount; ++i) {
+        coordinate(spline.poles[i].u); coordinate(spline.poles[i].v);
+        poles.SetValue(i+1,point(plane,spline.poles[i].u,spline.poles[i].v));
+    }
+    NCollection_Array1<double> knots(1,knotCount);
+    NCollection_Array1<int> mults(1,knotCount);
+    size_t sum = 0;
+    for (int i=0; i<knotCount; ++i) {
+        const bool end = i==0 || i==knotCount-1;
+        if (!std::isfinite(spline.knots[i]) || (i && !(spline.knots[i]-spline.knots[i-1]>1e-9))) bad("los nudos deben crecer");
+        if (end ? spline.mults[i]!=degree+1 : spline.mults[i]<1 || spline.mults[i]>degree)
+            bad("multiplicidades incorrectas (los extremos llevan grado + 1)");
+        knots.SetValue(i+1,spline.knots[i]);
+        mults.SetValue(i+1,spline.mults[i]);
+        sum += spline.mults[i];
+    }
+    if (sum!=spline.poleCount+degree+1) bad("las multiplicidades no corresponden a los polos");
+    const auto a = point(plane,from.u,from.v), b = point(plane,to.u,to.v);
+    if (poles.Value(1).Distance(a)>1e-6 || poles.Value(poleCount).Distance(b)>1e-6)
+        bad("sus extremos no coinciden con los vértices del lado");
+    poles.SetValue(1,a); poles.SetValue(poleCount,b);
+    return new Geom_BSplineCurve(poles,knots,mults,degree);
+}
+
+/// Parameters that cut a spline into pieces that turn less than 90 degrees, so that none can cross itself.
+std::vector<double> cuts(const Geom_BSplineCurve &curve) {
+    std::vector<double> result{curve.FirstParameter()};
+    std::vector<std::pair<double,double>> turned; // Parameter and accumulated turn of the current smooth stretch.
+    gp_Vec last;
+    double total = 0;
+    for (int knot=1; knot<curve.NbKnots(); ++knot) {
+        const double a = curve.Knot(knot), b = curve.Knot(knot+1);
+        for (int i=0; i<=64; ++i) {
+            const double t = a+(b-a)*i/64;
+            gp_Pnt at; gp_Vec tangent;
+            curve.LocalD1(t,knot,knot+1,at,tangent);
+            if (tangent.Magnitude()<1e-9) continue;
+            if (last.Magnitude()>0) {
+                const double angle = last.Angle(tangent);
+                if (angle>std::numbers::pi/2) throw std::runtime_error("La spline retrocede sobre sí misma o tiene un pico");
+                total += angle;
+            }
+            last = tangent;
+            turned.push_back({t,total});
+        }
+        // A knot of full multiplicity may be a corner: pieces end there and the joint is checked as one between sides.
+        if (knot+1<curve.NbKnots() && curve.Multiplicity(knot+1)<curve.Degree()) continue;
+        const int parts = static_cast<int>(total/(std::numbers::pi*4/9))+1;
+        int part = 1;
+        for (const auto &[t,turn] : turned)
+            if (part<parts && turn>=total*part/parts && t>result.back() && t<b) { result.push_back(t); ++part; }
+        result.push_back(b);
+        turned.clear(); last = gp_Vec(); total = 0;
+    }
+    return result;
+}
+
+/// Rejects a curve made of sides that crosses, touches or runs over itself.
+void simple(int plane, const TopoDS_Wire &wire, bool closed) {
+    const auto fail = [] { throw std::runtime_error("La curva se cruza o se toca a sí misma"); };
+    const gp_Pln flat(gp::Origin(),normal(plane));
+    struct Piece { TopoDS_Edge edge; opencascade::handle<Geom2d_Curve> flat; };
+    std::vector<Piece> pieces;
+    for (TopExp_Explorer it(wire,TopAbs_EDGE); it.More(); it.Next()) {
+        double first, last;
+        const Curve curve = BRep_Tool::Curve(TopoDS::Edge(it.Current()),first,last);
+        const auto spline = opencascade::handle<Geom_BSplineCurve>::DownCast(curve);
+        const auto at = spline.IsNull() ? std::vector<double>{first,last} : cuts(*spline);
+        for (size_t i=1; i<at.size(); ++i) {
+            const Curve part = new Geom_TrimmedCurve(curve,at[i-1],at[i]);
+            pieces.push_back({BRepBuilderAPI_MakeEdge(part).Edge(),GeomAPI::To2d(part,flat)});
+        }
+    }
+    const size_t n = pieces.size();
+    for (size_t i=0; i<n; ++i) for (size_t j=i+1; j<n; ++j) {
+        const bool follows = j==i+1, wraps = closed && i==0 && j==n-1;
+        if (!follows && !wraps) {
+            if (near(pieces[i].edge,pieces[j].edge)) fail();
+            continue;
+        }
+        // Neighbours may only meet at the ends they share.
+        const auto &a = pieces[i].flat, &b = pieces[j].flat;
+        const auto allowed = [&](const gp_Pnt2d &p) {
+            return (follows && p.Distance(a->EvalD0(a->LastParameter()))<0.01) ||
+                   (wraps && p.Distance(a->EvalD0(a->FirstParameter()))<0.01);
+        };
+        Geom2dAPI_InterCurveCurve crossing(a,b,1e-7);
+        for (int k=1; k<=crossing.NbPoints(); ++k) if (!allowed(crossing.Point(k))) fail();
+        for (int k=1; k<=crossing.NbSegments(); ++k) {
+            opencascade::handle<Geom2d_Curve> shared, other;
+            crossing.Segment(k,shared,other);
+            for (double f : {0.0,0.5,1.0})
+                if (!allowed(shared->EvalD0(shared->FirstParameter()*(1-f)+shared->LastParameter()*f))) fail();
+        }
+    }
+}
+
+/// `closed` false is a path: count points and one side less. Paths with `exact` are checked for self-intersection even without splines.
+TopoDS_Wire profileWire(int plane, const FXLoop &loop, bool closed, bool exact = false) {
+    const FXPoint *points = loop.points;
+    const size_t count = loop.count;
+    const size_t least = !closed ? 2 : loop.splineCount ? 1 : 3;
+    if (!points || count < least || count > 128)
         throw std::runtime_error("El perfil necesita entre 3 y 128 vértices");
+    const size_t sides = closed ? count : count-1;
+    if (loop.splineCount>sides || (loop.splineCount && !loop.splines)) throw std::runtime_error("Spline no válida: sobran o faltan splines");
+    std::vector<const FXSpline *> splines(sides);
+    for (size_t i=0; i<loop.splineCount; ++i) {
+        const size_t side = loop.splines[i].side;
+        if (side>=sides || splines[side]) throw std::runtime_error("Spline no válida: lado inexistente o repetido");
+        splines[side] = &loop.splines[i];
+    }
     BRepBuilderAPI_MakeWire wire;
     for (size_t i = 0; i < count; ++i) {
         const auto &p = points[i];
@@ -43,14 +178,22 @@ TopoDS_Wire profileWire(int plane, const FXPoint *points, size_t count, bool clo
         for (size_t j = 0; j < i; ++j)
             if (std::hypot(p.u - points[j].u, p.v - points[j].v) < 0.001)
                 throw std::runtime_error("Dos vértices coinciden o están a menos de 0.001 mm");
-        if (!closed && i+1 == count) break;
+        if (i == sides) break;
         const auto &q = points[(i+1)%count];
         coordinate(q.u); coordinate(q.v);
         if (!std::isfinite(p.bulge) || std::abs(p.bulge)>1)
             throw std::runtime_error("Arco fuera de rango");
         auto a = point(plane,p.u,p.v), b = point(plane,q.u,q.v);
-        if (a.Distance(b)<0.001) throw std::runtime_error("Segmento demasiado corto");
-        if (p.bulge == 0) wire.Add(BRepBuilderAPI_MakeEdge(a,b).Edge());
+        if (splines[i]) {
+            if (p.bulge != 0) throw std::runtime_error("Spline no válida: un lado no puede ser arco y spline");
+            const auto curve = splineCurve(plane,*splines[i],p,q);
+            if (GCPnts_AbscissaPoint::Length(GeomAdaptor_Curve(curve))<0.001) throw std::runtime_error("Segmento demasiado corto");
+            BRepBuilderAPI_MakeEdge edge(curve);
+            if (!edge.IsDone()) throw std::runtime_error("Spline no válida");
+            wire.Add(edge.Edge());
+        }
+        else if (a.Distance(b)<0.001) throw std::runtime_error("Segmento demasiado corto");
+        else if (p.bulge == 0) wire.Add(BRepBuilderAPI_MakeEdge(a,b).Edge());
         else {
             auto mid = point(plane,(p.u+q.u+(q.v-p.v)*p.bulge)/2,
                                     (p.v+q.v-(q.u-p.u)*p.bulge)/2);
@@ -61,7 +204,107 @@ TopoDS_Wire profileWire(int plane, const FXPoint *points, size_t count, bool clo
         if (!wire.IsDone()) throw std::runtime_error("Contorno discontinuo");
     }
     if (!wire.IsDone()) throw std::runtime_error("No se pudo cerrar el perfil");
+    if (loop.splineCount || exact) simple(plane,wire.Wire(),closed);
     return wire.Wire();
+}
+
+TopoDS_Face contourFace(int plane, const FXLoop &loop) {
+    BRepBuilderAPI_MakeFace face(profileWire(plane,loop,true), true);
+    if (!face.IsDone() || !BRepCheck_Analyzer(face.Face()).IsValid())
+        throw std::runtime_error("Revisa el contorno. No puede cruzarse, solaparse ni tener área nula");
+    return face.Face();
+}
+
+/// Rejects a tube of this radius around the path that would fold or run into itself.
+void roomFor(const TopoDS_Wire &spine, double radius) {
+    const auto fail = [] { throw std::runtime_error("El barrido se cruza a sí mismo: reduce el radio o suaviza la trayectoria"); };
+    std::vector<BRepAdaptor_Curve> curves;
+    double length = 0;
+    for (TopExp_Explorer it(spine,TopAbs_EDGE); it.More(); it.Next()) {
+        curves.emplace_back(TopoDS::Edge(it.Current()));
+        length += GCPnts_AbscissaPoint::Length(curves.back());
+    }
+    struct Sample { size_t curve; double t, step; gp_Pnt at; };
+    std::vector<Sample> samples;
+    for (size_t c=0; c<curves.size(); ++c) {
+        const auto &curve = curves[c];
+        const double a = curve.FirstParameter(), b = curve.LastParameter();
+        // Curvature, sampled finely. shortcut: a peak narrower than 1/256 of a knot span could slip by.
+        if (curve.GetType()!=GeomAbs_Line) {
+            opencascade::handle<Geom_BSplineCurve> spline;
+            if (curve.GetType()==GeomAbs_BSplineCurve) spline = curve.BSpline();
+            const int spans = spline.IsNull() ? 1 : spline->NbKnots()-1;
+            gp_Vec before;
+            for (int s=0; s<spans; ++s) {
+                const double from = spline.IsNull() ? a : spline->Knot(s+1), to = spline.IsNull() ? b : spline->Knot(s+2);
+                for (int i=0; i<=256; ++i) {
+                    gp_Pnt at; gp_Vec d1, d2;
+                    if (spline.IsNull()) curve.D2(from+(to-from)*i/256,at,d1,d2);
+                    else spline->LocalD2(from+(to-from)*i/256,s+1,s+2,at,d1,d2);
+                    if (d1.Magnitude()<1e-9) continue;
+                    if (i==0 && before.Magnitude()>0 && before.Angle(d1)>0.02)
+                        throw std::runtime_error("La trayectoria tiene un quiebre dentro de una spline: pon ahí un vértice");
+                    before = d1;
+                    if (d1.Crossed(d2).Magnitude()*radius >= std::pow(d1.Magnitude(),3)) fail();
+                }
+            }
+        }
+        const int n = 2+static_cast<int>(1000*GCPnts_AbscissaPoint::Length(curve)/length);
+        GCPnts_UniformAbscissa even(curve,n);
+        if (!even.IsDone()) throw std::runtime_error("No se pudo medir la trayectoria");
+        for (int i=c ? 2 : 1; i<=even.NbPoints(); ++i) {
+            const double t = even.Parameter(i);
+            samples.push_back({c,t,(b-a)/(even.NbPoints()-1),curve.Value(t)});
+        }
+    }
+    // Two stretches run into each other where their distance has a minimum below the diameter.
+    const int n = static_cast<int>(samples.size());
+    const double spacing = length/1000;
+    for (int i=0; i<n; ++i) for (int j=i+2; j<n; ++j) {
+        double d = samples[i].at.Distance(samples[j].at);
+        if (d >= 2*radius+spacing) continue;
+        bool lowest = true;
+        for (int x=std::max(i-1,0); lowest && x<=i+1; ++x)
+            for (int y=j-1; lowest && y<=std::min(j+1,n-1); ++y)
+                lowest = d <= samples[x].at.Distance(samples[y].at)+1e-9;
+        if (!lowest) continue;
+        Sample p = samples[i], q = samples[j];
+        const auto &first = curves[p.curve], &second = curves[q.curve];
+        for (int round=0; round<6; ++round) {
+            p.step /= 4; q.step /= 4;
+            const double s = p.t, t = q.t;
+            for (int x=-4; x<=4; ++x) for (int y=-4; y<=4; ++y) {
+                const double u = std::clamp(s+x*p.step,first.FirstParameter(),first.LastParameter());
+                const double v = std::clamp(t+y*q.step,second.FirstParameter(),second.LastParameter());
+                const double found = first.Value(u).Distance(second.Value(v));
+                if (found<d) { d = found; p.t = u; q.t = v; }
+            }
+        }
+        if (d < 2*radius) fail();
+    }
+}
+
+FXShape *pipe(const TopoDS_Wire &spine, double radius) {
+    TopExp_Explorer edges(spine,TopAbs_EDGE);
+    BRepAdaptor_Curve start(TopoDS::Edge(edges.Current()));
+    gp_Pnt origin;
+    gp_Vec tangent;
+    start.D1(start.FirstParameter(),origin,tangent);
+    if (tangent.Magnitude()<1e-9) throw std::runtime_error("La trayectoria no tiene dirección en su inicio: separa el segundo polo");
+    gp_Circ circle(gp_Ax2(origin,gp_Dir(tangent)),radius);
+    auto section = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire();
+    BRepOffsetAPI_MakePipeShell sweep(spine);
+    sweep.SetTransitionMode(BRepBuilderAPI_RightCorner);
+    sweep.Add(section);
+    sweep.Build();
+    // Open CASCADE cannot mitre some corners next to a curve; that shows up as an invalid solid.
+    if (!sweep.IsDone() || !sweep.MakeSolid() || !BRepCheck_Analyzer(sweep.Shape()).IsValid())
+        throw std::runtime_error("Reduce el radio del barrido o suaviza la trayectoria");
+    Faces faces;
+    nameRole(faces,sweep.FirstShape(),Start);
+    nameRole(faces,sweep.LastShape(),End);
+    nameGrid(faces,sweep,spine,section,1);
+    return checked(sweep.Shape(),faces);
 }
 
 TopoDS_Wire circleWire(int plane, const FXBore &bore, const gp_Dir &axis) {
@@ -95,7 +338,7 @@ Boundaries boundaries(int plane, const FXLoop *loops, size_t count, const FXBore
     if (holes>32) throw std::runtime_error("Máximo de 32 huecos");
     size_t total = 0;
     for (size_t i=0; i<count; ++i) {
-        if (!loops[i].points || loops[i].count<3 || loops[i].count>128)
+        if (!loops[i].points || loops[i].count<(loops[i].splineCount ? 1 : 3) || loops[i].count>128)
             throw std::runtime_error("El contorno " + std::to_string(i+1) + " está abierto o incompleto: necesita entre 3 y 128 vértices");
         total += loops[i].count;
     }
@@ -103,20 +346,16 @@ Boundaries boundaries(int plane, const FXLoop *loops, size_t count, const FXBore
 
     Boundaries result;
     std::vector<gp_Pnt> samples;
-    std::vector<double> areas;
     std::vector<std::vector<std::pair<TopoDS_Shape,Bnd_Box>>> edges;
     for (size_t i=0; i<count+holes; ++i) {
         if (i<count) {
-            result.faces.push_back(polygonFace(plane,loops[i].points,loops[i].count,nullptr,0));
+            result.faces.push_back(contourFace(plane,loops[i]));
             samples.push_back(point(plane,loops[i].points[0].u,loops[i].points[0].v));
         } else {
             const auto &bore = bores[i-count];
             result.faces.push_back(BRepBuilderAPI_MakeFace(circleWire(plane,bore,normal(plane)),true).Face());
             samples.push_back(point(plane,bore.u+bore.radius,bore.v));
         }
-        GProp_GProps properties;
-        BRepGProp::SurfaceProperties(result.faces[i],properties);
-        areas.push_back(std::abs(properties.Mass()));
         edges.emplace_back();
         for (TopExp_Explorer it(result.faces[i],TopAbs_EDGE); it.More(); it.Next()) {
             Bnd_Box box;
@@ -125,28 +364,25 @@ Boundaries boundaries(int plane, const FXLoop *loops, size_t count, const FXBore
             edges[i].push_back({it.Current(),box});
         }
     }
-    const auto near = [](const auto &a, const auto &b) {
-        if (a.second.IsOut(b.second)) return false;
-        BRepExtrema_DistShapeShape distance(a.first,b.first);
-        if (!distance.IsDone()) throw std::runtime_error("No se pudieron comparar los contornos");
-        return distance.Value()<0.001;
-    };
+    const auto touches = [](const auto &a, const auto &b) { return !a.second.IsOut(b.second) && near(a.first,b.first); };
     for (size_t i=0; i<edges.size(); ++i) {
         // Crossings are rejected by polygonFace; this finds a contour that touches itself.
         const size_t n = edges[i].size();
         for (size_t a=0; a<n; ++a) for (size_t b=a+2; b<n; ++b)
-            if (!(a==0 && b==n-1) && near(edges[i][a],edges[i][b]))
+            if (!(a==0 && b==n-1) && touches(edges[i][a],edges[i][b]))
                 throw std::runtime_error("El contorno " + std::to_string(i+1) + " se cruza o se toca a sí mismo");
         for (size_t j=0; j<i; ++j) for (const auto &a : edges[i]) for (const auto &b : edges[j])
-            if (near(a,b)) throw std::runtime_error("Los contornos " + std::to_string(j+1) + " y " + std::to_string(i+1) +
+            if (touches(a,b)) throw std::runtime_error("Los contornos " + std::to_string(j+1) + " y " + std::to_string(i+1) +
                                                     " se cruzan, se tocan o coinciden");
     }
+    const auto inside = [&](size_t i, size_t j) {
+        return BRepClass_FaceClassifier(result.faces[j],samples[i],1e-7).State()==TopAbs_IN;
+    };
     for (size_t i=0; i<edges.size(); ++i) {
+        // Boundaries never cross, so the smallest container is the one that lies inside the others.
         int parent = -1;
         for (size_t j=0; j<edges.size(); ++j)
-            if (j!=i && (parent<0 || areas[j]<areas[parent]) &&
-                BRepClass_FaceClassifier(result.faces[j],samples[i],1e-7).State()==TopAbs_IN)
-                parent = static_cast<int>(j);
+            if (j!=i && inside(i,j) && (parent<0 || inside(j,parent))) parent = static_cast<int>(j);
         result.parents.push_back(parent);
     }
     return result;
@@ -155,13 +391,12 @@ Boundaries boundaries(int plane, const FXLoop *loops, size_t count, const FXBore
 
 namespace otriform {
 TopoDS_Face polygonFace(int plane, const FXPoint *points, size_t count, const FXBore *bores, size_t holes) {
-    BRepBuilderAPI_MakeFace face(profileWire(plane,points,count,true), true);
-    if (!face.IsDone() || !BRepCheck_Analyzer(face.Face()).IsValid())
-        throw std::runtime_error("Revisa el contorno. No puede cruzarse, solaparse ni tener área nula");
-    if (!holes) return face.Face();
+    if (count<3) throw std::runtime_error("El perfil necesita entre 3 y 128 vértices");
+    const auto outline = contourFace(plane,{points,count,nullptr,0});
+    if (!holes) return outline;
     if (!bores || holes>32) throw std::runtime_error("Máximo de 32 huecos");
-    auto axis = BRepAdaptor_Surface(face.Face()).Plane().Axis().Direction();
-    BRepBuilderAPI_MakeFace ring(face.Face());
+    auto axis = BRepAdaptor_Surface(outline).Plane().Axis().Direction();
+    BRepBuilderAPI_MakeFace ring(outline);
     for (size_t i=0; i<holes; ++i) {
         for (size_t j=0; j<i; ++j)
             if (std::hypot(bores[j].u-bores[i].u,bores[j].v-bores[i].v) <= bores[i].radius+bores[j].radius)
@@ -206,7 +441,7 @@ FXShape *prism(const TopoDS_Face &face, int plane, double height, const std::vec
 
 int fx_validate_path(int plane, const FXPoint *path, size_t count, FXError *error) {
     return guarded(error,[&] {
-        profileWire(plane,path,count,false);
+        profileWire(plane,{path,count,nullptr,0},false);
         return 1;
     });
 }
@@ -310,23 +545,28 @@ FXShape *fx_loft(int plane, const FXPoint *a, size_t na, const FXPoint *b, size_
 FXShape *fx_sweep(int plane, const FXPoint *path, size_t count, double radius, FXError *error) {
     return guarded(error,[&] {
         dimension(radius);
-        auto spine = profileWire(plane,path,count,false);
-        TopExp_Explorer edges(spine,TopAbs_EDGE);
-        BRepAdaptor_Curve start(TopoDS::Edge(edges.Current()));
-        gp_Pnt origin;
-        gp_Vec tangent;
-        start.D1(start.FirstParameter(),origin,tangent);
-        gp_Circ circle(gp_Ax2(origin,gp_Dir(tangent)),radius);
-        auto section = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire();
-        BRepOffsetAPI_MakePipeShell sweep(spine);
-        sweep.SetTransitionMode(BRepBuilderAPI_RightCorner);
-        sweep.Add(section);
-        sweep.Build();
-        if (!sweep.IsDone() || !sweep.MakeSolid()) throw std::runtime_error("Reduce el radio del barrido o suaviza la trayectoria");
-        Faces faces;
-        nameRole(faces,sweep.FirstShape(),Start);
-        nameRole(faces,sweep.LastShape(),End);
-        nameGrid(faces,sweep,spine,section,1);
-        return checked(sweep.Shape(),faces);
+        return pipe(profileWire(plane,{path,count,nullptr,0},false),radius);
+    });
+}
+
+int fx_validate_curve_path(int plane, const FXLoop *path, FXError *error) {
+    return guarded(error,[&] {
+        if (!path) throw std::runtime_error("Falta la trayectoria");
+        profileWire(plane,*path,false,true);
+        return 1;
+    });
+}
+
+FXShape *fx_sweep_curve(int plane, const FXLoop *path, double radius, FXError *error) {
+    return guarded(error,[&] {
+        dimension(radius);
+        if (!path) throw std::runtime_error("Falta la trayectoria");
+        const auto spine = profileWire(plane,*path,false,true);
+        roomFor(spine,radius);
+        std::unique_ptr<FXShape> result(pipe(spine,radius));
+        // Corners are mitred: a radius longer than a side leaves faces that cross.
+        if (!BRepAlgoAPI_Check(result->shape).IsValid())
+            throw std::runtime_error("El barrido se cruza a sí mismo: reduce el radio o suaviza la trayectoria");
+        return result.release();
     });
 }
