@@ -2,7 +2,7 @@
 
 Plan de integración multiagente para piezas mecanizadas y de plástico. Al terminar, el usuario podrá editar una carcasa con desmoldeo, nervaduras, detalles variables y patrones, y crear sólidos por barrido libre o transición guiada. Cada operación tendrá historial, vista previa, reparación de referencias y acceso desde el asistente y MCP.
 
-**01/01/2027 · 29-E2 en pruebas.** El redondeo variable y el chaflán de dos distancias (E1) están en `main` local. El desmoldeo (E2) también. Las dos aprobadas en lo automatizado ([dictamen](docs/FASE-29-QA.md), no independiente) y sin probar a mano. E3 a E6 no han empezado.
+**01/01/2027 · 29-E3 en pruebas.** Redondeo variable y chaflán de dos distancias (E1), desmoldeo (E2) y nervaduras (E3) están en `main` local, aprobados en lo automatizado ([dictamen](docs/FASE-29-QA.md), no independiente) y sin probar a mano. E4 en desarrollo; E5 y E6 no han empezado.
 
 [Arranque y ramas](#arranque) · [Tablero](#3-tablero-de-ejecución) · [Encargos técnicos](#implementacion) · [Pruebas y cierre](#7-integración-pruebas-y-cierre)
 
@@ -64,11 +64,11 @@ Solo ORQ cambia los estados. Usar la leyenda del [tablero maestro](README-INTEGR
 | 29.10 | B, K | Referencias múltiples, flecha y previsualización | 29.08–09 | 🟣 |
 | 29.11 | L | Propuesta y prueba MCP de desmoldeo | 29.10 | 🟣 |
 | 29.12 | QA | Dictamen E2 | 29.11 | 🟣 |
-| 29.13 | D | Trazado, espesor, lado y extensión de nervadura | 29.12, 28-E2 | ⬜ |
-| 29.14 | A | Generación, recorte y unión de refuerzos | 29.12, 28-E2 | ⬜ |
-| 29.15 | B, K | Enlace al boceto, selección y edición del refuerzo | 29.13–14 | ⬜ |
-| 29.16 | L | Propuesta y prueba MCP de nervadura | 29.15 | ⬜ |
-| 29.17 | QA | Dictamen E3 | 29.16 | ⬜ |
+| 29.13 | D | Trazado, espesor, lado y extensión de nervadura | 29.12, 28-E2 | 🟣 |
+| 29.14 | A | Generación, recorte y unión de refuerzos | 29.12, 28-E2 | 🟣 |
+| 29.15 | B, K | Enlace al boceto, selección y edición del refuerzo | 29.13–14 | 🟣 |
+| 29.16 | L | Propuesta y prueba MCP de nervadura | 29.15 | 🟣 |
+| 29.17 | QA | Dictamen E3 | 29.16 | 🟣 |
 | 29.18 | D | Repetición de operaciones y distribuciones | 29.17 | ⬜ |
 | 29.19 | B | Dependencias e identidad estable de instancias | 29.17 | ⬜ |
 | 29.20 | A, K | Posiciones sobre curva, simetría y editor de patrón | 29.18–19 | ⬜ |
@@ -336,6 +336,7 @@ ORQ actualizará este tablero y el plan maestro por entrega. Al cerrar, publicar
 | 01/01/2027 | `5712855` | Revisión de planificación por geometría, modelo y QA. Actualizados encargos y reserva de versión | E1 sigue en `b520d7f`. Sin compilar ni validar una base nueva | 29.00 y revalidación de 29.01–02 |
 | 01/01/2027 | `49bb0cf` | 29.00 y 29.03 a 29.07. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.08 |
 | 01/01/2027 | `7a70a3a` | 29.08 a 29.12. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.13 |
+| 01/01/2027 | `2c2592a` | 29.13 a 29.17. Suite completa aprobada; dictamen no independiente | En `main` local. Faltan las pruebas a mano | 29.18 |
 
 **Encargo de inicio para una nueva sesión**
 

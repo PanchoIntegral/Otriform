@@ -1,6 +1,6 @@
 # Modelado de sólidos
 
-Guía de las operaciones de la fase 29. Hoy están las dos primeras entregas.
+Guía de las operaciones de la fase 29. Hoy están las tres primeras entregas.
 
 ## Redondeo variable
 
@@ -59,3 +59,21 @@ Inclina las paredes de una pieza respecto a una cara que conserva su tamaño, pa
 El tipo del asistente y de MCP es `draft_faces`, con `neutralFaceNumber`, `faceNumbers`, `angleDegrees` e `inward`.
 
 Los documentos guardados con el desmoldeo usan la versión 18.
+
+## Nervaduras
+
+Levanta una pared a lo largo de un trazado abierto y la une a la pieza.
+
+1. Dibuja el trazado: una trayectoria abierta de rectas, arcos o splines. Sus puntos se leen desde el centro de la cara de apoyo.
+2. Elige la cara plana de apoyo. **Detalles → Nervadura (cara de apoyo)…**
+3. La vista marca el **Origen**, los ejes **U** y **V** y hacia dónde **Crece**.
+4. Elige el trazado, el espesor y su **Lado** (izquierda o derecha según el sentido del trazado, o centrado).
+5. Elige **Altura fija** o **Primer contacto**. **Invertir dirección** la hace crecer hacia dentro de la cara.
+
+- **Primer contacto** recorta la pared contra la pieza. Toda la sección debe encontrar material; si parte pasa de largo, no se aplica.
+- Para un refuerzo dentro de una caja abierta: dibuja de pared a pared, apoya en el borde, invierte la dirección y usa primer contacto.
+- Dos nervaduras que se cruzan se crean una tras otra. El cruce no se cuenta dos veces.
+- El origen es el centro de la cara. Si una edición anterior cambia el contorno de la cara, la nervadura se mueve con su centro.
+- Se rechaza un trazado que se cruza, un espesor que pliega la pared y una pared que no queda unida o no añade material.
+
+El tipo del asistente y de MCP es `rib`: `target`, `tool` (el trazado), `faceNumber`, `thicknessMm`, `side`, `reversed` y `heightMm` (0 es primer contacto). Los documentos con nervaduras usan la versión 19.

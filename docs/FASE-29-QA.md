@@ -83,3 +83,43 @@ También: agujero como pared, pared que deja de existir y su reparación, copias
 
 - Probar a mano en la app: menú, clics en las caras, flecha, teclado y VoiceOver. El inspector se comprobó sin ventana visible.
 - STEP en otro CAD.
+
+## 29-E3 · Nervaduras · `2c2592a`
+
+**Resultado: aprobada en lo automatizado. No es un dictamen independiente:** la misma sesión implementó y validó. Falta probar la ventana a mano.
+
+### Verificado
+
+| Comprobación | Resultado |
+|---|---|
+| Motor | 2/2 |
+| Compilación de la app y del ayudante MCP, y firma | Aprobado |
+| Las 55 comprobaciones de la app, con MCP y Codex simulado, en cinco procesos a la vez | Aprobado |
+| `tests/async_frames.py` | 0 fuera de marco (app 128, ayudante 1012, pruebas 327) |
+
+### Medidas
+
+Base de 60 × 40 × 5 mm, refuerzo de 40 × 10 mm sobre la cara superior.
+
+| Caso | Esperado | Resultado |
+|---|---|---|
+| Espesor 2 mm, a cada lado y centrado | 12 800 mm³ | Aprobado |
+| Espesor 3 mm | 13 200 mm³ | Aprobado |
+| Dos nervaduras que se cruzan | El cruce cuenta una vez | Aprobado |
+| Bandeja abierta, desde el borde hasta el fondo, con dos profundidades | Volumen calculado | Aprobado |
+| Sin tope, fuera de la pieza, solo por una arista, trazado cruzado o plegado, dentro del material | Rechazo | Aprobado |
+
+También: cambiar el trazado, fórmulas y configuraciones, copias enlazadas, deshacer, guardar, reabrir, STEP, marcas del inspector y propuestas del asistente y MCP.
+
+### Cambios respecto al contrato
+
+| | Contrato | Lo hecho |
+|---|---|---|
+| D1 | Dos desfases del trazado y unión de extremos | La sección se barre a lo largo del trazado. El desfase de Open CASCADE fallaba con una sola recta y cerraba mal las esquinas |
+| D2 | Guardar el tope y comprobar su referencia | El primer contacto se recalcula cada vez; no se guarda el tope. Si la pieza cambia, la pared lo sigue sin pedir reparación |
+| D3 | Operación nueva | Es un detalle más, con el trazado como segunda entrada |
+
+### Omitido
+
+- Probar a mano en la app: menú, campos, marcas, teclado y VoiceOver.
+- STEP en otro CAD.

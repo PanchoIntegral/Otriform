@@ -52,7 +52,7 @@ Solo el orquestador edita esta sección. Es la fuente de verdad para retomar el 
 | Fase | Agentes principales | Depende de | Estado |
 |---|---|---|---|
 | 28 Sketcher profesional | C, K, B | 27-E1 | 🟡 [Plan](README-FASE-28.md) |
-| 29 Modelado avanzado de sólidos | A, D, K | 27-E1. Las curvas 3D requieren validar 28.25 | 🟡 [E1 y E2 en pruebas](README-FASE-29.md) |
+| 29 Modelado avanzado de sólidos | A, D, K | 27-E1. Las curvas 3D requieren validar 28.25 | 🟡 [E1 a E3 en pruebas](README-FASE-29.md) |
 | 30 Ensamblajes profesionales | E, B, M | 27-E2 | ⬜ |
 | 31 Planos de fabricación | F, K, B | 27-E1. La lista de materiales espera a la 30 | ⬜ |
 | 32 Interoperabilidad CAD | G, A, E | La jerarquía STEP espera a la 30 | ⬜ |
