@@ -1,5 +1,37 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E3, segunda validación · `6106277`
+
+**Resultado: aprobada**, con una observación media (F3) y una prueba obligatoria pendiente: la interfaz a mano (omitida). Según la sección 13, la entrega no puede declararse cerrada hasta ejecutarla.
+
+Equipo: Apple M5, macOS 27.2.1. Pantalla desbloqueada.
+
+| Comando | Resultado |
+|---|---|
+| `cmake` + `ctest`, `swift build` del MCP | Aprobado |
+| `OTRIFORM_TEST_CODEX=1 scripts/build-app.sh --test` | Aprobado completo, incluido `checkMetalSheet` |
+| `codesign --verify --deep --strict` | Aprobado |
+| `tests/async_frames.py` (app, helper, pruebas) | 0 fuera de marco |
+| Documentos anteriores (46) | Mismos cuerpos, volúmenes y dimensiones que `main` `b520d7f` |
+
+F1 y F2 corregidos. La corrección no tocó `tests/ProjectionRegressionChecks.swift` y en `tests/ProjectionChecks.swift` solo añade comprobaciones.
+
+### Detenciones más estrictas
+
+Cada cara y arista, en los tres planos, comparada con `686c75a`. Sin detenciones: redondeo, chaflán, patrón de taladros, unión, resta, intersección, revolución, cilindro y reflejo (desplazar, cambiar de plano). Ninguna proyección que antes se podía crear se rechaza ahora. Boceto sobre cara, reasignar, guardar y reabrir: sin fallos en la suite.
+
+### Observaciones
+
+**F3 · Media. Las vistas de canto se detienen aunque la cara o arista sea la misma.** Los extremos del segmento se identifican por las aristas que los alcanzan y esas cambian. Antes seguían. No aplica geometría equivocada, y Reasignar conserva nombres y cotas.
+1. Placa 100 × 60 × 5; en un boceto XZ, proyecta la cara superior.
+2. Mueve la esquina (100, 60) a (101, 60): el boceto se detiene.
+
+También: arco de una muesca visto de canto (YZ) al mover el agujero de u = 95 a 105; arco cuyo abombamiento cambia de signo; cuerpo girado 37° o 90° visto de canto.
+
+- Reflejar el perfil de origen intercambiando las posiciones de sus puntos detiene 18 de 72 proyecciones que antes seguían.
+- Un documento guardado con `686c75a` y proyecciones no se abre («The data couldn't be read because it is missing»). Solo afecta a compilaciones de integración sin aprobar.
+- Siguen las observaciones de la primera validación.
+
 ## 28-E3 · commit `686c75a`
 
 **Resultado: devuelta.** Fallan F1 y F2. La interfaz a mano queda omitida, así que la entrega tampoco podría cerrarse.

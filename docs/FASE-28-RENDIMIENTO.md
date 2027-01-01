@@ -1,5 +1,9 @@
 # Fase 28 · Rendimiento
 
+## 28-E3 corregida (`6106277`)
+
+Marcos asíncronos: 0 fuera (app, helper y pruebas). Tiempos de proyección no repetidos.
+
 ## 28-E3 (commit `686c75a`)
 
 Apple M5, macOS 27.2.1, `-O`. Placa de polígono regular; contorno de cara proyectado y cotas a puntos libres. Una medición por fila.
