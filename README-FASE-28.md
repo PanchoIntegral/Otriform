@@ -63,10 +63,10 @@ Los especialistas rotarán según las necesidades de cada entrega. QA nunca ser�
 | 28.08 | Editor de contornos y regiones | K | 28.06–07 | 🟢 |
 | 28.09 | Integración de perfiles con operaciones | B | 28.06–07 | 🟢 |
 | 28.10 | Validación de perfiles | QA | 28.08–09 | 🟣 |
-| 28.11 | Proyección geométrica | A | 28.10 | 🔵 |
-| 28.12 | Referencias asociativas | B | 28.10 | 🔵 |
-| 28.13 | Herramientas de proyección | K | 28.11–12 | 🔵 |
-| 28.14 | Integración con restricciones | C | 28.11–12 | 🔵 |
+| 28.11 | Proyección geométrica | A | 28.10 | 🟢 |
+| 28.12 | Referencias asociativas | B | 28.10 | 🟢 |
+| 28.13 | Herramientas de proyección | K | 28.11–12 | 🟢 |
+| 28.14 | Integración con restricciones | C | 28.11–12 | 🟢 |
 | 28.15 | Validación de proyecciones | QA | 28.13–14 | 🟣 |
 | 28.16 | Motor de splines | A | 28.15 | ⬜ |
 | 28.17 | Continuidad y restricciones de curvas | C | 28.15 | ⬜ |
@@ -798,3 +798,4 @@ El centro de un círculo sirve como punto.
 | 31/12/2026 | `e62685c` | 28.06 a 28.09 integradas | Motor 2/2 y batería salvo `checkMetalSheet` | QA 28.10. Límite: un círculo como borde no admite huecos poligonales |
 | 31/12/2026 | `6985ee6` | QA devolvió E2 (3 fallos), corregidos y aprobada (`5c0462a`). `checkMetalSheet` ya pasa | Suite completa con Codex, codesign, marcos de pila y 46 documentos antiguos | **E1 y E2 sin cerrar: falta la interfaz a mano y VoiceOver.** Sigue 28.11 y 28.12 |
 | 31/12/2026 | `5fd1eab` | 28.11 a 28.14 integradas | Suite con cada rama | QA 28.15. Limitación: no se proyectan vértices sueltos |
+| 31/12/2026 | `6106277` | QA devolvió E3 (F1, F2), corregidos y aprobada (`5c61c7b`) | Suite completa con Codex y `checkMetalSheet` | Abiertas: F3 (vista de canto se detiene; se repara reasignando), vértices sueltos sin proyectar e interfaz a mano. Sigue 28.16 y 28.17 |
