@@ -75,9 +75,9 @@ Los especialistas rotarán según las necesidades de cada entrega. QA nunca ser�
 | 28.20 | Validación de splines | QA | 28.18–19 | 🟣 |
 | 28.21 | Trayectorias tridimensionales | C | 28.20 | 🔵 |
 | 28.22 | Barrido circular 3D | A | 28.20 | 🔵 |
-| 28.23 | Editor tridimensional | K | 28.21–22 | ⬜ |
-| 28.24 | Regeneración y dependencias 3D | B | 28.21–22 | ⬜ |
-| 28.25 | Validación de trayectorias | QA | 28.23–24 | ⬜ |
+| 28.23 | Editor tridimensional | K | 28.21–22 | 🔵 |
+| 28.24 | Regeneración y dependencias 3D | B | 28.21–22 | 🔵 |
+| 28.25 | Validación de trayectorias | QA | 28.23–24 | 🟣 |
 | 28.26 | Compatibilidad final de IA y MCP | L | 28.25 | ⬜ |
 | 28.27 | Rendimiento y estabilidad | M | 28.25 | ⬜ |
 | 28.28 | Validación integral de la fase | QA | 28.26–27 | ⬜ |
@@ -809,3 +809,4 @@ El centro de un círculo sirve como punto.
 | 31/12/2026 | `6106277` | QA devolvió E3 (F1, F2), corregidos y aprobada (`5c61c7b`) | Suite completa con Codex y `checkMetalSheet` | Abiertas: F3 (vista de canto se detiene; se repara reasignando), vértices sueltos sin proyectar e interfaz a mano. Sigue 28.16 y 28.17 |
 | 31/12/2026 | `ede70da` | 28.16 a 28.19 integradas (documento 15) | Suite completa sin Codex | QA 28.20. Límite: algunas esquinas junto a curvas no admiten barrido |
 | 01/01/2027 | `83cfebe` | QA devolvió E4 cuatro veces (rendimiento, límite y borrado de puntos; malla de barridos, STEP reimportado y vaciado; STEP de redondeos, dos veces) y la aprobó en la quinta (`8de9984`) | Suite completa con Codex salvo `checkMetalSheet` (pantalla bloqueada) | **E4 sin cerrar: falta la interfaz a mano.** Límites en `docs/FASE-28-QA.md`: los cuerpos con splines no se vacían y algunos no exportan a STEP. Sigue 28.21 y 28.22 |
+| 01/01/2027 | `4c9b99d` | 28.21 a 28.24 integradas (documento 16) | Suite sin Codex y sin `checkMetalSheet` (pantalla bloqueada), firma | QA 28.25 |
