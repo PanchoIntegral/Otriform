@@ -7,7 +7,7 @@ extension Project {
         let inactive = StepGraph(self).suppressedBy
         return features.prefix { $0.id != sketch }.filter { step in
             switch step.operation {
-            case .polygon, .sketch, .ellipse: false
+            case .polygon, .sketch, .ellipse, .path3D: false
             default: inactive[step.id] == nil && !missing.contains(step.id)
             }
         }

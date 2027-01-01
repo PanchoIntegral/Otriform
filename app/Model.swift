@@ -131,6 +131,8 @@ enum Operation: Codable, Equatable {
     case press(UUID, UInt32, Double, FaceReference? = nil)
     case loft(UUID, UUID, Double)
     case sweep(UUID, Double)
+    /// A path in space for a sweep to follow. It has no body of its own.
+    case path3D(Path3D)
     case bend(SheetBend)
     case gear(SpurGear)
     case bearing(Bearing)
@@ -341,6 +343,7 @@ struct Feature: Codable, Identifiable {
         case .press: "Extruir cara"
         case .loft: "Transición"
         case .sweep: "Barrido"
+        case .path3D: "Trayectoria 3D"
         case .bend(let bend): "Chapa plegada " + bend.folds.map { $0.degrees.formatted() + "°" }.joined(separator:" y ")
         case .bearing: "Rodamiento de bolas"
         case .transmission: "Transmisión"
@@ -990,6 +993,9 @@ enum Kernel {
                           [a,b].allSatisfy({ (0.001...10000).contains($0) }) else {
                         throw CADFailure.message("Posición o semiejes fuera de rango.")
                     }
+                    sketches[feature.id] = feature.operation
+                    continue
+                case .path3D:
                     sketches[feature.id] = feature.operation
                     continue
                 case .sketch(_, let circle, let u, let v, let a, let b):
