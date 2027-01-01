@@ -156,6 +156,12 @@ extension Operation {
 }
 
 private struct ChatContext: Encodable {
+    /// The side that begins at `pointsMm[side]`.
+    struct Spline: Encodable {
+        let side: Int
+        let interpolated: Bool
+        let pointsMm: [[Double]]
+    }
     struct Item: Encodable {
         let id: UUID
         let title: String
@@ -170,6 +176,7 @@ private struct ChatContext: Encodable {
         let pointsMm: [[Double]]?
         let arcsDegrees: [Double]?
         let holesMm: [[Double]]?
+        let splines: [Spline]?
         let regionCount: Int?
         /// Their ids name the dimensions that set_formula can link, as «c.<id>».
         let constraints: [SketchConstraint]?
@@ -212,6 +219,17 @@ private extension PolygonSketch {
 
 private func rounded(_ value: Double) -> Double { (value * 1000).rounded() / 1000 }
 
+private extension PolygonSketch {
+    var agentSplines: [ChatContext.Spline]? {
+        guard hasSplines else { return nil }
+        return vertices.indices.compactMap { i in
+            vertices[i].spline.map {
+                .init(side: i, interpolated: $0.interpolated, pointsMm: $0.points.map { [rounded($0.x), rounded($0.y)] })
+            }
+        }
+    }
+}
+
 /// Bounds of each group of mesh points, or nil above the limit that keeps the context small.
 private func extents(_ points: [FXVertex], offset: UInt32, limit: Int) -> [String: [Double]]? {
     var bounds: [UInt32: (low: SIMD3<Float>, high: SIMD3<Float>)] = [:]
@@ -253,6 +271,7 @@ extension Workspace {
                              pointsMm: profile?.vertices.map { [rounded($0.position.x), rounded($0.position.y)] },
                              arcsDegrees: profile?.vertices.map { $0.arcDegrees ?? 0 },
                              holesMm: profile?.openings.map { [$0.x, $0.y, $0.z] },
+                             splines: profile?.agentSplines,
                              regionCount: profile?.regionCount,
                              constraints: profile?.constraints,
                              material: $0.material?.name, finish: $0.finish?.rawValue)

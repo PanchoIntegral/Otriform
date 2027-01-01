@@ -248,6 +248,20 @@ extension PolygonSketch {
 }
 
 extension PolygonSketch {
+    /// For a profile written again from scratch, after `keepIDs` and the constraints: every spline stays as it was, or it is refused.
+    func checkKeptSplines(of old: PolygonSketch) throws {
+        for j in old.vertices.indices {
+            guard let spline = old.vertices[j].spline else { continue }
+            guard let i = vertices.firstIndex(where: { $0.id == old.vertices[j].id }), let kept = vertices[i].spline,
+                  kept.interpolated == spline.interpolated, kept.points.count == spline.points.count,
+                  zip(kept.points, spline.points).allSatisfy({ length($0 - $1) <= 0.01 }),
+                  length(vertices[i].position - old.vertices[j].position) <= 0.01,
+                  length(vertices[next(i)].position - old.vertices[old.next(j)].position) <= 0.01 else {
+                throw CADFailure.message("El perfil nuevo perdería o cambiaría una spline. Envía los dos extremos de cada lado con spline sin moverlos y sin arco, o pide al usuario que lo edite.")
+            }
+        }
+    }
+
     /// What a rewrite with only points and circles cannot express.
     var hasContoursOrConstruction: Bool {
         vertices.contains { $0.contour != nil || $0.construction == true } || constructionOpenings?.isEmpty == false
@@ -264,6 +278,8 @@ extension PolygonSketch {
     func nesting() throws -> [Int]? {
         var error = FXError()
         let outline = points, holes = bores, main = loops.map(\.id) == [mainID]
+        // Only the region functions take splines.
+        if loops.contains(where: { !$0.splines.isEmpty }) { return try regionParents() }
         if main, fx_validate_polygon(plane.rawValue, outline, outline.count, holes, holes.count, &error) != 0 { return nil }
         if !main { return try regionParents() }
         if let parents = try? regionParents(), parents.dropFirst().contains(where: { $0 != 0 }) { return parents }
@@ -294,14 +310,7 @@ extension PolygonSketch {
 
 private extension SketchRegion {
     func withLoops<T>(_ body: ([FXLoop], Int) -> T) -> T {
-        loops.flatMap { $0 }.withUnsafeBufferPointer { buffer in
-            var start = 0
-            let spans = loops.map { loop in
-                defer { start += loop.count }
-                return FXLoop(points: buffer.baseAddress! + start, count: loop.count, splines: nil, splineCount: 0)
-            }
-            return body(spans, spans.count)
-        }
+        PolygonSketch.withEngineLoops(loops, splines) { body($0, $0.count) }
     }
 }
 
@@ -356,7 +365,7 @@ struct Feature: Codable, Identifiable {
 }
 
 struct Project: Codable {
-    static let currentVersion = 14 // Older builds would discard projections on save, or move what they hold.
+    static let currentVersion = 15 // Older builds would discard splines on save, and the continuities that use them.
     var schemaVersion = Self.currentVersion
     var documentId = UUID()
     var units = "mm"
@@ -910,7 +919,8 @@ enum Kernel {
             if case .polygon(var profile) = project.features[position].operation {
                 profile.identify(in: project.features[position].id)
                 project.features[position].operation = .polygon(profile)
-                do { try profile.checkConstraints(); try profile.checkProjections() }
+                // Also for suppressed steps, which are not validated below.
+                do { try profile.checkSplines(); try profile.checkConstraints(); try profile.checkProjections() }
                 catch { throw CADFailure.message("\(project.features[position].title) · \(error.localizedDescription)") }
             }
             var feature = project.features[position]
@@ -1000,8 +1010,10 @@ enum Kernel {
                         else { throw failure(&error) }
                     }
                     if profile.isPath {
-                        let path = profile.points
-                        guard fx_validate_path(profile.plane.rawValue,path,path.count,&error) != 0 else { throw failure(&error) }
+                        let path = profile.points, curves = profile.pathSplines
+                        let valid = curves.isEmpty ? fx_validate_path(profile.plane.rawValue,path,path.count,&error)
+                            : PolygonSketch.withEngineLoops([path], [curves]) { fx_validate_curve_path(profile.plane.rawValue, $0, &error) }
+                        guard valid != 0 else { throw failure(&error) }
                     } else { _ = try profile.nesting() }
                     sketches[feature.id] = feature.operation
                     continue
@@ -1099,6 +1111,9 @@ enum Kernel {
                     }
                     guard from != to, let a = section(from), let b = section(to), a.plane == b.plane
                     else { throw CADFailure.message("Elige dos perfiles de un solo contorno y sin huecos en el mismo plano.") }
+                    guard a.loops[0].splines.isEmpty, b.loops[0].splines.isEmpty else {
+                        throw CADFailure.message("La transición no admite splines. Usa perfiles de rectas y arcos.")
+                    }
                     let first = a.loops[0].points, last = b.loops[0].points
                     pointer = fx_loft(a.plane.rawValue,first,first.count,last,last.count,height,&error)
                 case .sweep(let id, let radius):
@@ -1108,7 +1123,17 @@ enum Kernel {
                         throw StepStop(cause: .ambiguous, message: "El barrido recorre un solo contorno y el perfil tiene \(path.loops.count). Usa otro perfil o deja uno solo.")
                     }
                     let outline = path.isPath ? path.points : path.loops[0].points
-                    pointer = fx_sweep(path.plane.rawValue,outline,outline.count,radius,&error)
+                    let curves = path.isPath ? path.pathSplines : path.loops[0].splines
+                    if curves.isEmpty {
+                        pointer = fx_sweep(path.plane.rawValue,outline,outline.count,radius,&error)
+                    } else {
+                        guard path.isPath else {
+                            throw CADFailure.message("El barrido de un perfil cerrado no admite splines. Usa una trayectoria abierta.")
+                        }
+                        pointer = PolygonSketch.withEngineLoops([outline], [curves]) {
+                            fx_sweep_curve(path.plane.rawValue, $0, radius, &error)
+                        }
+                    }
                 case .mate(let fixed, let moving, let axis, let gap):
                     guard fixed != moving else { throw CADFailure.message("Elige dos cuerpos distintos.") }
                     let first = try input(fixed), second = try input(moving)

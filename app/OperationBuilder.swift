@@ -412,7 +412,10 @@ extension Project {
                         }
                         try profile.keepProjections(of: old)
                         try profile.keepConstraints(of: old)
+                        try profile.checkKeptSplines(of: old)
                         added[0].operation = .polygon(profile)
+                    case (.polygon(let old), _) where old.hasSplines:
+                        throw CADFailure.message("El boceto tiene splines y esta operación las eliminaría. Envía un perfil que las conserve.")
                     case (.polygon(let old), _) where old.constraints?.isEmpty == false:
                         throw CADFailure.message("El boceto tiene restricciones y esta operación las eliminaría. Envía un perfil que las conserve.")
                     case (.drill(_, let old), .drill(let body, var pattern)):

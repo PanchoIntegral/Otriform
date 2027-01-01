@@ -441,13 +441,17 @@ struct PolygonSketch: Codable, Equatable {
                 vertices[i].construction = old.vertices[i].construction
             }
         }
-        // A rewrite cannot express a spline: a side that keeps both ends keeps it.
+        // A rewrite cannot express a spline: a side that keeps both ends keeps it. The assistant reads rounded ends.
         var splines = old.vertices.indices.filter { old.vertices[$0].spline != nil }
         for i in vertices.indices where vertices[i].spline == nil && (vertices[i].arcDegrees ?? 0) == 0 {
             guard let k = splines.firstIndex(where: { j in
-                old.vertices[j].position == vertices[i].position && old.vertices[old.next(j)].position == vertices[next(i)].position
+                length(old.vertices[j].position - vertices[i].position) <= 0.002
+                    && length(old.vertices[old.next(j)].position - vertices[next(i)].position) <= 0.002
             }) else { continue }
-            vertices[i].spline = old.vertices[splines.remove(at: k)].spline
+            let j = splines.remove(at: k)
+            vertices[i].spline = old.vertices[j].spline
+            vertices[i].position = old.vertices[j].position
+            vertices[next(i)].position = old.vertices[old.next(j)].position
         }
         // The end of an open contour has no direction to compare, and neither has a spline back to its start.
         func aligned(_ i: Int, _ j: Int) -> Bool {
