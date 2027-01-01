@@ -1,5 +1,35 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E5, 28-E6 y 27.12 · `ea9e876`
+
+**Resultado: aprobadas** en lo automatizado. El código de la app es el de `5712855`, sin cambios: solo se corrigieron y añadieron pruebas. **No es un dictamen independiente del todo:** la misma sesión corrigió las pruebas de la 28.26 y validó. Faltan las pruebas manuales.
+
+### Hallazgos en `5712855`
+
+| | Fallo | Estado |
+|---|---|---|
+| G1 | `dc6cdbb` había sustituido las dos llamadas a `checkMetalSheet` por `_ = 0`, así que la suite no miraba la hoja de Metal | Restaurado en `456203f`. Pasa |
+| G2 | `checkAgentContext` (28.26) no pasaba: abría un documento con dos longitudes distintas en un lado, que la app rechaza con razón, y otro con un boceto sin contorno propio | Corregida la prueba en `8f95208`. Pasa |
+
+### Verificado
+
+| Comprobación | Resultado |
+|---|---|
+| Motor, `otriform-check`, STL | Aprobado |
+| Las 52 comprobaciones de la app, con MCP y Codex, en cinco procesos a la vez | Aprobado, con `checkMetalSheet` |
+| Firma y `tests/async_frames.py` | Aprobado; 0 fuera de marco (app 122, helper 1012, pruebas 309) |
+| Criterios de la 28-E5 | Aprobados los seis |
+| `tests/Path3DRegressionChecks.swift` | Igual que el barrido plano en los tres planos; girada, movida y al revés; tramos a 10 mm con radio 4,8 y 5,2; fórmula en el radio; unión y STEP; la cara del extremo se conserva; 60 ediciones (53 aceptadas) iguales al cálculo completo |
+| `tests/ClosingJourneyChecks.swift` (27.12 y 28.28) | Documento de versión 7: abrir, perder una arista, reparar, variables, dos configuraciones, trayectoria 3D, deshacer, guardar, reabrir y STEP |
+
+Un rechazo por curvatura se contrastó con un cálculo aparte: el mínimo era 1,968 mm y el radio pedido, 2.
+
+La suite se repartió con una copia de `tests/WorkspaceChecks.swift` que solo añade el filtro. No se repitió en un solo proceso con `scripts/build-app.sh --test`.
+
+### Omitido
+
+Interfaz a mano, teclado y VoiceOver; asistente con modelo real; STEP en una aplicación externa. La lista está en `README-ESTADO.md`.
+
 ## 28-E4, quinta validación · `83cfebe`
 
 **Resultado: aprobada** en lo automatizado. F8 está corregido y su comprobación no cambió. La entrega no puede cerrarse sin las pruebas manuales omitidas.

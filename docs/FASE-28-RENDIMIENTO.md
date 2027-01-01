@@ -1,5 +1,30 @@
 # Fase 28 · Rendimiento
 
+## 28.27 · `8f95208`
+
+Apple M5, `-O`, mediana de 3 con `OTRIFORM_BENCH=boceto OTRIFORM_BENCH_ROUNDS=3 workspace-check [grupo]`. Carga del equipo entre 3 y 4,8.
+
+| Caso | Arrastre | Diagnóstico | Diagnóstico incompatible |
+|---|---|---|---|
+| 32 vértices, 31 distancias | 0,15 ms | 0,13 ms | 1,1 ms |
+| 64, 63 | 0,45 ms | 0,77 ms | 3,8 ms |
+| 128, 127 | 1,7 ms | 5,7 ms | 8,7 ms |
+| 128, 384 | 5,6 ms | 47 ms | **154 ms** |
+| 128, 512 y 32 huecos | 8,4 ms | 90 ms | **322 ms** |
+
+| Caso | Desde cero | Editar y actualizar |
+|---|---|---|
+| 32 huecos, 128 vértices | 136 ms | 146 ms |
+| 32 contornos, 128 vértices | 240 ms | 238 ms |
+| Spline de 64 / 128 puntos, extruir | 0,59 / 0,75 s | 0,59 / 0,73 s |
+| Trayectoria de 8 / 32 / 128 rectas | 0,07 / 0,34 / 1,4 s | igual |
+| Trayectoria con spline de 8 / 32 / 128 puntos | 0,20 / 1,1 / **6,9 s** | 0,20 / 1,1 / **7,1 s** |
+
+- **Objetivos.** El arrastre (33 ms) se cumple siempre, sin contar el dibujo. El diagnóstico (100 ms) se cumple en los casos habituales y falla en los incompatibles con 384 restricciones o más.
+- **Hilo principal.** Resolver algo incompatible en el límite lo bloquea 0,32 s. El barrido corre fuera de él.
+- **Contexto del asistente.** Repite el diagnóstico de cada boceto en el hilo principal en cada mensaje: 6 ms con 128 vértices y 90 ms en el límite. No justifica una caché.
+- **Sin medir:** memoria, fluidez del visor y del editor, e historial largo, que no se repitió desde la 27-E2.
+
 ## 28-E4, cuarta validación · `cb2c02c`
 
 La comprobación al exportar STEP añade poco: 0,02 a 0,15 s en extrusiones y revoluciones de 18 a 126 puntos (antes 0,01 s o menos), y 0,04 a 0,56 s en los documentos de 32 y 64 puntos, sin contar la regeneración. Corre fuera del hilo principal.

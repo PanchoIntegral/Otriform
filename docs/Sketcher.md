@@ -27,6 +27,19 @@ Con la herramienta **Spline**, elige **Por puntos de paso** (la curva pasa por e
 
 Limitación: un cuerpo hecho con splines, también si se importó de un STEP, no admite **Vaciado**; el paso se detiene con ese motivo.
 
+# Trayectorias 3D
+
+Con **Trayectoria 3D…**, en el menú de bocetos, dibujas un recorrido abierto en el espacio para tubos y cables.
+
+1. Elige el plano de trabajo y haz clic para añadir puntos, o escribe X, Y y Z en **Punto nuevo al final**. Arrastra el fondo para girar la vista.
+2. Mueve el punto elegido arrastrándolo, con sus ejes de color o con sus coordenadas.
+3. **Convertir en spline** curva un lado. **Tangente** suaviza la unión con el lado vecino.
+4. Pulsa **Aplicar trayectoria**, selecciónala en el historial y elige **Barrido circular · Sweep…**.
+
+La vista previa avisa si el tubo se cruza consigo mismo. Ocurre cuando el radio supera el de la curva más cerrada o cuando dos tramos quedan demasiado cerca. Reduce el radio o suaviza el recorrido.
+
+Limitaciones: hasta 128 puntos contando los de las splines, sección circular, sin restricciones ni fórmulas en las coordenadas. Una spline de más de 32 puntos tarda más de un segundo en barrerse.
+
 # Geometría proyectada
 
 En el editor, elige **Proyectar**, después **Arista** o **Contorno de cara**, el cuerpo y el número. La proyección se ve en morado discontinuo antes de aceptarla. Si al abrir el boceto ya había una cara o arista de un cuerpo anterior elegida en la vista 3D (⌥ + clic para aristas), aparece preseleccionada. Todo se maneja con teclado.
