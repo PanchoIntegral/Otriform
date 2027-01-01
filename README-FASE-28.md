@@ -68,10 +68,10 @@ Los especialistas rotarán según las necesidades de cada entrega. QA nunca ser�
 | 28.13 | Herramientas de proyección | K | 28.11–12 | 🟢 |
 | 28.14 | Integración con restricciones | C | 28.11–12 | 🟢 |
 | 28.15 | Validación de proyecciones | QA | 28.13–14 | 🟣 |
-| 28.16 | Motor de splines | A | 28.15 | 🔵 |
-| 28.17 | Continuidad y restricciones de curvas | C | 28.15 | 🔵 |
-| 28.18 | Editor interactivo de splines | K | 28.16–17 | 🔵 |
-| 28.19 | Persistencia y regeneración de curvas | B | 28.16–17 | 🔵 |
+| 28.16 | Motor de splines | A | 28.15 | 🟢 |
+| 28.17 | Continuidad y restricciones de curvas | C | 28.15 | 🟢 |
+| 28.18 | Editor interactivo de splines | K | 28.16–17 | 🟢 |
+| 28.19 | Persistencia y regeneración de curvas | B | 28.16–17 | 🟢 |
 | 28.20 | Validación de splines | QA | 28.18–19 | 🟣 |
 | 28.21 | Trayectorias tridimensionales | C | 28.20 | ⬜ |
 | 28.22 | Barrido circular 3D | A | 28.20 | ⬜ |
@@ -802,3 +802,4 @@ El centro de un círculo sirve como punto.
 | 31/12/2026 | `5fd1eab` | 28.11 a 28.14 integradas | Suite con cada rama | QA 28.15. Limitación: no se proyectan vértices sueltos |
 | 31/12/2026 | `6106277` | QA devolvió E3 (F1, F2), corregidos y aprobada (`5c61c7b`) | Suite completa con Codex y `checkMetalSheet` | Abiertas: F3 (vista de canto se detiene; se repara reasignando), vértices sueltos sin proyectar e interfaz a mano. Sigue 28.16 y 28.17 |
 | 31/12/2026 | `ede70da` | 28.16 a 28.19 integradas (documento 15) | Suite completa sin Codex | QA 28.20. Límite: algunas esquinas junto a curvas no admiten barrido |
+| 01/01/2027 | `83cfebe` | QA devolvió E4 cuatro veces (rendimiento, límite y borrado de puntos; malla de barridos, STEP reimportado y vaciado; STEP de redondeos, dos veces) y la aprobó en la quinta (`8de9984`) | Suite completa con Codex salvo `checkMetalSheet` (pantalla bloqueada) | **E4 sin cerrar: falta la interfaz a mano.** Límites en `docs/FASE-28-QA.md`: los cuerpos con splines no se vacían y algunos no exportan a STEP. Sigue 28.21 y 28.22 |
