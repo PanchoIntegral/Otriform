@@ -79,6 +79,16 @@ func checkProjections() throws {
     try expect(saved.schemaVersion == 14 && saved.features[2].operation == project.features[2].operation)
     try check(Kernel.regenerate(saved), width: 70)
 
+    // The editor: what can be projected, how the link is named and what it does not offer.
+    try expect(project.projectionSources(for: hole.id).map(\.id) == [plate.id])
+    try expect(project.projectionSources(for: UUID()).contains { $0.id == cut.id })
+    let source = try Kernel.queue.sync { try project.body(of: plate.id) }
+    try expect(source.map { !$0.outlines.isEmpty } == true, "cuerpo consumido")
+    let shown = profile(project.features[2])
+    try expect(shown.entityNames(shown.projections![0]).allSatisfy { $0.hasPrefix("Referencia vinculada") })
+    let linkedPoint = SketchPick(element: .point, id: shown.vertices[0].id!)
+    try expect(shown.constraint(.fixed, from: [linkedPoint]) == nil && shown.name(linkedPoint).contains("vinculada"))
+
     // The assistant may write the sketch again, without touching what is projected.
     let now = profile(project.features[2])
     func rewrite(_ points: [SIMD2<Double>]) throws -> Project {

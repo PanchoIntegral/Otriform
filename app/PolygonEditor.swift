@@ -1,6 +1,8 @@
 import SwiftUI
 import simd
 
+private enum Panel { case draw, constrain, project }
+
 private enum DrawTool: String, CaseIterable {
     case vertex = "Añadir vértices", contour = "Nuevo contorno", point = "Punto auxiliar"
     case line = "Línea o eje auxiliar", circle = "Círculo auxiliar"
@@ -24,7 +26,11 @@ struct PolygonEditor: View {
     @State private var rejected: PolygonSketch?
     @State private var diagnosis: SketchDiagnosis?
     @State private var diagnosisTicket = 0
-    @State private var constraining = false
+    @State private var panel = Panel.draw
+    @State private var preview: PolygonSketch?
+    @State private var replacing: UUID?
+    @State private var problems: [UUID: StepStop] = [:]
+    @State private var problemTicket = 0
     @State private var picks: [SketchPick] = []
     /// Where the dragged point is asked to go next, while another position is being solved.
     @State private var dragTarget: (vertex: Int, to: SIMD2<Double>)?
@@ -46,6 +52,28 @@ struct PolygonEditor: View {
         profile.identify(in: feature.id) // Constraints need every point and opening named.
         _sketch = State(initialValue: profile)
         _span = State(initialValue: Self.extent(profile, triangles))
+        // A stopped sketch with projections opens where they are repaired.
+        if store.stops[feature.id] != nil && profile.projections != nil { _panel = State(initialValue: .project) }
+    }
+
+    private var constraining: Bool { panel == .constrain }
+
+    private func checkReferences() {
+        problemTicket += 1
+        let ticket = problemTicket, subject = sketch, project = store.project
+        guard subject.projections != nil else { problems = [:]; return }
+        Kernel.queue.async {
+            let result = Result { try project.projectionProblems(subject) }
+            DispatchQueue.main.async {
+                guard ticket == problemTicket else { return }
+                switch result {
+                case .success(let found):
+                    problems = found
+                    if !found.isEmpty { AccessibilityNotification.Announcement("\(found.count) referencias por reparar.").post() }
+                case .failure(let error): warning = error.localizedDescription
+                }
+            }
+        }
     }
 
     private static func extent(_ profile: PolygonSketch, _ triangles: [SIMD2<Double>]) -> Double {
@@ -140,6 +168,13 @@ struct PolygonEditor: View {
                 }
                 Text("Diagnóstico local. Puede variar con tramos alineados.").font(.caption).foregroundStyle(.secondary)
             }
+            if sketch.projections != nil {
+                Label("Referencia vinculada", systemImage: "link").font(.callout).foregroundStyle(.purple)
+            }
+            if !problems.isEmpty {
+                Button(problems.count == 1 ? "Reparar 1 referencia" : "Reparar \(problems.count) referencias",
+                       systemImage: "exclamationmark.triangle.fill") { panel = .project }.foregroundStyle(.red)
+            }
         }
     }
 
@@ -175,14 +210,18 @@ struct PolygonEditor: View {
                 drawing
                 VStack(alignment: .leading, spacing: 10) {
                     status
-                    Picker("Panel", selection: $constraining) {
-                        Text("Dibujar").tag(false)
-                        Text("Restringir").tag(true)
+                    Picker("Panel", selection: $panel) {
+                        Text("Dibujar").tag(Panel.draw)
+                        Text("Restringir").tag(Panel.constrain)
+                        Text("Proyectar").tag(Panel.project)
                     }.pickerStyle(.segmented).labelsHidden()
                     ScrollView {
                         if constraining {
                             ConstraintPanel(sketch: sketch, shown: rejected ?? sketch, diagnosis: diagnosis,
                                             formulas: feature.formulas ?? [:], picks: $picks) { change($0) }
+                        } else if panel == .project {
+                            ProjectionPanel(store: store, feature: feature.id, sketch: sketch, problems: problems,
+                                            preview: $preview, replacing: $replacing) { change($0) }
                         } else { geometry }
                     }
                 }.frame(width: 250)
@@ -226,7 +265,10 @@ struct PolygonEditor: View {
             picks.removeAll { !existing.contains($0) }
         }
         .onChange(of: tool) { _, _ in lineStart = nil }
-        .onChange(of: constraining) { _, _ in lineStart = nil }
+        .onChange(of: panel) { _, _ in lineStart = nil }
+        .onChange(of: sketch.projections, initial: true) { _, _ in checkReferences() }
+        // What is about to be projected has to be in view.
+        .onChange(of: preview) { _, next in if let next { span = max(span, Self.extent(next, triangles)) } }
     }
 
     private var complete: Bool {
@@ -316,8 +358,12 @@ struct PolygonEditor: View {
                     Spacer()
                     Button("Eliminar \(sketch.circleName(index))",systemImage: "trash") {
                         change { $0.removeOpening(index) }
-                    }.labelStyle(.iconOnly)
+                    }.labelStyle(.iconOnly).disabled(sketch.isLinked(circle: index))
                 }
+                if sketch.isLinked(circle: index) {
+                    Label("Referencia vinculada · solo lectura", systemImage: "link").font(.caption).foregroundStyle(.purple)
+                    Text("Centro \(opening.x.formatted()), \(opening.y.formatted()) · radio \(opening.z.formatted()) mm").font(.callout)
+                } else {
                 Toggle("Auxiliar", isOn: Binding(get: { sketch.isAuxiliaryCircle(index) }, set: { on in
                     guard let ids = sketch.openingIDs, ids.indices.contains(index) else { return }
                     change { try $0.setConstruction(ids[index], on) }
@@ -335,6 +381,7 @@ struct PolygonEditor: View {
                         }), format: .number).labelsHidden()
                     }
                 }
+                }
             }
             Text(sketch.isPath ? "Traza el recorrido del barrido desde P1 hasta el último punto." : "Haz clic o escribe las coordenadas. Arrastra un punto para moverlo. La línea de trazos es el cierre automático; la de trazo y punto, con «aux», es geometría auxiliar.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -350,9 +397,9 @@ struct PolygonEditor: View {
             }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
             Spacer()
             Button("Eliminar \(name)", systemImage: "trash") { keepingSelection { $0.removeContour(id) } }
-                .labelStyle(.iconOnly)
+                .labelStyle(.iconOnly).disabled(sketch.isProjected(vertex: r.lowerBound))
         }
-        if !(sketch.isPath && sketch.vertices[r.lowerBound].contour == nil) {
+        if !sketch.isProjected(vertex: r.lowerBound) && !(sketch.isPath && sketch.vertices[r.lowerBound].contour == nil) {
             Toggle("Auxiliar", isOn: Binding(get: { sketch.vertices.indices.contains(r.lowerBound) && sketch.vertices[r.lowerBound].construction == true },
                                              set: { on in keepingSelection { try $0.setConstruction(id, on) } }))
                 .accessibilityLabel("\(name) como geometría auxiliar")
@@ -369,12 +416,23 @@ struct PolygonEditor: View {
     }
 
     @ViewBuilder private func controls(_ i: Int) -> some View {
-        let vertex = sketch.vertices[i]
         Picker("Punto", selection: $selected) {
             ForEach(sketch.vertices.indices, id: \.self) {
-                Text("P\($0 + 1)" + (sketch.vertices[$0].construction == true ? " · auxiliar" : "")).tag($0)
+                Text("P\($0 + 1)" + (sketch.isProjected(vertex: $0) ? " · vinculado" : sketch.vertices[$0].construction == true ? " · auxiliar" : "")).tag($0)
             }
         }
+        if sketch.isProjected(vertex: i) {
+            Label("Referencia vinculada · solo lectura", systemImage: "link").foregroundStyle(.purple)
+            let at = sketch.vertices[i].position
+            Text("U \(at.x.formatted()) · V \(at.y.formatted()) mm")
+            Text("Para editarla, desvincúlala en Proyectar.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            editableControls(i)
+        }
+    }
+
+    @ViewBuilder private func editableControls(_ i: Int) -> some View {
+        let vertex = sketch.vertices[i]
         Toggle("Fijar punto",isOn:Binding(get:{ vertex.fixed == true },set:{ enabled in
             change { $0.vertices[i].fixed = enabled ? true : nil }
         }))
@@ -467,15 +525,20 @@ struct PolygonEditor: View {
                     let r = opening.z * grid.scale
                     let hole = Path(ellipseIn: CGRect(x: center.x-r,y: center.y-r,width: 2*r,height: 2*r))
                     let auxiliary = sketch.isAuxiliaryCircle(h)
-                    context.stroke(hole, with: .color(auxiliary ? .secondary : .orange),
+                    let id = sketch.openingIDs.flatMap { $0.indices.contains(h) ? $0[h] : nil }
+                    let reference = sketch.isLinked(circle: h) ? id : nil
+                    let color: Color = reference.map(referenceColor) ?? (auxiliary ? .secondary : .orange)
+                    context.stroke(hole, with: .color(color),
                                    style: StrokeStyle(lineWidth: 2, dash: auxiliary ? Self.auxiliaryDash : []))
                     if auxiliary {
-                        context.draw(Text("aux \(h+1)").font(.caption2.bold()), at: CGPoint(x: center.x, y: center.y-r-8))
+                        let mark = reference.map { referenceMark($0) } ?? Text("aux \(h+1)")
+                        context.draw(mark.font(.caption2.bold()), at: CGPoint(x: center.x, y: center.y-r-8))
                     }
                     if constraining {
                         context.fill(Path(ellipseIn: CGRect(x: center.x-4,y: center.y-4,width: 8,height: 8)), with: .color(auxiliary ? .secondary : .orange))
                     }
                 }
+                if panel == .project { drawPreview(&context, grid) }
                 if constraining { highlight(&context, grid) }
                 if let lineStart {
                     let at = grid.point(u: lineStart.x, v: lineStart.y)
@@ -494,7 +557,7 @@ struct PolygonEditor: View {
                         dragStart = sketch
                     }
                 }
-                guard let i = dragging, i >= 0, drag.translation != .zero,
+                guard let i = dragging, i >= 0, !sketch.isProjected(vertex: i), drag.translation != .zero,
                       !constraining || hypot(drag.translation.width, drag.translation.height) >= 4 else { return }
                 let (u,v) = grid.position(at: drag.location, step: snap ? step : 0)
                 dragTarget = (i, SIMD2(u,v))
@@ -510,7 +573,7 @@ struct PolygonEditor: View {
                     if let at = picks.firstIndex(of: pick) { picks.remove(at: at) } else { picks.append(pick) }
                     return
                 }
-                guard dragging == -1 else { return }
+                guard dragging == -1, panel == .draw else { return }
                 let (u,v) = grid.position(at: drag.location, step: snap ? step : 0)
                 place(SIMD2(u,v))
             })
@@ -523,6 +586,39 @@ struct PolygonEditor: View {
     }
 
     private static let auxiliaryDash: [CGFloat] = [10, 4, 2, 4]
+
+    private func broken(_ entity: UUID) -> Bool {
+        sketch.projections?.contains { problems[$0.id] != nil && $0.entities.contains(entity) } == true
+    }
+
+    private func referenceColor(_ entity: UUID) -> Color { broken(entity) ? .red : .purple }
+
+    private func referenceMark(_ entity: UUID) -> Text {
+        Text("\(Image(systemName: broken(entity) ? "exclamationmark.triangle" : "link")) \(broken(entity) ? "perdida" : "ref")")
+    }
+
+    private func drawPreview(_ context: inout GraphicsContext, _ grid: SketchGrid) {
+        guard let preview else { return }
+        let entry = replacing == nil ? preview.projections?.last : preview.projections?.first { $0.id == replacing }
+        var path = Path()
+        for id in entry?.entities ?? [] {
+            if let h = preview.openingIDs?.firstIndex(of: id) {
+                let hole = preview.openings[h], c = grid.point(u: hole.x, v: hole.y), r = hole.z * grid.scale
+                path.addEllipse(in: CGRect(x: c.x-r, y: c.y-r, width: 2*r, height: 2*r))
+                continue
+            }
+            for i in preview.vertices.indices where preview.vertices[i].contour == id && preview.hasSide(i) {
+                let a = preview.vertices[i].position, b = preview.vertices[preview.next(i)].position
+                path.move(to: grid.point(u: a.x, v: a.y))
+                if let arc = preview.arc(on: i) {
+                    let from = a - arc.center
+                    path.addRelativeArc(center: grid.point(u: arc.center.x, v: arc.center.y), radius: arc.radius * grid.scale,
+                                        startAngle: .radians(-atan2(from.y, from.x)), delta: .radians(-arc.sweep))
+                } else { path.addLine(to: grid.point(u: b.x, v: b.y)) }
+            }
+        }
+        context.stroke(path, with: .color(.purple), style: StrokeStyle(lineWidth: 4, dash: [5, 3]))
+    }
 
     private func highlight(_ context: inout GraphicsContext, _ grid: SketchGrid) {
         func point(_ p: SIMD2<Double>) -> CGPoint { grid.point(u: p.x, v: p.y) }
@@ -567,7 +663,8 @@ struct PolygonEditor: View {
             let a = points[i], b = points[sketch.next(i)]
             let active = i == selected
             let auxiliary = sketch.vertices[i].construction == true
-            let color: Color = active ? .orange : auxiliary ? .secondary : .accentColor
+            let reference = sketch.isProjected(vertex: i) ? sketch.vertices[i].contour : nil
+            let color: Color = active ? .orange : reference.map(referenceColor) ?? (auxiliary ? .secondary : .accentColor)
             if sketch.hasSide(i) {
                 var line = Path()
                 line.move(to: a)
@@ -576,7 +673,8 @@ struct PolygonEditor: View {
                 context.stroke(line, with: .color(color),
                                style: StrokeStyle(lineWidth: active ? 3 : 2, dash: auxiliary ? Self.auxiliaryDash : closing ? [6,4] : []))
                 if auxiliary {
-                    context.draw(Text("aux").font(.caption2.bold()), at: CGPoint(x: (a.x+b.x)/2, y: (a.y+b.y)/2))
+                    let mark = reference.map { referenceMark($0) } ?? Text("aux")
+                    context.draw(mark.font(.caption2.bold()), at: CGPoint(x: (a.x+b.x)/2, y: (a.y+b.y)/2))
                 }
                 if dimensions && !auxiliary && hypot(a.x-b.x, a.y-b.y) > 40 {
                     let value = length(sketch.vector(i)).formatted(.number.precision(.fractionLength(0...2)))
@@ -592,7 +690,7 @@ struct PolygonEditor: View {
             }
             let dot = Path(ellipseIn: CGRect(x: a.x-5, y: a.y-5, width: 10, height: 10))
             context.fill(dot, with: .color(sketch.vertices[i].fixed == true ? .red : color))
-            context.draw(Text("P\(i+1)" + (auxiliary ? " aux" : "")).font(.caption2.bold()), at: CGPoint(x: a.x+12, y: a.y+12))
+            context.draw(Text("P\(i+1)" + (reference != nil ? " ref" : auxiliary ? " aux" : "")).font(.caption2.bold()), at: CGPoint(x: a.x+12, y: a.y+12))
         }
     }
 }

@@ -14,6 +14,18 @@ La lista **Contornos** permite elegir, borrar y marcar cada uno como **Auxiliar*
 
 Si el perfil tiene varias regiones, extrusión y revolución permiten elegir varias al crearlas y generan un paso y un cuerpo por región, en un solo **Deshacer**. Relieve, corte y la edición de un paso existente usan una sola. Un paso detenido porque su región ya no existe se repara eligiendo otra en el inspector.
 
+# Geometría proyectada
+
+En el editor, elige **Proyectar**, después **Arista** o **Contorno de cara**, el cuerpo y el número. La proyección se ve en morado discontinuo antes de aceptarla. Si al abrir el boceto ya había una cara o arista de un cuerpo anterior elegida en la vista 3D (⌥ + clic para aristas), aparece preseleccionada. Todo se maneja con teclado.
+
+Lo proyectado es una **Referencia vinculada**: morado, con icono de enlace y la marca «ref», auxiliar y de solo lectura. Admite cotas y restricciones con el resto del boceto (no Punto fijo ni Rigidez, que no le aportan nada) y sigue al cuerpo de origen al regenerar.
+
+- **Reasignar** cambia la arista o cara de origen. Si la nueva geometría es de otro tipo (otro número de puntos, o recta por arco), se sustituye y se pierden sus restricciones; **Deshacer** las recupera.
+- **Desvincular** quita el vínculo y deja la geometría editable.
+- Una referencia perdida o ambigua se marca en rojo con su motivo. El boceto queda detenido: en el inspector, **Reparar referencias del boceto**; reasigna o desvincula y aplica.
+
+Limitaciones: no se proyectan vértices sueltos (el motor solo proyecta aristas y contornos de cara), y las caras y aristas se eligen por número, no haciendo clic en 3D con el editor abierto.
+
 # Restricciones del boceto
 
 En el editor de bocetos, elige **Restringir**.

@@ -20,7 +20,9 @@ extension PolygonSketch {
 
     func contourName(_ r: Range<Int>) -> String {
         let first = vertices[r.lowerBound]
-        let kind = if first.construction == true {
+        let kind = if isProjected(vertex: r.lowerBound) {
+            "Referencia vinculada"
+        } else if first.construction == true {
             r.count == 1 ? "Punto auxiliar" : r.count == 2 ? "Línea auxiliar" : "Contorno auxiliar"
         } else if first.contour == nil {
             isPath ? "Trayectoria" : "Contorno principal"
@@ -34,7 +36,13 @@ extension PolygonSketch {
         openingIDs.map { $0.indices.contains(h) && constructionOpenings?.contains($0[h]) == true } ?? false
     }
 
-    func circleName(_ h: Int) -> String { (isAuxiliaryCircle(h) ? "Círculo auxiliar " : "Hueco ") + "\(h+1)" }
+    func isLinked(circle h: Int) -> Bool {
+        openingIDs.map { $0.indices.contains(h) && readOnlyIDs.contains($0[h]) } ?? false
+    }
+
+    func circleName(_ h: Int) -> String {
+        (isLinked(circle: h) ? "Círculo vinculado " : isAuxiliaryCircle(h) ? "Círculo auxiliar " : "Hueco ") + "\(h+1)"
+    }
 
     var pickable: [SketchPick] {
         vertices.compactMap(\.id).map { SketchPick(element: .point, id: $0) }
@@ -66,7 +74,7 @@ extension PolygonSketch {
             return pick.element == .point ? "Centro del \(circleName(h).lowercased())" : circleName(h)
         }
         guard let i = index(pick.id) else { return "?" }
-        let auxiliary = vertices[i].construction == true ? " (auxiliar)" : ""
+        let auxiliary = isProjected(vertex: i) ? " (referencia vinculada)" : vertices[i].construction == true ? " (auxiliar)" : ""
         if pick.element == .point { return "P\(i+1)" + auxiliary }
         return (arc(on: i) == nil ? "" : "Arco ") + segmentName(i) + auxiliary
     }
@@ -101,6 +109,8 @@ extension PolygonSketch {
         case .rigid: shape == [.segment]
         }
         guard fits else { return nil }
+        // What is linked does not move anyway.
+        if kind == .fixed || kind == .rigid, readOnlyIDs.contains(sorted[0].id) { return nil }
         // An axis through one of the points would force both together.
         if kind == .symmetric, let i = index(sorted[2].id),
            !Set([vertices[i], vertices[next(i)]].compactMap(\.id)).isDisjoint(with: [sorted[0].id, sorted[1].id]) { return nil }

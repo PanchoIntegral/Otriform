@@ -1485,6 +1485,10 @@ struct WorkspaceView: View {
                                   choose: { number in choose(input?.id, face: number, edge: number) },
                                   goToOrigin: { if let id = stop.origin { reveal(id) } },
                                   remove: { remove(feature) })
+                        if stop.origin == nil, case .polygon(let p) = feature.operation, p.projections != nil {
+                            Button("Reparar referencias del boceto", systemImage: "link") { openProfile(feature) }
+                                .disabled(store.busy || store.hasProposal)
+                        }
                     }
                     EditFields(feature: feature, sketch: profile, isNew: saved == nil, bodies: store.bodies, variables: store.project.variables,
                                canPreview: !store.hasProposal && (stop == nil || chosen != nil || regionStop),
