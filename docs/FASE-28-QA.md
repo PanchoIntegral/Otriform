@@ -1,5 +1,34 @@
 # Fase 28 · Aceptación y regresiones
 
+## 28-E4, quinta validación · `83cfebe`
+
+**Resultado: aprobada** en lo automatizado. F8 está corregido y su comprobación no cambió. La entrega no puede cerrarse sin las pruebas manuales omitidas.
+
+| Comando | Resultado |
+|---|---|
+| `cmake` + `ctest`, `swift build` del MCP | Aprobado |
+| `scripts/build-app.sh --test`, con y sin `OTRIFORM_TEST_CODEX=1` | Falla solo en `checkMetalSheet` (**bloqueada**, pantalla) |
+| Copia de `tests/` sin esa llamada, con Codex | Aprobado completo, regresiones 28.05 a 28.20 (F1 a F8) incluidas |
+| `codesign`, `tests/async_frames.py` | Aprobado; 0 fuera de marco |
+| Documentos anteriores (46) | No repetido: el cambio no toca la regeneración |
+
+### Verificado
+
+- 840 casos (60 splines por 14 operaciones): ninguna exportación antes correcta se rechaza y no hubo cierres. De los 4 de F8, 2 se exportan bien y 2 se rechazan.
+- La importación usa el mismo código de antes, movido a `bodyFromSTEP`.
+- Un STEP con dos cuerpos con splines exportados por la app se abre con los dos, cada uno con su marca y su volumen.
+
+### Límites que basta documentar
+
+- 10 de las 840 operaciones no se pueden exportar a STEP (redondeo o chaflán en revoluciones de 90° y tapas): se rechazan con mensaje. Corrige la cifra de 11 de la cuarta validación, que eran 8.
+- 13 de 732 cuerpos reimportados de un STEP aceptado no se pueden volver a exportar a STEP. Es un rechazo con mensaje; escribirlos sin comprobación daba un fichero ilegible o con otro volumen.
+- La comprobación compara solo el volumen (leído en el código).
+- Siguen los límites anteriores: barridos reimportados, splines de 1 o 2 puntos sin marca, sin vaciado, mallador lento.
+
+### Omitido
+
+Interfaz a mano, teclado y VoiceOver; asistente con modelo real; STEP en una aplicación externa.
+
 ## 28-E4, cuarta validación · `cb2c02c`
 
 **Resultado: devuelta** por F8. Las comprobaciones de F7 pasan y no cambiaron, pero la exportación todavía puede escribir sin aviso un STEP que la app lee como otro cuerpo.
