@@ -59,7 +59,7 @@ Editar el primer paso de una cadena larga sigue tardando casi lo mismo que abrir
 
 ### Fases 29 a 35
 
-La 29 tiene cuatro entregas en pruebas, [redondeo variable, chaflán de dos distancias, desmoldeo, nervaduras y patrones de operaciones](docs/Modelado-solidos.md) ([plan](README-FASE-29.md)). Lo demás no tiene código.
+La 29 tiene cinco entregas en pruebas, [redondeo variable, chaflán de dos distancias, desmoldeo, nervaduras, patrones de operaciones, barrido libre y transición guiada](docs/Modelado-solidos.md) ([plan](README-FASE-29.md)). Lo demás no tiene código.
 
 Prueba a mano de la 29-E1: elige una arista, crea cada detalle desde **Detalles**, comprueba las marcas, intercambia, aplica, deshaz, y repite con teclado y VoiceOver.
 
@@ -68,6 +68,8 @@ Prueba a mano de la 29-E2: elige la base de una caja, **Detalles → Desmoldeo**
 Prueba a mano de la 29-E3: dibuja una trayectoria abierta, elige la cara superior de una placa, **Detalles → Nervadura**, comprueba el origen y los ejes, cambia lado y altura, aplica y deshaz. Repite con una caja abierta y **Primer contacto**.
 
 Prueba a mano de la 29-E4: taladra una placa, **Detalles → Repetir operación (patrón)**, prueba los cuatro tipos, cambia el número, aplica y deshaz, y repite con teclado y VoiceOver.
+
+Prueba a mano de la 29-E5: dibuja una sección y una trayectoria perpendicular a ella, **Crear → Barrido libre**. Después dos cuadrados, **Transición guiada**, añade un tercero, reordena, cambia el punto inicial y activa guías.
 
 | Fase | Qué añade |
 |---|---|

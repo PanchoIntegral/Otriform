@@ -169,3 +169,47 @@ También: trayectoria espacial (motor), suprimir el original o la curva, copias 
 - Espaciado sobre una spline no uniforme y patrón por trayectoria espacial desde la app.
 - Rendimiento completo del contrato: mediana de cinco ejecuciones, memoria, latencia de la vista previa e historial de 512 pasos. Queda para 29.28.
 - Dictamen de 28.25 sobre las trayectorias espaciales, que el contrato exige antes de aprobar patrones sobre ellas: sigue pendiente.
+
+## 29-E5 · Barrido libre y transición guiada · `cadd0c7`
+
+**Resultado: aprobada en lo automatizado. No es un dictamen independiente:** la misma sesión implementó y validó. Falta probar la ventana a mano y el dictamen de 28.25, que el contrato exige antes de aprobarla.
+
+### Verificado
+
+| Comprobación | Resultado |
+|---|---|
+| Motor | 2/2 |
+| Compilación de la app y del ayudante MCP, y firma | Aprobado |
+| Las 57 comprobaciones de la app, con MCP y Codex simulado, en cinco procesos a la vez | Aprobado |
+| `tests/async_frames.py` | 0 fuera de marco (app 128, ayudante 1012, pruebas 331) |
+
+### Medidas
+
+| Caso | Esperado | Resultado |
+|---|---|---|
+| Rectángulo de 8 × 5 por una recta de 100 mm, en 3D y en plano | 4000 mm³ | Aprobado |
+| El mismo por una spline espacial (motor) | Entre 40 × cuerda y 40 × polígono de control | Aprobado |
+| Tres cuadrados de 10, 15 y 20 mm con guías por los vértices | 7000 mm³ | Aprobado, con cuatro guías y con una |
+| Guía desplazada manteniendo los cruces | Cambia el volumen y la guía queda a ≤ 0,001 mm | Aprobado (motor) |
+| Guía que no toca, guía que toca dos veces, trayectoria que se corta, sección no perpendicular | Rechazo | Aprobado |
+| Círculos y sección dibujada sobre una cara | Volumen | Aprobado |
+
+También: referencia de arista que se conserva y que se pierde al quitar una guía, guardar, reabrir, STEP, deshacer, los dos inspectores y propuestas del asistente y MCP.
+
+### Cambios y límites respecto al contrato
+
+| | Detalle |
+|---|---|
+| L1 | Con guías, cada sección se parte en las esquinas de todas, y las esquinas se unen con rectas. Así ninguna superficie queda doblada |
+| L2 | Con una sola guía, cada contorno se parte además en cuartos |
+| L3 | El centro de la sección barrida se coloca en el inicio de la trayectoria; no se puede anclar en otro punto |
+| L4 | La trayectoria y las guías planas deben estar en un plano principal, no en una cara |
+| L5 | Las marcas del visor numeran las secciones y su inicio; las dibujadas sobre una cara no se marcan |
+| L6 | El barrido y la transición no tienen medidas vinculadas a fórmulas |
+
+### Omitido
+
+- Probar a mano: menús, inspector, marcas, teclado y VoiceOver.
+- STEP en otro CAD.
+- Reordenar secciones con referencias ya creadas (solo se comprobó quitando guías).
+- Barrido por una spline espacial desde la app y comprobación de secciones normales a lo largo de ella.
